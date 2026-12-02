@@ -1,20 +1,24 @@
 #!/bin/bash
-# Build of patched Mesa + Wine for running the NVIDIA 2002-2005 OpenGL demos and
-# tech demos (case study: Dusk 2003 = WGL + GL_NV_vertex_program /
-# GL_NV_fragment_program + Cg 1.1 + NV_register_combiners).
+# Build of patched Mesa + Wine + DXVK for running the NVIDIA 2002-2005 OpenGL
+# demos, later Cg demos, and the Direct3D 10-era Cascades tech demo (case study:
+# Dusk 2003 = WGL + GL_NV_vertex_program / GL_NV_fragment_program + Cg 1.1 +
+# NV_register_combiners; Cascades 2007 = D3D10 + DXVK + custom D3DX10 shim).
 #
 # Both sources are TAKEN FROM THE UPSTREAM REPOSITORIES (branch/tag pinned below),
-# cloned, patched and built inside ./build.  Nothing here assumes where the repository
-# lives: every default path is derived from the directory of this file, so the tree can
-# be checked out anywhere.
+# cloned, patched and built inside ./build.  DXVK is also pinned to an upstream
+# commit.  Nothing here assumes where the repository lives: every default path is
+# derived from the directory of this file, so the tree can be checked out anywhere.
 #
 #   wine : https://gitlab.winehq.org/wine/wine      ref wine-11.18  (tag)
 #   mesa : https://gitlab.freedesktop.org/mesa/mesa ref mesa-26.2.3 (tag; branch 26.2)
+#   dxvk : https://github.com/doitsujin/dxvk        ref commit 6e25a5e7af5a05e5729e7abc5bf1184df9242e2a
 #
 # Usage:
-#   ./build.sh                     clone + patch + build both
+#   ./build.sh                     clone + patch + build Mesa, Wine and DXVK
 #   ./build.sh --mesa-only         Mesa only
 #   ./build.sh --wine-only         Wine only
+#   ./build.sh --dxvk-only         the patched 32-bit DXVK DLLs only
+#   ./build.sh --no-dxvk           do not build DXVK
 #   ./build.sh --fresh             re-clone the sources from scratch
 #   ./build.sh --reconfigure       re-apply the build options (meson/configure)
 #   ./build.sh --configure-only    setup without compiling (fast)
@@ -38,12 +42,13 @@
 #   ./build.sh --out DIR           build/install directory (default: ./build)
 #
 # Environment variables (default in parentheses):
-#   NV_SRC       (directory of this script) where the two repositories live
+#   NV_SRC       (directory of this script) where the repositories live
 #   NV_BUILD     (<repo>/build)            where they are built and installed
 #   NV_BUILD_MODE (debugoptimized)         release | debug | debugoptimized
 #                        (the older names MESA_COMMIT_VISTO / WINE_COMMIT_VISTO are still read)
-#   MESA_SEEN_COMMIT/WINE_SEEN_COMMIT  the commit the patches were proven against
-#   MESA_REF/WINE_REF                      ref to clone
+#   MESA_SEEN_COMMIT/WINE_SEEN_COMMIT/DXVK_SEEN_COMMIT
+#                        the commit the patches were proven against
+#   MESA_REF/WINE_REF/DXVK_REF  ref to clone
 #   MESA_DRIVERS  (zink)                   gallium-drivers.  Default is zink ONLY:
 #                                          OpenGL on top of Vulkan, so it runs on any
 #                                          GPU with a Vulkan driver.
@@ -60,14 +65,18 @@
 #   MESA_EXTRA_OPTS ("")                   extra meson options
 #   WINE_ARCHS    (i386,x86_64)            i386 is needed by 32-bit apps (Dusk)
 #   WINE_EXTRA_CONFIGURE ("")              extra configure options
+#   DXVK_SRC      (<repo>/dxvk-src)                 DXVK source tree
+#   DXVK_BUILD    (<repo>/build/work-dxvk)          DXVK meson build directory
+#   DXVK_PREFIX   (<repo>/build/dxvk)              where the 32-bit DLLs are copied
 #   JOBS          (nproc)
 #
 # Output:
 #   $NV_BUILD/mesa/lib64/...   installed Mesa (libgallium, libGL, lib64/dri/)
 #   $NV_BUILD/wine/bin/wine    installed Wine
+#   $NV_BUILD/dxvk/x32/*.dll   patched 32-bit DXVK DLLs (D3D10-era demos)
 #   $NV_BUILD/wine.env         file with the variables to export in order to use them
 #
-# Why these patches exist at all: see README.md and docs/.
+# Why these patches exist at all: see docs/quickstart.md and patches/*/doc.md.
 
 set -eu
 
@@ -80,11 +89,31 @@ WINE_URL=https://gitlab.winehq.org/wine/wine
 WINE_REF=${WINE_REF:-wine-11.18}
 WINE_SEEN_COMMIT=${WINE_SEEN_COMMIT:-${WINE_COMMIT_VISTO:-7b3fff7}}
 
+# DXVK is cloned recursively at the exact upstream commit where this project's
+# patch was proven.  DXVK carries SPIR-V and Vulkan headers as submodules, so the
+# full submodule tree is required on distros whose system headers are older.
+# DXVK's gitlinks already pin the submodule commits, and the values below are used
+# to verify that the tree really carries the commits proven with this series.
+DXVK_URL=${DXVK_URL:-https://github.com/doitsujin/dxvk}
+DXVK_REF=${DXVK_REF:-6e25a5e7af5a05e5729e7abc5bf1184df9242e2a}
+DXVK_DEFAULT_BRANCH=${DXVK_DEFAULT_BRANCH:-master}
+DXVK_SEEN_COMMIT=${DXVK_SEEN_COMMIT:-${DXVK_COMMIT_VISTO:-6e25a5e7af5a05e5729e7abc5bf1184df9242e2a}}
+DXVK_SUBMODULE_INCLUDE_DIRECTX=${DXVK_SUBMODULE_INCLUDE_DIRECTX:-9df86f2341616ef1888ae59919feaa6d4fad693d}
+DXVK_SUBMODULE_INCLUDE_SPIRV=${DXVK_SUBMODULE_INCLUDE_SPIRV:-04f10f650d514df88b76d25e83db360142c7b174}
+DXVK_SUBMODULE_INCLUDE_VULKAN=${DXVK_SUBMODULE_INCLUDE_VULKAN:-6802bb4733b63ed5efd3adb308a6c885ef180ea1}
+DXVK_SUBMODULE_DXBC_SPIRV=${DXVK_SUBMODULE_DXBC_SPIRV:-43d274a81abd3196725b2e6f9d0e9145f7e6d4d3}
+DXVK_SUBMODULE_LIBDISPLAY_INFO=${DXVK_SUBMODULE_LIBDISPLAY_INFO:-e31831929007a7b46c4150a43597a2ba73d0db76}
+DXVK_SUBMODULE_DXBC_SPIRV_SPIRV_HEADERS=${DXVK_SUBMODULE_DXBC_SPIRV_SPIRV_HEADERS:-c8ad050fcb29e42a2f57d9f59e97488f465c436d}
+
 # The Mesa patches are applied in fileName order:
 #   0001-nv-legacy-features.patch    the NV features (what makes the demos work)
 #   0002-nv-legacy-diagnostics.patch tracing/dumping/experimental switches
 MESA_PATCH_DIR="$DIR/patches/mesa"
 WINE_PATCH_DIR="$DIR/patches/wine"
+# DXVK series: a single features patch, because Cascades needs D3D10/DXGI and
+# the 32-bit MinGW cross build.  It also touches subprojects/dxbc-spirv, so the
+# generated file uses top-level paths and must be applied from the DXVK root.
+DXVK_PATCH_DIR="$DIR/patches/dxvk"
 # OPTIONAL series: probes and pure experiments, not needed to run the demos.
 # It is applied only when asked for (--wine-diag or WINE_WITH_DIAG=1), so the
 # default build stays minimal.  Note: the main series cannot be reduced further:
@@ -124,10 +153,17 @@ if [ -d "$SRC/wine-src" ] || [ ! -d "$SRC/wine" ]; then
 else
     WINE_SRC=${WINE_SRC:-$SRC/wine}
 fi
+if [ -d "$SRC/dxvk-src" ] || [ ! -d "$SRC/dxvk" ]; then
+    DXVK_SRC=${DXVK_SRC:-$SRC/dxvk-src}
+else
+    DXVK_SRC=${DXVK_SRC:-$SRC/dxvk}
+fi
 MESA_BUILD=${MESA_BUILD:-$OUT/work-mesa}
 MESA_PREFIX=${MESA_PREFIX:-$OUT/mesa}
 WINE_BUILD=${WINE_BUILD:-$OUT/work-wine}
 WINE_PREFIX=${WINE_PREFIX:-$OUT/wine}
+DXVK_BUILD=${DXVK_BUILD:-$OUT/work-dxvk}
+DXVK_PREFIX=${DXVK_PREFIX:-$OUT/dxvk}
 
 MESA_DRIVERS=${MESA_DRIVERS:-zink}
 MESA_VULKAN=${MESA_VULKAN:-}
@@ -145,6 +181,10 @@ MESA_BUILDTYPE=${MESA_BUILDTYPE:-debugoptimized}
 MESA_EXTRA_OPTS=${MESA_EXTRA_OPTS:-}
 WINE_ARCHS=${WINE_ARCHS:-i386,x86_64}
 WINE_EXTRA_CONFIGURE=${WINE_EXTRA_CONFIGURE:-}
+DXVK_BUILDTYPE=${DXVK_BUILDTYPE:-debugoptimized}
+DXVK_EXTRA_OPTS=${DXVK_EXTRA_OPTS:-}
+DXVK_BUILDTYPE=${DXVK_BUILDTYPE:-debugoptimized}
+DXVK_EXTRA_OPTS=${DXVK_EXTRA_OPTS:-}
 # JOBS: the default is every core (nproc), which is 32 on this machine.
 #
 # This used to be capped by the memory the host had available, and the reason was real, so
@@ -184,6 +224,7 @@ fi
 
 DO_MESA=1
 DO_WINE=1
+DO_DXVK=1
 CONFIGURE_ONLY=0
 NO_PATCHES=0
 RECONFIGURE=0
@@ -238,8 +279,10 @@ pristine_tree() {
 
 while [ $# -gt 0 ]; do
     case "$1" in
-        --mesa-only)      DO_WINE=0 ;;
-        --wine-only)      DO_MESA=0 ;;
+        --mesa-only)      DO_WINE=0; DO_DXVK=0 ;;
+        --wine-only)      DO_MESA=0; DO_DXVK=0 ;;
+        --dxvk-only)      DO_MESA=0; DO_WINE=0; DO_DXVK=1 ;;
+        --no-dxvk)        DO_DXVK=0 ;;
         --configure-only) CONFIGURE_ONLY=1 ;;
         --reconfigure)    RECONFIGURE=1 ;;
         --wine-diag)      WINE_WITH_DIAG=1 ;;
@@ -247,14 +290,14 @@ while [ $# -gt 0 ]; do
         --mesa-diag)      MESA_WITH_DIAG=1 ;;
         --no-mesa-diag)   MESA_WITH_DIAG=0 ;;
         --release)        BUILD_MODE=release; MESA_WITH_DIAG=0; WINE_WITH_DIAG=0
-                          MESA_BUILDTYPE=release ;;
+                          MESA_BUILDTYPE=release; DXVK_BUILDTYPE=release ;;
         --debug)          BUILD_MODE=debug; MESA_WITH_DIAG=1; WINE_WITH_DIAG=1
-                          MESA_BUILDTYPE=debug ;;
+                          MESA_BUILDTYPE=debug; DXVK_BUILDTYPE=debug ;;
         --no-patches)     NO_PATCHES=1 ;;
         --clean-wine|--pulisci-wine)   CLEAN_WINE=1 ;;
         --fresh)          FRESH=1 ;;
-        --src)            [ $# -ge 2 ] || die "--src needs a directory"; SRC=$2; MESA_SRC=$SRC/mesa; WINE_SRC=$SRC/wine; shift ;;
-        --out)            [ $# -ge 2 ] || die "--out needs a directory"; OUT=$2; MESA_BUILD=$OUT/work-mesa; WINE_BUILD=$OUT/work-wine; MESA_PREFIX=$OUT/mesa; WINE_PREFIX=$OUT/wine; OUT_EXPLICIT=1; shift ;;
+        --src)            [ $# -ge 2 ] || die "--src needs a directory"; SRC=$2; MESA_SRC=$SRC/mesa; WINE_SRC=$SRC/wine; DXVK_SRC=$SRC/dxvk-src; shift ;;
+        --out)            [ $# -ge 2 ] || die "--out needs a directory"; OUT=$2; MESA_BUILD=$OUT/work-mesa; WINE_BUILD=$OUT/work-wine; DXVK_BUILD=$OUT/work-dxvk; MESA_PREFIX=$OUT/mesa; WINE_PREFIX=$OUT/wine; DXVK_PREFIX=$OUT/dxvk; OUT_EXPLICIT=1; shift ;;
         -h|--help)        sed -n '2,/^set -eu$/p' "$0" | sed '$d'; exit 0 ;;
         *) echo "unknown option: $1" >&2; exit 2 ;;
     esac
@@ -274,8 +317,10 @@ if [ "$BUILD_MODE" = release ] && [ "$OUT_EXPLICIT" != 1 ] && [ "$OUT" = "$DIR/b
     OUT=$DIR/build-release
     MESA_BUILD=$OUT/work-mesa
     WINE_BUILD=$OUT/work-wine
+    DXVK_BUILD=$OUT/work-dxvk
     MESA_PREFIX=$OUT/mesa
     WINE_PREFIX=$OUT/wine
+    DXVK_PREFIX=$OUT/dxvk
     say "release mode: writing to $OUT (pass --out or NV_BUILD to choose another place)"
 fi
 
@@ -416,7 +461,7 @@ verify_recompilation() {
         # because of its own bug makes correct builds fail: that is worse than no
         # guard at all, because people learn to ignore it.
         base_without_ext=${base%.*}
-        for pattern in "*${base}.o" "${base_without_ext}.o" "*${base_without_ext}.o"; do
+        for pattern in "*${base}.o" "${base_without_ext}.o" "*${base_without_ext}.o" "*${base}.obj" "*${base_without_ext}.obj"; do
             obj=$(find "$build" -name "$pattern" -newer "$marker" -type f 2>/dev/null | head -1)
             [ -n "$obj" ] && break
         done
@@ -750,7 +795,7 @@ build_wine() {
     # build dir already exists.  An old configure (for example with the system FFmpeg)
     # produces errors like "unknown type name 'AVBSFInternal'" that look like mysteries:
     # here we make them visible.
-    want="archs=$WINE_ARCHS extra='$WINE_EXTRA_CONFIGURE'"
+    want="archs=$WINE_ARCHS extra='$WINE_EXTRA_CONFIGURE' winemenubuilder=disabled"
     marker="$WINE_BUILD/.nv-legacy-config"
     if [ -f "$marker" ] && [ "$(cat "$marker" 2>/dev/null)" != "$want" ]; then
         say "  options requested now : $want"
@@ -761,7 +806,8 @@ build_wine() {
         say "Wine: configure (prefix $WINE_PREFIX, archs $WINE_ARCHS)"
         # shellcheck disable=SC2086
         (cd "$WINE_BUILD" && "$WINE_SRC/configure" --prefix="$WINE_PREFIX" \
-            --enable-archs="$WINE_ARCHS" --disable-tests --with-x $WINE_EXTRA_CONFIGURE) &&
+            --enable-archs="$WINE_ARCHS" --disable-tests --disable-winemenubuilder \
+            --with-x $WINE_EXTRA_CONFIGURE) &&
             printf '%s\n' "$want" > "$marker"
         [ -f "$marker" ] || say "  WARNING: configure did not finish: marker not written"
     else
@@ -812,6 +858,247 @@ build_wine() {
     wine_installed_is_patched
     verify_recompilation Wine "$WINE_BUILD" "${TOUCHED_FILES[@]:-}"
     realign_annotated_tree Wine "$WINE_SRC" "$DIR/patches/wine/0002-nv-legacy-diagnostics.patch" "${WINE_WITH_DIAG:-1}"
+}
+
+# ---------------------------------------------------------------------------
+# DXVK
+# ---------------------------------------------------------------------------
+# DXVK is not part of the OpenGL stack.  It is here because Cascades is a
+# D3D10 demo: the executable is 32-bit, so build.sh creates the 32-bit Windows
+# DXVK DLLs and install_demos.sh copies them next to Cascades/bin/cascades.exe.
+#
+# Unlike Mesa/Wine, the DXVK patch also touches files inside a Git submodule.
+# The patch file therefore uses paths starting with subprojects/... and has to
+# be applied from the DXVK top-level tree after the submodule exists.
+
+dxvk_is_dirty() {
+    local src=$1
+    [ -d "$src/.git" ] || return 1
+    if [ -n "$(cd "$src" && git status --porcelain --untracked-files=no 2>/dev/null)" ]; then
+        return 0
+    fi
+    if ! (cd "$src" && git submodule foreach --quiet --recursive 'test -z "$(git status --porcelain --untracked-files=no)"') >/dev/null 2>&1; then
+        return 0
+    fi
+    return 1
+}
+
+dxvk_restore_pristine() {
+    local src=$1
+    [ -d "$src/.git" ] || return 0
+    if [ "$NO_PATCHES" = "1" ]; then
+        return 0
+    fi
+    if dxvk_is_dirty "$src"; then
+        say "DXVK source is dirty: restoring the pristine base because patches/dxvk is the source of truth"
+        (cd "$src" && git reset -q --hard HEAD) || die "DXVK git reset failed in $src"
+        (cd "$src" && git submodule update --init --recursive) ||
+            die "DXVK submodule restore failed in $src"
+        (cd "$src" && git submodule foreach --quiet --recursive 'git reset -q --hard HEAD') || true
+    fi
+}
+
+fetch_dxvk_src() {
+    local dest=$DXVK_SRC
+    if [ "$FRESH" = "1" ] && [ -d "$dest" ]; then
+        say "removing $dest (--fresh)"
+        rm -rf "$dest"
+    fi
+
+    if [ -d "$dest/.git" ]; then
+        have=$(git_head "$dest")
+        if [ -z "$have" ] || [ "$have" = "(not git)" ]; then
+            say "  ERROR: $dest has .git but no valid HEAD (interrupted clone?)"
+            die "delete $dest and try again, or use --fresh"
+        fi
+        say "source already present: $dest (HEAD $have)"
+        if [ "$have" != "$DXVK_SEEN_COMMIT" ]; then
+            if dxvk_is_dirty "$dest"; then
+                say "  notice: the tree has local changes: NOT resetting it (use --fresh for the pinned DXVK commit)"
+            else
+                say "  HEAD differs from the pinned DXVK commit: trying to move it to $DXVK_SEEN_COMMIT"
+                (cd "$dest" && git fetch origin "$DXVK_SEEN_COMMIT" && git checkout -q FETCH_HEAD) ||
+                (cd "$dest" && git fetch origin "$DXVK_DEFAULT_BRANCH" && git checkout -q "$DXVK_SEEN_COMMIT") ||
+                    say "  notice: the update did not work, using the current tree"
+                (cd "$dest" && git submodule update --init --recursive) ||
+                    die "git submodule update failed in $dest"
+            fi
+        fi
+    else
+        if [ -d "$dest" ] && [ ! -d "$dest/.git" ] && [ -n "$(ls -A "$dest" 2>/dev/null)" ]; then
+            say "  ERROR: $dest exists, is not empty and is not a git repository"
+            die "delete $dest (or use --fresh), or point at a tree you already have: DXVK_SRC=/path/to/dxvk"
+        fi
+        mkdir -p "$(dirname "$dest")"
+        say "recursive clone $DXVK_URL (ref $DXVK_DEFAULT_BRANCH, then pinned commit $DXVK_SEEN_COMMIT) -> $dest"
+        git clone --branch "$DXVK_DEFAULT_BRANCH" --recurse-submodules "$DXVK_URL" "$dest" ||
+            die "clone failed: $DXVK_URL $DXVK_DEFAULT_BRANCH"
+        (cd "$dest" && git checkout -q "$DXVK_SEEN_COMMIT" && git submodule update --init --recursive) ||
+        (cd "$dest" && git fetch origin "$DXVK_SEEN_COMMIT" && git checkout -q FETCH_HEAD && git submodule update --init --recursive) ||
+            say "  WARNING: cannot check out DXVK_SEEN_COMMIT $DXVK_SEEN_COMMIT; continuing with $DXVK_DEFAULT_BRANCH"
+    fi
+
+    head=$(git_head "$dest")
+    say "  HEAD: $head  $(cd "$dest" && git log -1 --format='%ad %s' --date=short 2>/dev/null)"
+    if [ -n "$DXVK_SEEN_COMMIT" ] && [ "$head" != "$DXVK_SEEN_COMMIT" ]; then
+        say "  WARNING: HEAD $head differs from $DXVK_SEEN_COMMIT (the commit the patch was proven against)"
+    fi
+
+    # DXVK needs its normal submodules plus the nested SPIR-V headers used by
+    # the patched dxbc-spirv subproject.  Initializing all submodules recursively
+    # prevents the build from falling back to old system headers on Debian.
+    (cd "$dest" && git submodule update --init --recursive) ||
+        die "git submodule update failed in $dest"
+    dxvk_verify_submodule_pins "$dest"
+    dxvk_show_submodule_pins "$dest"
+}
+
+dxvk_verify_submodule_pin() {
+    local dest=$1 path=$2 expected=$3 actual
+    [ -n "$path" ] && [ -n "$expected" ] || return 0
+    actual=$(cd "$dest" && git -C "$path" rev-parse HEAD 2>/dev/null) || {
+        say "  ERROR: DXVK submodule is missing: $path"
+        return 1
+    }
+    if [ "$actual" != "$expected" ]; then
+        say "  DXVK submodule $path is at $actual, expected $expected"
+        (cd "$dest" && git -C "$path" fetch origin "$expected" && git checkout -q FETCH_HEAD) ||
+            (cd "$dest" && git submodule update --init --checkout "$path") || return 1
+        actual=$(cd "$dest" && git -C "$path" rev-parse HEAD 2>/dev/null) || return 1
+        if [ "$actual" != "$expected" ]; then
+            say "  ERROR: cannot pin DXVK submodule $path to $expected"
+            return 1
+        fi
+    fi
+    return 0
+}
+
+dxvk_verify_submodule_pins() {
+    local dest=$1
+    dxvk_verify_submodule_pin "$dest" include/native/directx "$DXVK_SUBMODULE_INCLUDE_DIRECTX" || return 1
+    dxvk_verify_submodule_pin "$dest" include/spirv "$DXVK_SUBMODULE_INCLUDE_SPIRV" || return 1
+    dxvk_verify_submodule_pin "$dest" include/vulkan "$DXVK_SUBMODULE_INCLUDE_VULKAN" || return 1
+    dxvk_verify_submodule_pin "$dest" subprojects/dxbc-spirv "$DXVK_SUBMODULE_DXBC_SPIRV" || return 1
+    dxvk_verify_submodule_pin "$dest" subprojects/libdisplay-info "$DXVK_SUBMODULE_LIBDISPLAY_INFO" || return 1
+    dxvk_verify_submodule_pin "$dest" subprojects/dxbc-spirv/submodules/spirv_headers "$DXVK_SUBMODULE_DXBC_SPIRV_SPIRV_HEADERS" || return 1
+}
+
+dxvk_show_submodule_pins() {
+    local dest=$1 line name
+    while IFS= read -r line; do
+        [ -n "$line" ] || continue
+        name=${line##* }
+        [ "$name" = subprojects/dxbc-spirv ] || [ "$name" = subprojects/libdisplay-info ] || continue
+        say "  $name: $(cd "$dest" && git submodule status "$name" 2>/dev/null)"
+    done < <(cd "$dest" && git submodule status --recursive 2>/dev/null)
+}
+
+dxvk_configure_options() {
+    local cross_file=$DXVK_SRC/build-win32.txt
+    DXVK_OPTS=()
+    [ -f "$cross_file" ] || die "DXVK cross file missing: $cross_file"
+    DXVK_OPTS+=( --cross-file "$cross_file" )
+    DXVK_OPTS+=( "--buildtype=$DXVK_BUILDTYPE" )
+    DXVK_OPTS+=( -Denable_d3d8=true -Denable_d3d9=true -Denable_dxgi=true )
+    DXVK_OPTS+=( -Denable_d3d10=true -Denable_d3d11=true )
+    if [ "$BUILD_MODE" = release ]; then
+        DXVK_OPTS+=( -Dstrip=true -Db_ndebug=true )
+    elif [ "$BUILD_MODE" = debug ]; then
+        DXVK_OPTS+=( -Ddebug=true -Dstrip=false -Db_ndebug=false )
+    fi
+
+    # Do not add system include paths here.  DXVK carries the Vulkan and SPIR-V
+    # headers as submodules; adding /usr/include can make the build use old distro
+    # headers, for example Debian spirv-headers that are too old for this DXVK.
+    if [ -d /usr/x86_64-w64-mingw32/include ]; then
+        DXVK_OPTS+=( "-Dc_args=-I/usr/x86_64-w64-mingw32/include" "-Dcpp_args=-I/usr/x86_64-w64-mingw32/include" )
+    fi
+    DXVK_OPTS+=( "-Dc_link_args=-static-libstdc++ -static-libgcc" )
+    DXVK_OPTS+=( "-Dcpp_link_args=-static-libstdc++ -static-libgcc -lm" )
+    if [ -n "$DXVK_EXTRA_OPTS" ]; then
+        eval "DXVK_OPTS+=( $DXVK_EXTRA_OPTS )"
+    fi
+}
+
+install_dxvk_dlls() {
+    local f dest
+    mkdir -p "$DXVK_PREFIX/x32"
+    local dlls=(
+        src/dxgi/dxgi.dll
+        src/d3d8/d3d8.dll
+        src/d3d9/d3d9.dll
+        src/d3d10/d3d10core.dll
+        src/d3d11/d3d11.dll
+    )
+    local copied=0 missing=()
+    for f in "${dlls[@]}"; do
+        if [ -f "$DXVK_BUILD/$f" ]; then
+            cp -f "$DXVK_BUILD/$f" "$DXVK_PREFIX/x32/$(basename "$f")"
+            if command -v i686-w64-mingw32-strip >/dev/null 2>&1; then
+                i686-w64-mingw32-strip --strip-unneeded "$DXVK_PREFIX/x32/$(basename "$f")" 2>/dev/null || true
+            fi
+            copied=$((copied+1))
+        else
+            missing+=("$f")
+        fi
+    done
+    if [ "$copied" -lt 5 ]; then
+        say "DXVK: copied $copied DLLs, missing: ${missing[*]}"
+    else
+        say "DXVK: copied $copied 32-bit DLLs into $DXVK_PREFIX/x32"
+    fi
+    [ "$copied" -gt 0 ] || die "no DXVK DLLs were copied: the build did not produce d3d11.dll/dxgi.dll"
+}
+
+build_dxvk() {
+    command -v meson >/dev/null || die "meson is not installed"
+    command -v ninja >/dev/null || die "ninja is not installed"
+    command -v i686-w64-mingw32-gcc >/dev/null ||
+        die "i686-w64-mingw32-gcc is required to build the 32-bit DXVK DLLs used by Cascades"
+
+    fetch_dxvk_src
+
+    if [ "$NO_PATCHES" != "1" ]; then
+        dxvk_restore_pristine "$DXVK_SRC"
+        dxvk_series=()
+        for p in "$DXVK_PATCH_DIR"/*.patch; do
+            [ -e "$p" ] || die "no patch in $DXVK_PATCH_DIR"
+            dxvk_series+=("$p")
+        done
+        apply_series_strict "$DXVK_SRC" "${dxvk_series[@]}"
+    fi
+
+    dxvk_configure_options
+    opts_key=$(printf '%s\n' "${DXVK_OPTS[@]}")
+    stamp="$DXVK_BUILD/nv-build-opts.stamp"
+    if [ -f "$DXVK_BUILD/build.ninja" ] && [ "$RECONFIGURE" = "0" ] \
+       && [ -f "$stamp" ] && [ "$(cat "$stamp")" = "$opts_key" ]; then
+        say "DXVK: work dir already configured with the requested options: $DXVK_BUILD"
+    elif [ -f "$DXVK_BUILD/build.ninja" ]; then
+        if [ -f "$stamp" ] && [ "$(cat "$stamp")" != "$opts_key" ]; then
+            say "DXVK: the requested mode has options different from the configured ones: reconfiguring"
+        fi
+        meson setup --reconfigure "${DXVK_OPTS[@]}" "$DXVK_BUILD" "$DXVK_SRC" || die "meson reconfigure failed"
+        printf '%s' "$opts_key" > "$stamp"
+    else
+        mkdir -p "$DXVK_BUILD"
+        meson setup "${DXVK_OPTS[@]}" "$DXVK_BUILD" "$DXVK_SRC" || die "meson setup failed"
+        printf '%s' "$opts_key" > "$stamp"
+    fi
+
+    if [ "$CONFIGURE_ONLY" = "1" ]; then
+        say "DXVK: setup completed (--configure-only)"
+        return 0
+    fi
+
+    series_file_list="$DXVK_BUILD/nv-series-files.txt"
+    verify_work_dir_source DXVK "$DXVK_BUILD" "$DXVK_SRC" || die "DXVK source and work dir do not agree"
+    touch "$DXVK_BUILD/.nv-build-start" 2>/dev/null || true
+    say "DXVK: ninja -j $JOBS"
+    ninja -C "$DXVK_BUILD" -j "$JOBS"
+    install_dxvk_dlls
+    verify_recompilation DXVK "$DXVK_BUILD" "${TOUCHED_FILES[@]:-}"
+    say "installed: $DXVK_PREFIX/x32"
 }
 
 # realign_annotated_tree: after a features-only build the annotated source tree is
@@ -937,6 +1224,25 @@ strip_installed() {
 }
 
 
+build_product_tools() {
+    local script="$DIR/tools/nv_display_args_build.sh"
+    local source="$DIR/tools/nv_display_args.c"
+    local exe="$DIR/tools/nv_display_args.exe"
+
+    [ -f "$script" ] || return 0
+    [ -f "$source" ] || return 0
+
+    if [ ! -x "$exe" ] || [ "$source" -nt "$exe" ] || [ "$script" -nt "$exe" ]; then
+        if command -v i686-w64-mingw32-gcc >/dev/null 2>&1; then
+            say "building tools/nv_display_args.exe"
+            bash "$script" || die "failed to build tools/nv_display_args.exe"
+        elif [ ! -x "$exe" ]; then
+            die "i686-w64-mingw32-gcc is required to build tools/nv_display_args.exe"
+        fi
+    fi
+}
+
+
 write_env_file() {
     mkdir -p "$OUT"
     cat > "$OUT/wine.env" <<EOF
@@ -954,6 +1260,7 @@ export WINE_USE_EGL=0
 export NV_BUILD_MODE="$BUILD_MODE"
 export NV_MESA_WITH_DIAG="$MESA_WITH_DIAG"
 export NV_WINE_WITH_DIAG="$WINE_WITH_DIAG"
+export NV_DXVK_PREFIX="$DXVK_PREFIX"
 export PATH="$WINE_PREFIX/bin:\$PATH"
 export WINE="\$WINE_PREFIX/bin/wine"
 EOF
@@ -962,8 +1269,11 @@ EOF
 
 [ "$DO_MESA" = "1" ] && build_mesa
 [ "$DO_WINE" = "1" ] && build_wine
+[ "$DO_DXVK" = "1" ] && build_dxvk
+build_product_tools
 write_env_file
 say "mode: $BUILD_MODE (Mesa diagnostics=$MESA_WITH_DIAG, Wine diagnostics=$WINE_WITH_DIAG)"
 say "Mesa: $MESA_PREFIX   Wine: $WINE_PREFIX"
+[ "$DO_DXVK" = "1" ] && say "DXVK: $DXVK_PREFIX/x32"
 say "to run a demo: $DIR/run.sh  (it picks the build tree of this repository on its own)"
 say "done"

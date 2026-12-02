@@ -1,5 +1,5 @@
 diff --git a/dlls/ntdll/exception.c b/dlls/ntdll/exception.c
-index 4af1cb2..115b9fd 100644
+index 4af1cb23c96..115b9fded2f 100644
 --- a/dlls/ntdll/exception.c
 +++ b/dlls/ntdll/exception.c
 @@ -233,6 +233,180 @@ static LONG call_vectored_handlers( EXCEPTION_RECORD *rec, CONTEXT *context )
@@ -193,8 +193,41 @@ index 4af1cb2..115b9fd 100644
  
      switch (rec->ExceptionCode)
      {
+diff --git a/dlls/opengl32/thunks.c b/dlls/opengl32/thunks.c
+index 2461d442482..2b3a07add5e 100644
+--- a/dlls/opengl32/thunks.c
++++ b/dlls/opengl32/thunks.c
+@@ -195,6 +195,28 @@ static void WINAPI nv_prog_param_store( GLenum target, GLuint index, const GLdou
+     memcpy( entry->value, value, sizeof(entry->value) );
+ }
+ 
++/* nvdbg:begin */
++static void WINAPI nv_thunk_log( const char *kind, const char *name )
++{
++    static int enabled = -1;
++    static unsigned count;
++    static FILE *f;
++
++    if (enabled < 0)
++    {
++        const char *e = getenv( "WINE_NV_TRACE_THUNKS" );
++        enabled = (e && *e && strcmp(e, "0") != 0) ? 1 : 0;
++        if (enabled)
++        {
++            f = fopen( "/home/wine/tmp/nv_gl_thunks.log", "a" );
++            if (f) setvbuf( f, NULL, _IOLBF, 0 );
++        }
++    }
++    if (!enabled || !f || count >= 500000) return;
++    count++;
++    fprintf( f, "%s %s\n", kind, name );
++}
++/* nvdbg:end */
+ 
+ static GLboolean const_false;
+ static GLboolean const_true = 1;
 diff --git a/dlls/opengl32/unix_wgl.c b/dlls/opengl32/unix_wgl.c
-index 9ccfa22..5ee9ebc 100644
+index f50e7ec3354..cbe81c16d09 100644
 --- a/dlls/opengl32/unix_wgl.c
 +++ b/dlls/opengl32/unix_wgl.c
 @@ -722,12 +722,38 @@ HGLRC wrap_wglCreateContextAttribsARB( TEB *teb, HDC hdc, HGLRC client_shared, c
@@ -237,10 +270,10 @@ index 9ccfa22..5ee9ebc 100644
      if (HandleToULong( client_context ) == (UINT)-1)
      {
 diff --git a/dlls/opengl32/wgl.c b/dlls/opengl32/wgl.c
-index 9bbd170..6f73a06 100644
+index a5437a7c6df..50bfd202d9e 100644
 --- a/dlls/opengl32/wgl.c
 +++ b/dlls/opengl32/wgl.c
-@@ -37,6 +37,29 @@
+@@ -38,6 +38,29 @@
  #include "wine/glu.h"
  #include "wine/rbtree.h"
  #include "wine/debug.h"
@@ -270,7 +303,7 @@ index 9bbd170..6f73a06 100644
  
  WINE_DEFAULT_DEBUG_CHANNEL(opengl);
  WINE_DECLARE_DEBUG_CHANNEL(fps);
-@@ -1137,6 +1160,10 @@ BOOL WINAPI wglDeleteContext( HGLRC handle )
+@@ -1138,6 +1161,10 @@ BOOL WINAPI wglDeleteContext( HGLRC handle )
  BOOL WINAPI wglMakeCurrent( HDC hdc, HGLRC handle )
  {
      TRACE( "hdc %p, handle %p\n", hdc, handle );
@@ -281,7 +314,7 @@ index 9bbd170..6f73a06 100644
      if (!hdc && !handle && !NtCurrentTeb()->glCurrentRC)
      {
          RtlSetLastWin32Error( ERROR_INVALID_HANDLE );
-@@ -1153,6 +1180,11 @@ BOOL WINAPI wglMakeContextCurrentARB( HDC draw_hdc, HDC read_hdc, HGLRC handle )
+@@ -1154,6 +1181,11 @@ BOOL WINAPI wglMakeContextCurrentARB( HDC draw_hdc, HDC read_hdc, HGLRC handle )
      NTSTATUS status;
  
      TRACE( "draw_hdc %p, read_hdc %p, handle %p\n", draw_hdc, read_hdc, handle );
@@ -293,7 +326,7 @@ index 9bbd170..6f73a06 100644
  
      if (!get_context_from_handle( handle, &args.hglrc )) return FALSE;
      if ((context = opengl_client_context_from_handle( handle )) &&
-@@ -1163,6 +1195,11 @@ BOOL WINAPI wglMakeContextCurrentARB( HDC draw_hdc, HDC read_hdc, HGLRC handle )
+@@ -1164,6 +1196,11 @@ BOOL WINAPI wglMakeContextCurrentARB( HDC draw_hdc, HDC read_hdc, HGLRC handle )
      }
  
      if ((status = UNIX_CALL( wglMakeContextCurrentARB, &args ))) WARN( "wglMakeContextCurrentARB returned %#lx\n", status );
@@ -305,7 +338,7 @@ index 9bbd170..6f73a06 100644
      if (status || !args.ret) return FALSE;
  
      if (context) context->current_tid = GetCurrentThreadId();
-@@ -2085,7 +2122,13 @@ BOOL WINAPI wglChoosePixelFormatARB( HDC hdc, const int *attribs_int, const FLOA
+@@ -2237,7 +2274,13 @@ BOOL WINAPI wglChoosePixelFormatARB( HDC hdc, const int *attribs_int, const FLOA
          int o = 0, i;
          for (i = 0; i < 30 && attribs_int[i*2]; i++)
              o += snprintf( buf + o, sizeof(buf) - o, " %#x=%d", attribs_int[i*2], attribs_int[i*2+1] );
@@ -319,7 +352,7 @@ index 9bbd170..6f73a06 100644
  
      if (!NtGdiGetDCDword( hdc, NtGdiIsMemDC, &is_memdc )) is_memdc = 0;
  
-@@ -2158,6 +2201,10 @@ BOOL WINAPI wglChoosePixelFormatARB( HDC hdc, const int *attribs_int, const FLOA
+@@ -2324,6 +2367,10 @@ BOOL WINAPI wglChoosePixelFormatARB( HDC hdc, const int *attribs_int, const FLOA
                  filter_format_array( format_array, num_wgl_formats, ctx.attribs[2 * i],
                                       ctx.attribs[2 * i + 1] );
              }
@@ -330,7 +363,7 @@ index 9bbd170..6f73a06 100644
          }
      }
  
-@@ -2182,6 +2229,31 @@ BOOL WINAPI wglChoosePixelFormatARB( HDC hdc, const int *attribs_int, const FLOA
+@@ -2348,6 +2395,31 @@ BOOL WINAPI wglChoosePixelFormatARB( HDC hdc, const int *attribs_int, const FLOA
          formats[i] = format_array[i] - wgl_formats + 1;
      }
  
@@ -353,8 +386,8 @@ index 9bbd170..6f73a06 100644
 +            if (min_found < 0 || samples_here < min_found) min_found = samples_here;
 +            if (samples_here > max_found) max_found = samples_here;
 +        }
-+        FIXME( "nvlegacy CHOOSE: ok n=%u first=%d primo_sample_buffers=%u primo_campioni=%u "
-+               "campioni_min=%d campioni_max=%d\n", *num_formats, *num_formats ? formats[0] : -1,
++        FIXME( "nvlegacy CHOOSE: ok n=%u first=%d first_sample_buffers=%u first_samples=%u "
++               "samples_min=%d samples_max=%d\n", *num_formats, *num_formats ? formats[0] : -1,
 +               *num_formats ? wgl_formats[formats[0] - 1].sample_buffers : 0,
 +               *num_formats ? wgl_formats[formats[0] - 1].samples : 0, min_found, max_found );
 +    }
@@ -362,7 +395,7 @@ index 9bbd170..6f73a06 100644
      free( format_array );
      return TRUE;
  }
-@@ -2282,6 +2354,14 @@ BOOL WINAPI wglGetPixelFormatAttribivARB( HDC hdc, int index, int plane, UINT co
+@@ -2448,6 +2520,14 @@ BOOL WINAPI wglGetPixelFormatAttribivARB( HDC hdc, int index, int plane, UINT co
              return FALSE;
          }
          else if (nvlegacy_pbuffer_float_fallback()) nvlegacy_fake_float( &formats[index - 1], attrib, &values[i] );
@@ -377,7 +410,7 @@ index 9bbd170..6f73a06 100644
      }
  
      return TRUE;
-@@ -2417,8 +2497,16 @@ PROC WINAPI wglGetProcAddress( LPCSTR name )
+@@ -2583,8 +2663,16 @@ PROC WINAPI wglGetProcAddress( LPCSTR name )
           * above all, whether Wine manages to resolve it: cgGL.dll asks for the NV setters of the current
           * vertex attributes (glVertexAttrib2dvNV/3dvNV/4dvNV, verified in its strings) and the demo
           * depends on them for g_scale/g_translate of the composite pass. */
@@ -394,7 +427,7 @@ index 9bbd170..6f73a06 100644
          WARN( "Function %s unknown\n", name );
          return NULL;
      }
-@@ -3288,6 +3376,9 @@ const GLubyte * WINAPI glGetString( GLenum name )
+@@ -3454,6 +3542,9 @@ const GLubyte * WINAPI glGetString( GLenum name )
  const char * WINAPI wglGetExtensionsStringARB( HDC hdc )
  {
      static int done;
@@ -404,7 +437,7 @@ index 9bbd170..6f73a06 100644
      TRACE( "hdc %p\n", hdc );
      return wgl_extensions;
  }
-@@ -3295,6 +3386,9 @@ const char * WINAPI wglGetExtensionsStringARB( HDC hdc )
+@@ -3461,6 +3552,9 @@ const char * WINAPI wglGetExtensionsStringARB( HDC hdc )
  const char * WINAPI wglGetExtensionsStringEXT(void)
  {
      static int done;
@@ -415,13 +448,13 @@ index 9bbd170..6f73a06 100644
      return wgl_extensions;
  }
 diff --git a/dlls/win32u/opengl.c b/dlls/win32u/opengl.c
-index a681c71..65ee8a7 100644
+index 514e30593b6..f7fdd0407ff 100644
 --- a/dlls/win32u/opengl.c
 +++ b/dlls/win32u/opengl.c
-@@ -39,6 +39,25 @@
+@@ -99,6 +99,25 @@ static BOOL nv_wgl_srgb_formats( void )
+     return cached;
+ }
  
- #include "dibdrv/dibdrv.h"
- #include <stdlib.h>
 +/* nvdbg:begin */
 +/* nvdbg:begin */
 +/* nvdbg:begin */
@@ -432,7 +465,7 @@ index a681c71..65ee8a7 100644
 +static BOOL nvlegacy_wgl_trace( void )
 +{
 +    static int cached = -1;
-+    if (cached < 0) cached = !!getenv( "WINE_NV_TRACE_WGL" );
++    if (cached < 0) cached = !!nv_wine_getenv_cached( "WINE_NV_TRACE_WGL" );
 +    return cached;
 +}
 +/* nvdbg:end */
@@ -444,7 +477,7 @@ index a681c71..65ee8a7 100644
  
  /* Which path copies the colour of a pbuffer bound to a texture: "activate"
   * (default) uses drawable_activate() on the application context, the same idiom already
-@@ -452,6 +471,21 @@ static int nvlegacy_pbuffer_source_mode( void )
+@@ -515,6 +534,21 @@ static int nvlegacy_pbuffer_source_mode( void )
      return cached;
  }
  
@@ -454,7 +487,7 @@ index a681c71..65ee8a7 100644
 +    static int cached = -1;
 +    if (cached < 0)
 +    {
-+        const char *v = getenv( "WINE_NV_PBUFFER_COPY" );
++        const char *v = nv_wine_getenv_cached( "WINE_NV_PBUFFER_COPY" );
 +        /* Measured on Nalu: both paths give the SAME content per frame (byte sum 793.7e6 vs
 +                 * 793.5e6), so the internal context was not the problem. It stays an A/B knob and
 +                 * the default is the old behaviour, to avoid introducing an unmeasured change. */
@@ -466,7 +499,7 @@ index a681c71..65ee8a7 100644
  
  WINE_DEFAULT_DEBUG_CHANNEL(wgl);
  
-@@ -642,6 +676,23 @@ struct pbuffer
+@@ -711,6 +745,23 @@ struct pbuffer
  static GLenum nv_pbuffer_image_target( const struct pbuffer *pbuffer )
  {
      GLenum target = pbuffer->texture_target ? pbuffer->texture_target : GL_TEXTURE_2D;
@@ -481,7 +514,7 @@ index a681c71..65ee8a7 100644
 +        static int use_face = -1;
 +        if (use_face < 0)
 +        {
-+            const char *e = getenv( "WINE_NV_CUBE_FACE_TARGET" );
++            const char *e = nv_wine_getenv_cached( "WINE_NV_CUBE_FACE_TARGET" );
 +            use_face = (e && !strcmp( e, "0" )) ? 0 : 1;
 +        }
 +        if (!use_face) return target;
@@ -490,7 +523,7 @@ index a681c71..65ee8a7 100644
      if (target == GL_TEXTURE_CUBE_MAP /*0x8513*/)
          return pbuffer->cube_face ? pbuffer->cube_face : GL_TEXTURE_CUBE_MAP_POSITIVE_X;
      return target;
-@@ -753,6 +804,16 @@ static void nv_context_forget( struct opengl_context *context )
+@@ -846,6 +897,16 @@ static void nv_context_forget( struct opengl_context *context )
      }
  }
  
@@ -507,7 +540,7 @@ index a681c71..65ee8a7 100644
  
  /* nvlegacy: forces the read-back + upload path for depth render textures, skipping
   * the blit. Measured: on the 1024x1024 pbuffer the blit reports no error (so the
-@@ -1466,9 +1527,31 @@ static struct framebuffer_surface *framebuffer_from_opengl_drawable( struct open
+@@ -1588,6 +1649,21 @@ static struct framebuffer_surface *framebuffer_from_opengl_drawable( struct open
  
  static const struct opengl_drawable_funcs egldrv_pbuffer_funcs;
  
@@ -529,6 +562,10 @@ index a681c71..65ee8a7 100644
  
  static struct opengl_drawable *get_target( struct opengl_drawable *drawable )
  {
+@@ -1597,6 +1673,13 @@ static struct opengl_drawable *get_target( struct opengl_drawable *drawable )
+      * display modes reached get_target() with drawable == NULL and the helper hung in the
+      * exception path. */
+     if (!drawable) return NULL;
 +/* nvdbg:begin */
 +    /* The helper below belongs to the diagnostics series, so calling it from a features
 +     * path makes 0001 depend on 0002: the release build (0001 alone) failed with
@@ -539,7 +576,7 @@ index a681c71..65ee8a7 100644
      if (drawable->funcs == &framebuffer_surface_funcs) return framebuffer_from_opengl_drawable( drawable )->target;
      return drawable;
  }
-@@ -1486,6 +1569,9 @@ static void make_client_context_current(void)
+@@ -1614,6 +1697,9 @@ static void make_client_context_current(void)
          return;
      }
      /* nvlegacy: see nv_float_pbuffer_bound */
@@ -549,7 +586,7 @@ index a681c71..65ee8a7 100644
      nv_float_pbuffer_bound( context, get_target( context->draw ) );
      if (nvlegacy_pbuffer_rt_fbo())
          nv_render_tex_bound( context, get_target( context->draw ) );   /* nvlegacy */
-@@ -1642,6 +1728,18 @@ static void destroy_framebuffer_attachment( struct opengl_drawable *drawable, GL
+@@ -1770,6 +1856,18 @@ static void destroy_framebuffer_attachment( struct opengl_drawable *drawable, GL
  }
  
  
@@ -559,7 +596,7 @@ index a681c71..65ee8a7 100644
 +    static int is_active = -1;
 +
 +    if (is_active < 0)
-+        is_active = getenv( "WINE_NV_TRACE_FBO" ) ? 1 : 0;
++        is_active = nv_wine_getenv_cached( "WINE_NV_TRACE_FBO" ) ? 1 : 0;
 +    if (!is_active)
 +        return;
 +    FIXME( "nvlegacy BIND-FBO slot=%d target=%#x obj_name=%u\n", site, target, name );
@@ -568,7 +605,7 @@ index a681c71..65ee8a7 100644
  
  static GLuint create_framebuffer( struct opengl_drawable *drawable, const struct wgl_pixel_format *desc, SIZE size )
  {
-@@ -1653,6 +1751,9 @@ static GLuint create_framebuffer( struct opengl_drawable *drawable, const struct
+@@ -1781,6 +1879,9 @@ static GLuint create_framebuffer( struct opengl_drawable *drawable, const struct
      if (drawable->stereo) count *= 2;
  
      funcs->p_glGenFramebuffers( 1, &fbo );
@@ -578,7 +615,7 @@ index a681c71..65ee8a7 100644
      funcs->p_glBindFramebuffer( GL_FRAMEBUFFER, fbo );  /* upstream: attachments target the bound FBO */
  
      for (GLuint i = 0; i < count; i++)
-@@ -1827,6 +1928,11 @@ nv_float_pbuffer_bound( struct opengl_context *context, struct opengl_drawable *
+@@ -1961,6 +2062,11 @@ nv_float_pbuffer_bound( struct opengl_context *context, struct opengl_drawable *
          BOOL promotion = nvlegacy_pbuffer_promote_float() && drawable->nv_render_tex;
          if (!promotion)
          {
@@ -590,7 +627,7 @@ index a681c71..65ee8a7 100644
              return;
          }
          /* nvlegacy: we decide the promotion here, so mark the drawable: that also keeps
-@@ -1840,6 +1946,11 @@ nv_float_pbuffer_bound( struct opengl_context *context, struct opengl_drawable *
+@@ -1974,6 +2080,11 @@ nv_float_pbuffer_bound( struct opengl_context *context, struct opengl_drawable *
              if (driver_funcs->p_describe_pixel_format( drawable->format, &d3 ) && d3.pfd.cDepthBits)
                  drawable->nv_float_depth = d3.pfd.cDepthBits;
          }
@@ -602,7 +639,7 @@ index a681c71..65ee8a7 100644
      }
  
      if (!drawable->draw_fbo)
-@@ -1866,8 +1977,21 @@ nv_float_pbuffer_bound( struct opengl_context *context, struct opengl_drawable *
+@@ -2000,8 +2111,21 @@ nv_float_pbuffer_bound( struct opengl_context *context, struct opengl_drawable *
          drawable->read_fbo = drawable->draw_fbo = create_framebuffer( drawable, &desc, drawable->virtual_size );
          if (!drawable->draw_fbo)
          {
@@ -624,7 +661,7 @@ index a681c71..65ee8a7 100644
  
      }
      funcs->p_glBindFramebuffer( fb, drawable->draw_fbo );
-@@ -2178,6 +2302,23 @@ static GLuint nv_cube_face_store( struct opengl_context *context, struct pbuffer
+@@ -2297,6 +2421,23 @@ static GLuint nv_cube_face_store( struct opengl_context *context, struct pbuffer
       * it once per frame. Attaching the selected FACE of the application's depth cube is the
       * same trick as the colour case, only on GL_DEPTH_ATTACHMENT. */
      BOOL depth_only = (pbuffer->texture_format == GL_DEPTH_COMPONENT);
@@ -648,7 +685,7 @@ index a681c71..65ee8a7 100644
  
      if (!pbuffer->nv_cube_attached_fbo)
      {
-@@ -2224,14 +2365,51 @@ static GLuint nv_cube_face_store( struct opengl_context *context, struct pbuffer
+@@ -2343,14 +2484,51 @@ static GLuint nv_cube_face_store( struct opengl_context *context, struct pbuffer
          {
              const GLenum err = funcs->p_glGetError();
              funcs->p_glBindFramebuffer( GL_DRAW_FRAMEBUFFER, (GLuint) prev_draw );
@@ -690,7 +727,7 @@ index a681c71..65ee8a7 100644
 +    static int cached = -1;
 +    if (cached < 0)
 +    {
-+        const char *e = getenv( "WINE_NV_CUBE_FACE_TRACE_MAX" );
++        const char *e = nv_wine_getenv_cached( "WINE_NV_CUBE_FACE_TRACE_MAX" );
 +        cached = e ? atoi( e ) : 24;
 +        if (cached < 0) cached = 0;
 +    }
@@ -700,7 +737,7 @@ index a681c71..65ee8a7 100644
  
  static void nv_cube_face_latch( struct opengl_context *context, struct pbuffer *pbuffer, GLenum face )
  {
-@@ -2260,6 +2438,17 @@ static void nv_cube_face_latch( struct opengl_context *context, struct pbuffer *
+@@ -2379,6 +2557,17 @@ static void nv_cube_face_latch( struct opengl_context *context, struct pbuffer *
       * drawable the calling context renders into. */
      if (get_target( context->draw ) != pbuffer->drawable)
      {
@@ -718,7 +755,7 @@ index a681c71..65ee8a7 100644
          return;
      }
      funcs->p_glGetIntegerv( GL_DRAW_FRAMEBUFFER_BINDING, &prev_draw );
-@@ -2297,6 +2486,40 @@ static void nv_cube_face_latch( struct opengl_context *context, struct pbuffer *
+@@ -2416,6 +2605,40 @@ static void nv_cube_face_latch( struct opengl_context *context, struct pbuffer *
      if (scissor_on) funcs->p_glEnable( GL_SCISSOR_TEST );
      if (!done) return;
      pbuffer->nv_cube_latched++;
@@ -759,7 +796,7 @@ index a681c71..65ee8a7 100644
      pbuffer->nv_cube_face_seen = face;
  }
  
-@@ -2359,6 +2582,33 @@ static void nv_cube_face_restore( struct opengl_context *context, struct pbuffer
+@@ -2478,6 +2701,33 @@ static void nv_cube_face_restore( struct opengl_context *context, struct pbuffer
      if (!done) return;
      pbuffer->nv_cube_latched++;
  
@@ -793,7 +830,7 @@ index a681c71..65ee8a7 100644
  
      pbuffer->nv_cube_face_seen = face;
  }
-@@ -2396,6 +2646,26 @@ static GLuint nv_rt_fb( const struct pbuffer *pbuffer )
+@@ -2515,6 +2765,26 @@ static GLuint nv_rt_fb( const struct pbuffer *pbuffer )
  static void
  nv_render_tex_bound( struct opengl_context *context, struct opengl_drawable *drawable )
  {
@@ -804,7 +841,7 @@ index a681c71..65ee8a7 100644
 +     * 3072x2048, 2048x2048, 640x400, 1280x800) and the two 428x268 bloom drawables did not,
 +     * which could mean either "never called" or "refused by the render_tex gate" - this
 +     * placement tells the two apart. */
-+    if (getenv("WINE_NV_TRACE_RT_REASON") != NULL && drawable)
++    if (nv_wine_getenv_cached("WINE_NV_TRACE_RT_REASON") != NULL && drawable)
 +    {
 +        static unsigned nv_reasons;
 +        /* nvdbg:begin */
@@ -820,7 +857,7 @@ index a681c71..65ee8a7 100644
  
      static const GLenum complete_enum = 0x8cd5; /* GL_FRAMEBUFFER_COMPLETE. Checked against
       * the value returned by glCheckFramebufferStatus; 0x8cd9 is
-@@ -2419,6 +2689,13 @@ nv_render_tex_bound( struct opengl_context *context, struct opengl_drawable *dra
+@@ -2538,6 +2808,13 @@ nv_render_tex_bound( struct opengl_context *context, struct opengl_drawable *dra
          (!drawable->nv_render_tex &&
           !(nvlegacy_rt_color_float_store() && drawable->nv_float_pbuffer)) || !context)
          return;
@@ -834,7 +871,7 @@ index a681c71..65ee8a7 100644
      if (!fbo_ctx)
      {
          memset( &desc, 0, sizeof(desc) );
-@@ -2464,6 +2741,10 @@ nv_render_tex_bound( struct opengl_context *context, struct opengl_drawable *dra
+@@ -2583,6 +2860,10 @@ nv_render_tex_bound( struct opengl_context *context, struct opengl_drawable *dra
          fbo_ctx = create_framebuffer( drawable, &desc, drawable->virtual_size );
          if (!fbo_ctx)
          {
@@ -845,22 +882,22 @@ index a681c71..65ee8a7 100644
              return;
          }
          /* nvlegacy: the store just created must be initialised, because a fresh depth
-@@ -2483,6 +2764,29 @@ nv_render_tex_bound( struct opengl_context *context, struct opengl_drawable *dra
+@@ -2610,6 +2891,29 @@ nv_render_tex_bound( struct opengl_context *context, struct opengl_drawable *dra
          /* draw_fbo/read_fbo of the drawable = the most recently created (diagnostics), but the
                   * copy must use the CURRENT contexts name: the one in the per-context registry. */
          drawable->read_fbo = drawable->draw_fbo = fbo_ctx;
 +        /* nvdbg:begin */
 +        {
-+            GLuint nome_att = 0;
-+            GLenum tipo_att = 0;
++            GLuint att_name = 0;
++            GLenum att_type = 0;
 +            funcs->p_glBindFramebuffer( GL_FRAMEBUFFER, fbo_ctx );
 +            funcs->p_glGetFramebufferAttachmentParameteriv( GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
-+                                                            GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE, &tipo_att );
++                                                            GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE, &att_type );
 +            funcs->p_glGetFramebufferAttachmentParameteriv( GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
-+                                                            GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME, &nome_att );
++                                                            GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME, &att_name );
 +            /* nvdbg:begin */
-+            FIXME( "nvlegacy PFB-RT-IDENTITA: drawable %p fbo=%u attaccamento=%#x nome=%u lato=%d float=%d\n",
-+                   drawable, fbo_ctx, tipo_att, nome_att, drawable->virtual_size.cx,
++            FIXME( "nvlegacy PFB-RT-IDENTITA: drawable %p fbo=%u attachment=%#x name=%u width=%d float=%d\n",
++                   drawable, fbo_ctx, att_type, att_name, drawable->virtual_size.cx,
 +                   (int)drawable->nv_float_pbuffer );
 +            /* nvdbg:end */
 +            funcs->p_glGetError();
@@ -875,7 +912,7 @@ index a681c71..65ee8a7 100644
      }
  
      fbo_ctx = nv_rt_fb_per_ctx( drawable, context );
-@@ -2504,7 +2808,12 @@ static void resize_framebuffer( struct opengl_drawable *drawable, const struct w
+@@ -2631,7 +2935,12 @@ static void resize_framebuffer( struct opengl_drawable *drawable, const struct w
      if (drawable->doublebuffer) count *= 2;
      if (drawable->stereo) count *= 2;
  
@@ -888,7 +925,7 @@ index a681c71..65ee8a7 100644
  
      for (GLuint i = 0; i < count; i++) resize_framebuffer_attachment( drawable, fbo, GL_COLOR_ATTACHMENT0 + i, desc, size );
      if (desc->pfd.cDepthBits) resize_framebuffer_attachment( drawable, fbo, GL_DEPTH_ATTACHMENT, desc, size );
-@@ -2522,7 +2831,12 @@ static void destroy_framebuffer( struct opengl_drawable *drawable, const struct
+@@ -2649,7 +2958,12 @@ static void destroy_framebuffer( struct opengl_drawable *drawable, const struct
      if (drawable->doublebuffer) count *= 2;
      if (drawable->stereo) count *= 2;
  
@@ -901,7 +938,7 @@ index a681c71..65ee8a7 100644
  
      for (GLuint i = 0; i < count; i++) destroy_framebuffer_attachment( drawable, fbo, GL_COLOR_ATTACHMENT0 + i );
      if (desc->pfd.cDepthBits) destroy_framebuffer_attachment( drawable, fbo, GL_DEPTH_ATTACHMENT );
-@@ -2642,7 +2956,87 @@ static GLenum nv_fshack_filter( void )
+@@ -2769,7 +3083,87 @@ static GLenum nv_fshack_filter( void )
      }
      return cached ? 0x2600 /* GL_NEAREST */ : 0x2601 /* GL_LINEAR */;
  }
@@ -928,9 +965,9 @@ index a681c71..65ee8a7 100644
 +    FILE *f;
 +    int i, maxd = 8;
 +
-+    dir = getenv( "WINE_NV_FSHACK_DUMP" );
++    dir = nv_wine_getenv_cached( "WINE_NV_FSHACK_DUMP" );
 +    if (!dir || !*dir) return;
-+    { const char *m = getenv( "WINE_NV_FSHACK_DUMP_MAX" );
++    { const char *m = nv_wine_getenv_cached( "WINE_NV_FSHACK_DUMP_MAX" );
 +      if (m && *m) maxd = atoi( m ); }
 +    if (count >= maxd) return;
 +    if (w <= 0 || h <= 0 || w > 4096 || h > 2160) return;
@@ -990,7 +1027,7 @@ index a681c71..65ee8a7 100644
  
  /* nv-legacy (fullscreen hack, plan A): the present source is the app's viewport.
   * Measured: for demos that use pbuffers with WGL_NV_render_texture, the read FBO's
-@@ -2715,8 +3109,18 @@ static void blit_framebuffer_surface( struct opengl_drawable *drawable )
+@@ -2842,8 +3236,18 @@ static void blit_framebuffer_surface( struct opengl_drawable *drawable )
      TRACE( "%s src %s dst %s fbo %u\n", debugstr_opengl_drawable( drawable ), wine_dbgstr_point( (POINT *)&src ),
             wine_dbgstr_point( (POINT *)&dst ), drawable->read_fbo );
  
@@ -1009,7 +1046,7 @@ index a681c71..65ee8a7 100644
      funcs->p_glDrawBuffer( GL_BACK );
      if (drawable->srgb && nv_fshack_srgb_enabled()) funcs->p_glEnable( GL_FRAMEBUFFER_SRGB );
  
-@@ -2725,6 +3129,10 @@ static void blit_framebuffer_surface( struct opengl_drawable *drawable )
+@@ -2852,6 +3256,10 @@ static void blit_framebuffer_surface( struct opengl_drawable *drawable )
      funcs->p_glBindFramebuffer( 0x8CA8 /* GL_READ_FRAMEBUFFER */, drawable->read_fbo );
      if (nv_fshack_viewport_src( funcs, &drawable->virtual_size, &src, &src_x, &src_y ))
      {
@@ -1020,7 +1057,7 @@ index a681c71..65ee8a7 100644
      }
      else
      {
-@@ -2735,6 +3143,10 @@ static void blit_framebuffer_surface( struct opengl_drawable *drawable )
+@@ -2862,6 +3270,10 @@ static void blit_framebuffer_surface( struct opengl_drawable *drawable )
                   * resize_framebuffer. */
          src = drawable->virtual_size;
          src_x = src_y = 0;
@@ -1031,7 +1068,7 @@ index a681c71..65ee8a7 100644
      }
      nv_fshack_fit( src.cx, src.cy, dst.cx, dst.cy, &fit_x, &fit_y, &fit_w, &fit_h );
  
-@@ -2744,6 +3156,82 @@ static void blit_framebuffer_surface( struct opengl_drawable *drawable )
+@@ -2871,6 +3283,82 @@ static void blit_framebuffer_surface( struct opengl_drawable *drawable )
      sub_rect = (src_x || src_y || src.cx != drawable->virtual_size.cx ||
                        src.cy != drawable->virtual_size.cy);
  
@@ -1081,7 +1118,7 @@ index a681c71..65ee8a7 100644
 +                 * same shape as the DEPTH-BIND gate. */
 +                static int blit_trace = -1;
 +                if (blit_trace < 0)
-+                    blit_trace = getenv( "WINE_NV_TRACE_FBO" ) ? 1 : 0;
++                    blit_trace = nv_wine_getenv_cached( "WINE_NV_TRACE_FBO" ) ? 1 : 0;
 +                /* nvdbg:begin */
 +                if (blit_trace)
 +FIXME( "nvlegacy BLIT-FBO: read=%u draw=%u | read A0=%d A1=%d | draw A0=%d A1=%d | trap_src_size=%d,%d | hwnd=%p\n",
@@ -1114,7 +1151,7 @@ index a681c71..65ee8a7 100644
      /* Careful: do NOT force the BLIT branch just because of a sub-rectangle. Measured with
           * WINE_NV_FSHACK_BLITONLY=1 on Timbury, same executable: the glBlitFramebuffer from
           * the read FBO brings nothing to screen and the whole run is black (user's verdict).
-@@ -2791,6 +3279,9 @@ static void blit_framebuffer_surface( struct opengl_drawable *drawable )
+@@ -2922,6 +3410,9 @@ static void blit_framebuffer_surface( struct opengl_drawable *drawable )
  
      if (drawable->srgb && nv_fshack_srgb_enabled()) funcs->p_glDisable( GL_FRAMEBUFFER_SRGB );
  
@@ -1124,7 +1161,7 @@ index a681c71..65ee8a7 100644
  }
  
  /* nv-legacy (fullscreen hack, piece 1): a windows surface follows the window size, but
-@@ -2885,7 +3376,12 @@ static BOOL framebuffer_surface_swap( struct opengl_drawable *drawable )
+@@ -3016,7 +3507,12 @@ static BOOL framebuffer_surface_swap( struct opengl_drawable *drawable )
  
          if (drawable->draw_fbo != drawable->read_fbo)
          {
@@ -1137,7 +1174,7 @@ index a681c71..65ee8a7 100644
              funcs->p_glGetFramebufferAttachmentParameteriv( GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME, (GLint *)&front );
              funcs->p_glGetFramebufferAttachmentParameteriv( GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT1, GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME, (GLint *)&back );
              funcs->p_glFramebufferRenderbuffer( GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, back );
-@@ -2900,7 +3396,12 @@ static BOOL framebuffer_surface_swap( struct opengl_drawable *drawable )
+@@ -3031,7 +3527,12 @@ static BOOL framebuffer_surface_swap( struct opengl_drawable *drawable )
              }
          }
  
@@ -1150,7 +1187,7 @@ index a681c71..65ee8a7 100644
          funcs->p_glGetFramebufferAttachmentParameteriv( GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME, &front );
          funcs->p_glGetFramebufferAttachmentParameteriv( GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT1, GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME, &back );
          funcs->p_glFramebufferTexture( GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, back, 0 );
-@@ -3185,6 +3686,9 @@ static BOOL describe_egl_config( EGLConfig config, struct wgl_pixel_format *fmt,
+@@ -3316,6 +3817,9 @@ static BOOL describe_egl_config( EGLConfig config, struct wgl_pixel_format *fmt,
  
  static BOOL egldrv_describe_pixel_format( int format, struct wgl_pixel_format *desc )
  {
@@ -1160,7 +1197,7 @@ index a681c71..65ee8a7 100644
      struct egl_platform *egl = &display_egl;
      int count = egl->config_count;
  
-@@ -4160,6 +4664,10 @@ static struct pbuffer *pbuffer_create( int format, SIZE size, const int *attribs
+@@ -4303,6 +4807,10 @@ static struct pbuffer *pbuffer_create( int format, SIZE size, const int *attribs
          }
      }
  
@@ -1171,7 +1208,7 @@ index a681c71..65ee8a7 100644
      if (driver_funcs->p_pbuffer_create( pbuffer->hdc, format, size, largest, pbuffer->texture_format,
                                          pbuffer->texture_target, max_level, &pbuffer->drawable ))
      {
-@@ -4179,6 +4687,14 @@ static struct pbuffer *pbuffer_create( int format, SIZE size, const int *attribs
+@@ -4322,6 +4830,14 @@ static struct pbuffer *pbuffer_create( int format, SIZE size, const int *attribs
                  pbuffer->drawable->nv_rt_color[1] = (unsigned char)d2.pfd.cGreenBits;
                  pbuffer->drawable->nv_rt_color[2] = (unsigned char)d2.pfd.cBlueBits;
                  pbuffer->drawable->nv_rt_color[3] = (unsigned char)d2.pfd.cAlphaBits;
@@ -1186,7 +1223,24 @@ index a681c71..65ee8a7 100644
              }
          }
          set_dc_opengl_drawable( pbuffer->hdc, pbuffer->drawable );
-@@ -4440,7 +4956,27 @@ static BOOL context_sync_drawables( struct opengl_context *context, HDC draw_hdc
+@@ -4435,6 +4951,16 @@ static BOOL win32u_wglSetPixelFormat( HDC hdc, int new_format, const PIXELFORMAT
+ 
+         if ((old_format = get_window_pixel_format( hwnd ))) return old_format == new_format;
+ 
++        /* nvdbg:begin */
++        if (nvlegacy_wgl_trace() && pixel_formats)
++        {
++            const struct wgl_pixel_format *f = &pixel_formats[new_format - 1];
++            FIXME( "nvlegacy SET-PFD: hwnd=%p format=%d samples=%d buffers=%d rgba=%d/%d/%d/%d depth=%d stencil=%d\n",
++                   hwnd, new_format, f->samples, f->sample_buffers,
++                   f->pfd.cRedBits, f->pfd.cGreenBits, f->pfd.cBlueBits, f->pfd.cAlphaBits,
++                   f->pfd.cDepthBits, f->pfd.cStencilBits );
++        }
++        /* nvdbg:end */
+ 
+         if (!(drawable = get_window_unused_drawable( hwnd, new_format ))) return FALSE;
+         set_window_opengl_drawable( hwnd, drawable, TRUE );
+@@ -4584,7 +5110,27 @@ static BOOL context_sync_drawables( struct opengl_context *context, HDC draw_hdc
      /* nvlegacy: if the drawable is a float-format pbuffer, re-bind its FBO: the driver's
           * GLX make-current returns to the drawable's framebuffer (an 8-bit pixmap) and the
           * exposure scales would be truncated. */
@@ -1214,7 +1268,7 @@ index a681c71..65ee8a7 100644
          NtCurrentTeb()->glReserved2 = NtCurrentTeb()->glContext = context;
          /* set the new context drawables before doing anything else, something might expect to find them there */
          context_exchange_drawables( context, &new_draw, &new_read );
-@@ -4583,12 +5119,25 @@ nv_mkcur_trace( const char *where, struct opengl_drawable *draw, struct opengl_d
+@@ -4727,12 +5273,25 @@ nv_mkcur_trace( const char *where, struct opengl_drawable *draw, struct opengl_d
      if (new_val && n_seen < (int)ARRAY_SIZE( seen ))
          seen[n_seen++] = draw;
      n++;
@@ -1240,7 +1294,7 @@ index a681c71..65ee8a7 100644
  return pbuffer->hdc;
  }
  
-@@ -4797,6 +5346,14 @@ nv_depth_bind_trace( const char *where, struct pbuffer *pbuffer, GLenum target,
+@@ -4941,6 +5500,14 @@ nv_depth_bind_trace( const char *where, struct pbuffer *pbuffer, GLenum target,
  
      funcs->p_glGetIntegerv( GL_DEPTH_BITS, &depth_bits );
      funcs->p_glGetIntegerv( GL_STENCIL_BITS, &stencil_bits );
@@ -1255,7 +1309,7 @@ index a681c71..65ee8a7 100644
  }
  
  
-@@ -4812,6 +5369,186 @@ nv_depth_bind_trace( const char *where, struct pbuffer *pbuffer, GLenum target,
+@@ -4956,6 +5523,186 @@ nv_depth_bind_trace( const char *where, struct pbuffer *pbuffer, GLenum target,
   * bindings, so the measurement concluded nothing. */
  static unsigned nv_sample_required;
  
@@ -1275,7 +1329,7 @@ index a681c71..65ee8a7 100644
 +                                                                      * today already). */
 +
 +    if (is_active < 0)
-+        is_active = getenv( "WINE_NV_TRACE_DEPTHBIND" ) ? 1 : 0;
++        is_active = nv_wine_getenv_cached( "WINE_NV_TRACE_DEPTHBIND" ) ? 1 : 0;
 +    if (!is_active || n >= 4000 || w <= 0 || h <= 0)   /* cap raised: 150 ran out at once, hiding the sample_grid */
 +        return;
 +
@@ -1442,7 +1496,7 @@ index a681c71..65ee8a7 100644
  
  /* nvlegacy: state of the pbuffer's context at depth-to-texture bind time. Separates
   * (a) the 1024x1024 shadow pass exists here too but does not write into the map
-@@ -4821,6 +5558,38 @@ static unsigned nv_sample_required;
+@@ -4965,6 +5712,38 @@ static unsigned nv_sample_required;
   * (total 10280). Note: the GL function table here is the global display_funcs of type
   * struct opengl_funcs (NOT "opengl_display_functions": that type does not exist in this
   * file and the first version of the patch did not compile). */
@@ -1455,7 +1509,7 @@ index a681c71..65ee8a7 100644
 +    GLint vp[4], sc[4], dbits, dtest, dmask, cull, fbo, fp_arb, vp_arb, fp_nv;
 +
 +    if (is_active < 0)
-+        is_active = getenv( "WINE_NV_TRACE_DEPTHBIND" ) ? 1 : 0;
++        is_active = nv_wine_getenv_cached( "WINE_NV_TRACE_DEPTHBIND" ) ? 1 : 0;
 +    if (!is_active || n >= 30)
 +        return;
 +    n++;
@@ -1481,7 +1535,7 @@ index a681c71..65ee8a7 100644
  
  
  
-@@ -4848,6 +5617,18 @@ static void nv_select_read_buffer( const struct opengl_funcs *funcs, struct pbuf
+@@ -4992,6 +5771,18 @@ static void nv_select_read_buffer( const struct opengl_funcs *funcs, struct pbuf
      if (!nvlegacy_depth_readbuf() || !pbuffer || !pbuffer->drawable) return;
      buf = pbuffer->drawable->doublebuffer ? GL_BACK : GL_FRONT;
      funcs->p_glReadBuffer( buf );
@@ -1500,7 +1554,7 @@ index a681c71..65ee8a7 100644
  }
  
  /* nvlegacy: cheap probe (64x64) of the drawable's persistent store in our context:
-@@ -4916,6 +5697,11 @@ static struct opengl_context *nv_rt_pick_context( struct pbuffer *pbuffer,
+@@ -5060,6 +5851,11 @@ static struct opengl_context *nv_rt_pick_context( struct pbuffer *pbuffer,
      {
          struct opengl_context *ctx = drawable->nv_rt_map[i].ctx;
          min = nv_rt_depth_min( ctx, drawable, funcs, &cov );
@@ -1512,7 +1566,7 @@ index a681c71..65ee8a7 100644
          if (min < 0.999f && min > 0.001f && cov >= 1 && cov <= 600)   /* nvlegacy (0046): plausibilita' */
          {
              pbuffer->nv_context_full = ctx;
-@@ -4959,6 +5745,12 @@ static void nv_pbuffer_detach_copy( struct opengl_context *context )
+@@ -5103,6 +5899,12 @@ static void nv_pbuffer_detach_copy( struct opengl_context *context )
          if (!p || p->drawable != drawable) continue;
          if (!nv_pbuffer_binds_depth( p )) continue;
          funcs->p_glBindTexture( p->texture_target, nv_late[i].texture );
@@ -1525,7 +1579,7 @@ index a681c71..65ee8a7 100644
          bind_depth_buffer_to_texture( p );
      }
  }
-@@ -5049,6 +5841,10 @@ static BOOL nv_pbuffer_copy_in_line( struct pbuffer *pbuffer, struct opengl_cont
+@@ -5193,6 +5995,10 @@ static BOOL nv_pbuffer_copy_in_line( struct pbuffer *pbuffer, struct opengl_cont
      {
          /* nvlegacy: the texture lives in the context that bound it: uploading it in the swap's
                   * context meant writing to a different namesake (GL names are per-context). */
@@ -1536,7 +1590,7 @@ index a681c71..65ee8a7 100644
      }
      else make_client_context_current();
      funcs->p_glPixelStorei( GL_UNPACK_ALIGNMENT, 1 );
-@@ -5071,6 +5867,11 @@ static BOOL nv_pbuffer_copy_in_line( struct pbuffer *pbuffer, struct opengl_cont
+@@ -5215,6 +6021,11 @@ static BOOL nv_pbuffer_copy_in_line( struct pbuffer *pbuffer, struct opengl_cont
          else if (inner == 0x88F0 /*DEPTH24_STENCIL8*/) pix_kind = 0x8414 /*UNSIGNED_INT_24_8*/;
          funcs->p_glTexSubImage2D( nv_pbuffer_image_target( pbuffer ), 0, 0, 0, w, h, GL_DEPTH_COMPONENT, GL_FLOAT, client_data );
          (void)i2;
@@ -1548,7 +1602,7 @@ index a681c71..65ee8a7 100644
      }
      free( client_data );
      return min < 0.999f;
-@@ -5095,6 +5896,15 @@ static struct opengl_context *nv_pbuffer_pick_full_context( struct pbuffer *pbuf
+@@ -5239,6 +6050,15 @@ static struct opengl_context *nv_pbuffer_pick_full_context( struct pbuffer *pbuf
          struct opengl_context *ctx = pbuffer->nv_contexts[i];
          if (!ctx) continue;
          min = nv_fb0_depth_min( ctx, pbuffer, funcs, &cov );
@@ -1564,7 +1618,7 @@ index a681c71..65ee8a7 100644
          if (min < 0.999f && min > 0.01f && cov >= 1)
          {
              pbuffer->nv_context_full = ctx;
-@@ -5149,6 +5959,30 @@ static BOOL bind_depth_buffer_to_texture( struct pbuffer *pbuffer )
+@@ -5293,6 +6113,30 @@ static BOOL bind_depth_buffer_to_texture( struct pbuffer *pbuffer )
      /* nvlegacy: if the current context does not have the draw in this pbuffer's system
           * framebuffer, switch to the context that does. Without creating GL objects: the
           * persistent FBO owned by Wine corrupted the image (steps 0035..0046). */
@@ -1595,7 +1649,7 @@ index a681c71..65ee8a7 100644
  
      funcs->p_glGetIntegerv( binding_from_target( target ), &prev_tex );
      /* nvlegacy: keep the (pbuffer,buffer) -> texture association while it is visible, and put it
-@@ -5184,6 +6018,16 @@ static BOOL bind_depth_buffer_to_texture( struct pbuffer *pbuffer )
+@@ -5328,6 +6172,16 @@ static BOOL bind_depth_buffer_to_texture( struct pbuffer *pbuffer )
      if (pbuffer->texture_target == GL_TEXTURE_CUBE_MAP && prev_tex)
      {
          if (!pbuffer->nv_cube_tex) pbuffer->nv_cube_tex = (GLuint) prev_tex;
@@ -1612,7 +1666,7 @@ index a681c71..65ee8a7 100644
      }
  
      nv_depth_bind_trace( "entry", pbuffer, target, 0, 0, FALSE, 0 );
-@@ -5192,6 +6036,12 @@ static BOOL bind_depth_buffer_to_texture( struct pbuffer *pbuffer )
+@@ -5336,6 +6190,12 @@ static BOOL bind_depth_buffer_to_texture( struct pbuffer *pbuffer )
       * rendered face back into every face, which is the defect being measured. */
      if (pbuffer->nv_cube_attached && pbuffer->nv_cube_attached == pbuffer->cube_face)
      {
@@ -1625,7 +1679,7 @@ index a681c71..65ee8a7 100644
          done = TRUE;
      }
      if (!prev_tex)
-@@ -5204,6 +6054,21 @@ static BOOL bind_depth_buffer_to_texture( struct pbuffer *pbuffer )
+@@ -5348,6 +6208,21 @@ static BOOL bind_depth_buffer_to_texture( struct pbuffer *pbuffer )
      /* nvlegacy: UNCONDITIONAL print (it used to be inside the `!=` branch, so "zero prints"
           * could not tell matching contexts from a missing registration - a print in a
           * conditional branch only measures the cases where the condition holds). */
@@ -1647,7 +1701,7 @@ index a681c71..65ee8a7 100644
      if (nvlegacy_depth_bind_ctx() && pbuffer->nv_last_context
          && pbuffer->nv_last_context != context)
      {
-@@ -5218,6 +6083,11 @@ static BOOL bind_depth_buffer_to_texture( struct pbuffer *pbuffer )
+@@ -5362,6 +6237,11 @@ static BOOL bind_depth_buffer_to_texture( struct pbuffer *pbuffer )
      activation_skipped = (nvlegacy_depth_keep_current() && get_target( context->draw ) == pbuffer->drawable);
      if (activation_skipped)
      {
@@ -1659,7 +1713,7 @@ index a681c71..65ee8a7 100644
      }
      else if (!drawable_activate( context, pbuffer->drawable, &old_draw, &old_read ))
      {
-@@ -5231,6 +6101,10 @@ static BOOL bind_depth_buffer_to_texture( struct pbuffer *pbuffer )
+@@ -5375,6 +6255,10 @@ static BOOL bind_depth_buffer_to_texture( struct pbuffer *pbuffer )
       * with WINE_NV_PBUFFER_DEPTH_STORE=1 we set it here, at the bind, and only for this
       * pbuffer. Measured: without the mark, DEPTH-STORE reports framebuffer_per_context=0 and
       * the depth maps sampled by the shaders stay min=0 max=0. */
@@ -1670,7 +1724,7 @@ index a681c71..65ee8a7 100644
      nv_render_tex_bound( context, pbuffer->drawable );   /* nvlegacy: archive persistent */
  
      /* nvlegacy (WINE_NV_PBUFFER_DEPTH_STORE, off by default): the real aliasing step.
-@@ -5252,6 +6126,79 @@ static BOOL bind_depth_buffer_to_texture( struct pbuffer *pbuffer )
+@@ -5396,6 +6280,79 @@ static BOOL bind_depth_buffer_to_texture( struct pbuffer *pbuffer )
       * their depth moves where the post-process chain writes and reads: user verdict, only a
       * 512x512 piece in the centre is visible. So the aliasing is kept behind value 2 of the
       * knob for further study, and value 1 only creates the store on demand. */
@@ -1750,7 +1804,7 @@ index a681c71..65ee8a7 100644
  
      funcs->p_glGetIntegerv( GL_READ_FRAMEBUFFER_BINDING, &prev_read_fbo );
      funcs->p_glGetIntegerv( GL_DRAW_FRAMEBUFFER_BINDING, &prev_draw_fbo );
-@@ -5268,11 +6215,26 @@ static BOOL bind_depth_buffer_to_texture( struct pbuffer *pbuffer )
+@@ -5412,11 +6369,26 @@ static BOOL bind_depth_buffer_to_texture( struct pbuffer *pbuffer )
      if (nvlegacy_rt_alias())
      {
          funcs->p_glTexParameteri( target, 0x8FFF0001, 1 );
@@ -1777,7 +1831,7 @@ index a681c71..65ee8a7 100644
  
      /* nvlegacy: do not attach as depth a texture that is not a depth texture. Measured in
           * the mermaid_softshadows replay: pbuffer `format 17` (512x512, texture_format =
-@@ -5291,6 +6253,11 @@ static BOOL bind_depth_buffer_to_texture( struct pbuffer *pbuffer )
+@@ -5435,6 +6407,11 @@ static BOOL bind_depth_buffer_to_texture( struct pbuffer *pbuffer )
              && inner != 0x1901 /*STENCIL_INDEX*/ && inner != 0x8D46 /*STENCIL_INDEX1*/
              && inner != 0x8D47 /*STENCIL_INDEX4*/ && inner != 0x8D48 /*STENCIL_INDEX8*/)   /* nvlegacy: enums verified against glext.h/gl.h */
          {
@@ -1789,7 +1843,7 @@ index a681c71..65ee8a7 100644
              funcs->p_glGetError();
              goto done;
          }
-@@ -5324,6 +6291,10 @@ static BOOL bind_depth_buffer_to_texture( struct pbuffer *pbuffer )
+@@ -5468,6 +6445,10 @@ static BOOL bind_depth_buffer_to_texture( struct pbuffer *pbuffer )
                fb_src_ctx = 0;
            else if (src_ctx)
                fb_src_ctx = nv_rt_fb_per_ctx( pbuffer->drawable, src_ctx );
@@ -1800,7 +1854,7 @@ index a681c71..65ee8a7 100644
  
            pixels = calloc( (size_t)width * height, sizeof(*pixels) );
            if (pixels && (fb_src_ctx || nvlegacy_pbuffer_depth_copy() >= 2))
-@@ -5406,6 +6377,33 @@ static BOOL bind_depth_buffer_to_texture( struct pbuffer *pbuffer )
+@@ -5550,6 +6531,33 @@ static BOOL bind_depth_buffer_to_texture( struct pbuffer *pbuffer )
                     * numbers says the pixels we read are not mostly zero: the loss is on the way in,
                     * in the upload, not in the source. These three statistics separate the two
                     * hypotheses, so they are printed with the copy, not with the remap. */
@@ -1834,7 +1888,7 @@ index a681c71..65ee8a7 100644
  
                    /* nvlegacy (mode 3 of WINE_NV_PBUFFER_DEPTH_COPY): the era hardware cleared the
                     * shadow surface to the far value (the application calls glClearDepth(1) 10632
-@@ -5418,6 +6416,32 @@ static BOOL bind_depth_buffer_to_texture( struct pbuffer *pbuffer )
+@@ -5562,6 +6570,32 @@ static BOOL bind_depth_buffer_to_texture( struct pbuffer *pbuffer )
                     * far value before uploading, which is what a cleared surface would have given us.
                     * A legitimate depth of exactly 0 (geometry on the near plane) is remapped too:
                     * acceptable for the experiment, documented here. */
@@ -1867,7 +1921,7 @@ index a681c71..65ee8a7 100644
                }
                make_client_context_current();
  
-@@ -5440,6 +6464,12 @@ static BOOL bind_depth_buffer_to_texture( struct pbuffer *pbuffer )
+@@ -5584,6 +6618,12 @@ static BOOL bind_depth_buffer_to_texture( struct pbuffer *pbuffer )
                        {
                            funcs->p_glTexImage2D( target, nv_level, internal_fmt, width, height, 0,
                                                   GL_DEPTH_COMPONENT, GL_FLOAT, NULL );
@@ -1880,7 +1934,7 @@ index a681c71..65ee8a7 100644
                            funcs->p_glGetError();
                        }
                    }
-@@ -5449,11 +6479,103 @@ static BOOL bind_depth_buffer_to_texture( struct pbuffer *pbuffer )
+@@ -5593,11 +6633,103 @@ static BOOL bind_depth_buffer_to_texture( struct pbuffer *pbuffer )
                        done = TRUE;
                    funcs->p_glGetError();
  
@@ -1984,7 +2038,7 @@ index a681c71..65ee8a7 100644
            }
            free( pixels );
        }
-@@ -5464,14 +6586,27 @@ static BOOL bind_depth_buffer_to_texture( struct pbuffer *pbuffer )
+@@ -5608,14 +6740,27 @@ static BOOL bind_depth_buffer_to_texture( struct pbuffer *pbuffer )
          funcs->p_glPixelStorei( GL_PACK_ALIGNMENT, 1 );
          funcs->p_glPixelStorei( GL_UNPACK_ALIGNMENT, 1 );
          funcs->p_glGenFramebuffers( 1, &fbo );
@@ -2012,7 +2066,7 @@ index a681c71..65ee8a7 100644
          }
          else if (funcs->p_glCheckFramebufferStatus( GL_DRAW_FRAMEBUFFER ) == framebuffer_complete)
          {
-@@ -5481,16 +6616,49 @@ static BOOL bind_depth_buffer_to_texture( struct pbuffer *pbuffer )
+@@ -5625,16 +6770,49 @@ static BOOL bind_depth_buffer_to_texture( struct pbuffer *pbuffer )
                           * returns to the previous behaviour. */
              {
                  unsigned fb_legg = nvlegacy_rt_read_fb0() ? 0 : nv_rt_fb( pbuffer );
@@ -2062,7 +2116,7 @@ index a681c71..65ee8a7 100644
                  /* nvlegacy: the app binds the DEPTH render texture before rendering into the pbuffer
                                   * (measured: the source at bind time is always empty, coverage 0.000
                                   * percent on the 1024x1024). With the reference driver the texture WAS
-@@ -5515,11 +6683,22 @@ static BOOL bind_depth_buffer_to_texture( struct pbuffer *pbuffer )
+@@ -5659,11 +6837,22 @@ static BOOL bind_depth_buffer_to_texture( struct pbuffer *pbuffer )
               * upload the depth values instead.  Slower, but format agnostic. */
              if (!(buffer = malloc( (size_t)width * height * sizeof(*buffer) )))
                  goto done;
@@ -2085,7 +2139,7 @@ index a681c71..65ee8a7 100644
                  if (e) goto done;
              }
              funcs->p_glBindTexture( target, prev_tex );
-@@ -5527,7 +6706,16 @@ static BOOL bind_depth_buffer_to_texture( struct pbuffer *pbuffer )
+@@ -5671,7 +6860,16 @@ static BOOL bind_depth_buffer_to_texture( struct pbuffer *pbuffer )
              funcs->p_glGetError();
              {
                  /* nvlegacy: direct verdict - what the texture REALLY holds after the upload. */
@@ -2102,7 +2156,7 @@ index a681c71..65ee8a7 100644
              }
              done = TRUE;
          }
-@@ -5537,8 +6725,18 @@ done:
+@@ -5681,8 +6879,18 @@ done:
      /* nvlegacy: the binding slot was empty when the application asked for this bind; leave it
       * empty again instead of leaving our recalled texture bound in the application's context. */
      if (nv_keep_restored) funcs->p_glBindTexture( attach_target, 0 );
@@ -2121,7 +2175,7 @@ index a681c71..65ee8a7 100644
      if (fbo) funcs->p_glDeleteFramebuffers( 1, &fbo );
      funcs->p_glPixelStorei( GL_PACK_ALIGNMENT, prev_pack );
      funcs->p_glPixelStorei( GL_UNPACK_ALIGNMENT, prev_unpack );
-@@ -5562,6 +6760,15 @@ done:
+@@ -5706,6 +6914,15 @@ done:
   * drawable_activate() on the application's context, not through 0. Off by default: the
   * historical behaviour does not change until the knob is turned on (in the gate, per
   * executable). */
@@ -2130,14 +2184,14 @@ index a681c71..65ee8a7 100644
 +nvlegacy_pbuffer_read_fbo( void )
 +{
 +    static int cached = -1;
-+    if (cached < 0) cached = getenv( "WINE_NV_PBUFFER_READ_FBO" ) ? 1 : 0;
++    if (cached < 0) cached = nv_wine_getenv_cached( "WINE_NV_PBUFFER_READ_FBO" ) ? 1 : 0;
 +    return cached;
 +}
 +/* nvdbg:end */
  
  
  /* WINE_NV_PBUFFER_FLIP=1 (experiment, off by default): flips the row order of the pixels
-@@ -5609,12 +6816,223 @@ nvlegacy_pbuffer_flip_size( int w, int h )
+@@ -5753,6 +6970,213 @@ nvlegacy_pbuffer_flip_size( int w, int h )
  }
  
  
@@ -2169,7 +2223,7 @@ index a681c71..65ee8a7 100644
 +    if (cached != -1)
 +        return cached;
 +    cached = 12;
-+    if ((v = getenv( "WINE_NV_RT_CHANNELS_MAX" )) != NULL && atoi( v ) > 0)
++    if ((v = nv_wine_getenv_cached( "WINE_NV_RT_CHANNELS_MAX" )) != NULL && atoi( v ) > 0)
 +        cached = atoi( v );
 +    return cached;
 +}
@@ -2178,7 +2232,7 @@ index a681c71..65ee8a7 100644
 +nvlegacy_rt_channel_probe( struct pbuffer *pbuffer, int w, int h, int comps, int budget )
 +{
 +    static unsigned n_chan;
-+    const char *chdir = getenv( "WINE_NV_RT_CHANNELS" );
++    const char *chdir = nv_wine_getenv_cached( "WINE_NV_RT_CHANNELS" );
 +    const struct opengl_funcs *gl = &display_funcs;
 +    unsigned char *rgba;
 +    unsigned long sr = 0, sg = 0, sb = 0, sa = 0;
@@ -2262,7 +2316,7 @@ index a681c71..65ee8a7 100644
 +    if (cached != -1)
 +        return cached;
 +    cached = 0;
-+    if ((v = getenv( "WINE_NV_RT_COLOR_PATTERN" )) != NULL)
++    if ((v = nv_wine_getenv_cached( "WINE_NV_RT_COLOR_PATTERN" )) != NULL)
 +        cached = atoi( v );
 +    return cached;
 +}
@@ -2270,7 +2324,7 @@ index a681c71..65ee8a7 100644
 +static int
 +nvlegacy_rt_pattern_size_ok( int w, int h )
 +{
-+    const char *list = getenv( "WINE_NV_RT_COLOR_PATTERN_SIZES" );
++    const char *list = nv_wine_getenv_cached( "WINE_NV_RT_COLOR_PATTERN_SIZES" );
 +    char buf[512], *tok;
 +    int sw = 0, sh = 0;
 +
@@ -2348,9 +2402,10 @@ index a681c71..65ee8a7 100644
 +    /* nvdbg:end */
 +}
 +/* nvdbg:end */
- static BOOL win32u_wglBindTexImageARB( HPBUFFERARB client_pbuffer, int buffer )
- {
-     const struct opengl_funcs *funcs = &display_funcs;
+ static int nvlegacy_pbuffer_copy_subimage( void );
+ static int nvlegacy_pbuffer_copy_bgra( void );
+ static int nvlegacy_rt_bind_skip_clean( void );
+@@ -5812,6 +7236,10 @@ static BOOL win32u_wglBindTexImageARB( HPBUFFERARB client_pbuffer, int buffer )
      struct pbuffer *pbuffer = pbuffer_from_client_pbuffer( client_pbuffer );
      int prev_texture = 0, format = win32u_wglGetPixelFormat( pbuffer->hdc );
      int nv_used_keep = 0;   /* nvlegacy: was the destination taken from the remembered bind? */
@@ -2361,7 +2416,7 @@ index a681c71..65ee8a7 100644
      SIZE size = pbuffer->drawable->virtual_size;
      struct wgl_pixel_format desc;
      GLenum source;
-@@ -5686,6 +7104,30 @@ static BOOL win32u_wglBindTexImageARB( HPBUFFERARB client_pbuffer, int buffer )
+@@ -5883,6 +7311,30 @@ static BOOL win32u_wglBindTexImageARB( HPBUFFERARB client_pbuffer, int buffer )
  
      if (source == GL_DEPTH)
      {
@@ -2374,7 +2429,7 @@ index a681c71..65ee8a7 100644
 +             */
 +            static int depthbind_logged = -1;
 +            if (depthbind_logged < 0)
-+                depthbind_logged = getenv( "WINE_NV_TRACE_DEPTHBIND" ) ? 1 : 0;
++                depthbind_logged = nv_wine_getenv_cached( "WINE_NV_TRACE_DEPTHBIND" ) ? 1 : 0;
 +            /* nvdbg:begin */
 +            if (depthbind_logged)
 +                FIXME( "nvlegacy DEPTH-BIND: nv_binding WGL_DEPTH_COMPONENT_NV request for pbuffer %dx%d format %d"
@@ -2391,8 +2446,8 @@ index a681c71..65ee8a7 100644
 +        /* nvdbg:end */
          {
              static int is_active = -1;
-             if (is_active < 0) is_active = getenv( "WINE_NV_TRACE_DEPTHBIND" ) ? 1 : 0;
-@@ -5699,6 +7141,14 @@ static BOOL win32u_wglBindTexImageARB( HPBUFFERARB client_pbuffer, int buffer )
+             if (is_active < 0) is_active = nv_wine_getenv_cached( "WINE_NV_TRACE_DEPTHBIND" ) ? 1 : 0;
+@@ -5896,6 +7348,14 @@ static BOOL win32u_wglBindTexImageARB( HPBUFFERARB client_pbuffer, int buffer )
                  gl->p_glGetIntegerv( 0x0D53 /*GL_GREEN_BITS*/, &bits[3] );
                  gl->p_glGetIntegerv( 0x0D54 /*GL_BLUE_BITS*/, &bits[4] );
                  gl->p_glGetIntegerv( 0x0D55 /*GL_ALPHA_BITS*/, &bits[5] );
@@ -2407,7 +2462,7 @@ index a681c71..65ee8a7 100644
              }
          }
          return bind_depth_buffer_to_texture( pbuffer );
-@@ -5713,9 +7163,20 @@ static BOOL win32u_wglBindTexImageARB( HPBUFFERARB client_pbuffer, int buffer )
+@@ -5910,9 +7370,20 @@ static BOOL win32u_wglBindTexImageARB( HPBUFFERARB client_pbuffer, int buffer )
      ret = driver_funcs->p_pbuffer_bind( pbuffer->hdc, pbuffer->drawable, source );
      if (!nvlegacy_rt_color_tfp() && ret != -1)
      {
@@ -2428,7 +2483,7 @@ index a681c71..65ee8a7 100644
      if (ret != -1) return ret;
  
      funcs->p_glGetIntegerv( binding_from_target( pbuffer->texture_target ), &prev_texture );
-@@ -5730,6 +7191,22 @@ static BOOL win32u_wglBindTexImageARB( HPBUFFERARB client_pbuffer, int buffer )
+@@ -5927,6 +7398,22 @@ static BOOL win32u_wglBindTexImageARB( HPBUFFERARB client_pbuffer, int buffer )
          funcs->p_glGetIntegerv( binding_from_target( pbuffer->texture_target ), &bound_cube );
          if (bound_cube > 0) pbuffer->nv_cube_tex = (GLuint) bound_cube;
      }
@@ -2451,7 +2506,7 @@ index a681c71..65ee8a7 100644
  
      /* Measured on Nalu (mermaid.exe) with WINE_NV_TRACE_WGL: in the colour branch the pixels
           * read from the pbuffer are ALWAYS zero with no GL error (1733 bindings 512x512 with
-@@ -5739,6 +7216,16 @@ static BOOL win32u_wglBindTexImageARB( HPBUFFERARB client_pbuffer, int buffer )
+@@ -5936,6 +7423,16 @@ static BOOL win32u_wglBindTexImageARB( HPBUFFERARB client_pbuffer, int buffer )
           * shadows fine). Trying the same idiom here: if the internal context does not share
           * the GLX drawable's backing, the read sees a fresh empty surface.
           * WINE_NV_PBUFFER_COPY=internal returns to the previous behaviour (A/B). */
@@ -2468,7 +2523,7 @@ index a681c71..65ee8a7 100644
      if (!used_activation)
          make_internal_context_current( NULL, pbuffer->drawable );
  
-@@ -5763,6 +7250,11 @@ static BOOL win32u_wglBindTexImageARB( HPBUFFERARB client_pbuffer, int buffer )
+@@ -5960,6 +7457,11 @@ static BOOL win32u_wglBindTexImageARB( HPBUFFERARB client_pbuffer, int buffer )
       * the other faces of the same frame. */
      if (pbuffer->nv_cube_attached)
      {
@@ -2480,7 +2535,7 @@ index a681c71..65ee8a7 100644
          return TRUE;
      }
  
-@@ -5800,6 +7292,10 @@ static BOOL win32u_wglBindTexImageARB( HPBUFFERARB client_pbuffer, int buffer )
+@@ -5997,6 +7499,10 @@ static BOOL win32u_wglBindTexImageARB( HPBUFFERARB client_pbuffer, int buffer )
  
          if (!fb && pbuffer->drawable)
              fb = pbuffer->drawable->draw_fbo;
@@ -2488,10 +2543,10 @@ index a681c71..65ee8a7 100644
 +        if (nvlegacy_rt_color_alias() == 3 && !nv_rt_alias_size_ok( size.cx, size.cy ))
 +            fb = 0;
 +        /* nvdbg:end */
-         if (fb)
-         {
-             funcs->p_glGetIntegerv( GL_DRAW_FRAMEBUFFER_BINDING, &prev_draw );
-@@ -5813,10 +7309,42 @@ static BOOL win32u_wglBindTexImageARB( HPBUFFERARB client_pbuffer, int buffer )
+         /* Mode 4 is useful for a narrow experiment: ALIAS_SIZES and ALIAS_TEX must filter the
+          * attachment, not only the store creation. Without this, FBO=1 creates stores for many
+          * pbuffers and the bind path attaches all of them, which makes an apparent single-texture
+@@ -6030,6 +7536,19 @@ static BOOL win32u_wglBindTexImageARB( HPBUFFERARB client_pbuffer, int buffer )
              funcs->p_glBindFramebuffer( GL_DRAW_FRAMEBUFFER, (GLuint) prev_draw );
              funcs->p_glBindFramebuffer( GL_READ_FRAMEBUFFER, (GLuint) prev_read );
          }
@@ -2509,7 +2564,10 @@ index a681c71..65ee8a7 100644
 +        }
 +        /* nvdbg:end */
          if (attached)
-             return TRUE;   /* no copy: the draws of the pbuffer land inside the texture itself */
+         {
+             /* The alias path returns without the normal copy path. It still has to leave the
+@@ -6067,6 +7586,25 @@ static BOOL win32u_wglBindTexImageARB( HPBUFFERARB client_pbuffer, int buffer )
+         }
      }
  
 +    /* nvdbg:begin */
@@ -2534,7 +2592,7 @@ index a681c71..65ee8a7 100644
  
      /* The buffer to read: the client's idiom asks for WGL_FRONT_LEFT_ARB, which Wine
           * translates to GL_FRONT_LEFT, but GLX pbuffers have a single colour buffer that
-@@ -5832,11 +7360,21 @@ static BOOL win32u_wglBindTexImageARB( HPBUFFERARB client_pbuffer, int buffer )
+@@ -6082,11 +7620,21 @@ static BOOL win32u_wglBindTexImageARB( HPBUFFERARB client_pbuffer, int buffer )
      case 3:
          {
              GLint drawbuf = -1;
@@ -2556,7 +2614,7 @@ index a681c71..65ee8a7 100644
          }
          break;
      case 4: /* none: do not touch glReadBuffer */
-@@ -5867,6 +7405,23 @@ static BOOL win32u_wglBindTexImageARB( HPBUFFERARB client_pbuffer, int buffer )
+@@ -6117,6 +7665,23 @@ static BOOL win32u_wglBindTexImageARB( HPBUFFERARB client_pbuffer, int buffer )
         * map the draw redirect uses, so the draws and the copy agree on one object. This
         * assignment sits in the features part of the file: it was inside a diagnostics region,
         * knob is an experiment and lives in the diagnostics series, together with its helper. */
@@ -2564,11 +2622,11 @@ index a681c71..65ee8a7 100644
 +      if (nvlegacy_pbuffer_read_fbo())
 +      {
 +          fbo_read_rt = nv_rt_fb( pbuffer );
-+          if (getenv("WINE_NV_TRACE_RT_FBO"))
++          if (nv_wine_getenv_cached("WINE_NV_TRACE_RT_FBO"))
 +          {
-+              static unsigned nv_letture_magazzino;
-+              if (nv_letture_magazzino++ < 400)
-+                  FIXME( "nvlegacy RT-FBO: hdc=%p %dx%d fbo_letto=%u reserved2=%p glContext=%p\n",
++              static unsigned nv_rt_fbo_reads;
++              if (nv_rt_fbo_reads++ < 400)
++                  FIXME( "nvlegacy RT-FBO: hdc=%p %dx%d fbo_read=%u reserved2=%p glContext=%p\n",
 +                         pbuffer->hdc, size.cx, size.cy, fbo_read_rt,
 +                         (void *)NtCurrentTeb()->glReserved2, (void *)NtCurrentTeb()->glContext );
 +          }
@@ -2580,7 +2638,7 @@ index a681c71..65ee8a7 100644
      funcs->p_glBindFramebuffer( GL_READ_FRAMEBUFFER, fbo_read_rt );
      if (nvlegacy_pbuffer_source_mode() != 4)
      {
-@@ -5879,7 +7434,57 @@ static BOOL win32u_wglBindTexImageARB( HPBUFFERARB client_pbuffer, int buffer )
+@@ -6129,7 +7694,57 @@ static BOOL win32u_wglBindTexImageARB( HPBUFFERARB client_pbuffer, int buffer )
          * GL_BACK on the drawable own framebuffer, COLOR_ATTACHMENT0 on a framebuffer object. */
         funcs->p_glReadBuffer( source );   /* may be overridden below, once the read type is known */
      }
@@ -2638,7 +2696,7 @@ index a681c71..65ee8a7 100644
  
      /* glCopyTexImage2D does not return valid content when the source is a pbuffer's default
           * framebuffer (observed with zink), so the image is read with glReadPixels and loaded
-@@ -5975,6 +7580,27 @@ static BOOL win32u_wglBindTexImageARB( HPBUFFERARB client_pbuffer, int buffer )
+@@ -6230,6 +7845,27 @@ static BOOL win32u_wglBindTexImageARB( HPBUFFERARB client_pbuffer, int buffer )
                           * drawn", "wrong buffer" or "the draw has not arrived yet" (the app binds the
                           * texture before rendering into the pbuffer, and with the reference driver's
                           * real aliasing it sees the content at sampling time). */
@@ -2666,7 +2724,7 @@ index a681c71..65ee8a7 100644
              /* WINE_NV_PBUFFER_SYNC=1: synchronise before re-reading. The demo uses several shared
                           * GL contexts (wglShareLists): it renders into the pbuffer with one context
                           * and binds it to a texture with another. The NVIDIA driver forgives the
-@@ -6007,18 +7633,359 @@ static BOOL win32u_wglBindTexImageARB( HPBUFFERARB client_pbuffer, int buffer )
+@@ -6262,18 +7898,359 @@ static BOOL win32u_wglBindTexImageARB( HPBUFFERARB client_pbuffer, int buffer )
                                funcs->p_glReadBuffer( 0x8CE0 /*GL_COLOR_ATTACHMENT0*/ );
                        }
                    }
@@ -2849,20 +2907,20 @@ index a681c71..65ee8a7 100644
 +                         * WINE_NV_RT_DUMP_SIZE=<WxH[,WxH]> filters, WINE_NV_RT_DUMP_MAX=<n> per key.
 +                         * Only type=GL_UNSIGNED_BYTE (0x1401): the colour buffers. */
 +            {
-+                const char *dumpdir = getenv( "WINE_NV_RT_DUMP_DIR" );
++                const char *dumpdir = nv_wine_getenv_cached( "WINE_NV_RT_DUMP_DIR" );
 +                if (dumpdir && *dumpdir && (type == 0x1401 || type == 0x1406) && comps >= 3)
 +                {
 +                    struct rt_key { void *hdc; int w, h, n; unsigned tex, seen_list; };
 +                    static struct rt_key keys[32];
 +                    static int n_keys;
-+                    const char *only = getenv( "WINE_NV_RT_DUMP_SIZE" );
-+                    const char *mx = getenv( "WINE_NV_RT_DUMP_MAX" );
++                    const char *only = nv_wine_getenv_cached( "WINE_NV_RT_DUMP_SIZE" );
++                    const char *mx = nv_wine_getenv_cached( "WINE_NV_RT_DUMP_MAX" );
 +                    const int max_hits = (mx && *mx) ? atoi( mx ) : 3;
 +                    /* WINE_NV_RT_DUMP_EVERY=<n>: takes one delivery every n, so the samples are spread over
 +                                         * the whole run. With MAX only you always catch the FIRST frames (false: the
 +                                         * 128x16 strips came out empty 4/4 because those 4 were before the demo drew
 +                                         * the rays). */
-+                    const char *ev = getenv( "WINE_NV_RT_DUMP_EVERY" );
++                    const char *ev = nv_wine_getenv_cached( "WINE_NV_RT_DUMP_EVERY" );
 +                    const int every = (ev && *ev) ? atoi( ev ) : 1;
 +
 +                    char tag[32];
@@ -3023,10 +3081,10 @@ index a681c71..65ee8a7 100644
 +                }
 +            }
 +            /* nvdbg:end */
-             funcs->p_glTexImage2D( nv_pbuffer_image_target( pbuffer ), 0, internal, size.cx, size.cy, 0, format, type, data );
-             funcs->p_glPixelStorei( GL_PACK_ALIGNMENT, align );
-             free( data );
-@@ -6077,6 +8044,10 @@ static BOOL win32u_wglReleaseTexImageARB( HPBUFFERARB client_pbuffer, int buffer
+             if (nvlegacy_pbuffer_copy_subimage())
+             {
+                 GLenum upload_target = nv_pbuffer_image_target( pbuffer );
+@@ -6363,6 +8340,10 @@ static BOOL win32u_wglReleaseTexImageARB( HPBUFFERARB client_pbuffer, int buffer
       * point where the drawn content can still reach the texture the application samples.
       * win32u_wglBindTexImageARB does the copy (and the depth blit) using the face currently
       * selected on the pbuffer, which is what a cube render-texture needs per face. */
@@ -3037,7 +3095,7 @@ index a681c71..65ee8a7 100644
  
      return !!driver_funcs->p_pbuffer_bind( pbuffer->hdc, pbuffer->drawable, GL_NONE );
  }
-@@ -6104,6 +8075,32 @@ static BOOL win32u_wglSetPbufferAttribARB( HPBUFFERARB client_pbuffer, const int
+@@ -6390,6 +8371,32 @@ static BOOL win32u_wglSetPbufferAttribARB( HPBUFFERARB client_pbuffer, const int
  
          case WGL_CUBE_MAP_FACE_ARB:
              TRACE( "WGL_CUBE_MAP_FACE_ARB %#x\n", attribs[1] );
@@ -3070,7 +3128,7 @@ index a681c71..65ee8a7 100644
              /* nvlegacy: the application names the face it is about to render. Our pbuffer has ONE
               * colour surface, so what it has drawn since the previous selection belongs to the face
               * it is leaving: save it there now, and the six selections of one frame leave six filled
-@@ -6112,6 +8109,21 @@ static BOOL win32u_wglSetPbufferAttribARB( HPBUFFERARB client_pbuffer, const int
+@@ -6398,6 +8405,21 @@ static BOOL win32u_wglSetPbufferAttribARB( HPBUFFERARB client_pbuffer, const int
              {
                  GLenum incoming = nv_cube_face_of_wgl( attribs[1] );
                  GLenum leaving = pbuffer->cube_face ? pbuffer->cube_face : GL_TEXTURE_CUBE_MAP_POSITIVE_X;
@@ -3092,7 +3150,7 @@ index a681c71..65ee8a7 100644
                  if (incoming && incoming != leaving)
                  {
                      nv_cube_face_latch( NtCurrentTeb()->glReserved2 ?
-@@ -6211,6 +8223,11 @@ static BOOL win32u_context_destroy( struct opengl_context *context )
+@@ -6500,6 +8522,11 @@ static BOOL win32u_context_destroy( struct opengl_context *context )
  {
      TRACE( "context %p\n", context );
      nv_context_forget( context );   /* nvlegacy: see 0042 - it drops the dangling entries */
@@ -3104,7 +3162,7 @@ index a681c71..65ee8a7 100644
      return driver_funcs->p_context_destroy( context );
  }
  
-@@ -6261,6 +8278,9 @@ static void nv_late_copy_all( const struct opengl_funcs *funcs )
+@@ -6637,6 +8664,9 @@ static void nv_late_copy_all( const struct opengl_funcs *funcs )
          if (nvlegacy_pbuffer_late() && seen_before < 8)
          {
              seen_before++;
@@ -3114,7 +3172,7 @@ index a681c71..65ee8a7 100644
          }
      }
      if (!nvlegacy_pbuffer_late() || !nv_late_n) return;
-@@ -6301,12 +8321,130 @@ static void nv_late_copy_all( const struct opengl_funcs *funcs )
+@@ -6677,12 +8707,130 @@ static void nv_late_copy_all( const struct opengl_funcs *funcs )
                  funcs->p_glGetTexLevelParameteriv( nv_pbuffer_image_target( pbuffer ), 0, GL_TEXTURE_INTERNAL_FORMAT, &ti );
                  if (!tw || !th || !ti)
                  {
@@ -3245,7 +3303,7 @@ index a681c71..65ee8a7 100644
              if (nvlegacy_late_depth_drawer_ctx() && pbuffer->nv_last_context
                  && make_internal_context_current( pbuffer->nv_last_context, pbuffer->drawable ))
              {
-@@ -6315,8 +8453,18 @@ static void nv_late_copy_all( const struct opengl_funcs *funcs )
+@@ -6691,8 +8839,18 @@ static void nv_late_copy_all( const struct opengl_funcs *funcs )
                                   * context (mode 2) or the internal one (mode 1) means reading a different
                                   * framebuffer (measured: the windows depth, always 1.0) and loading wrong
                                   * values into the texture - black world. */
@@ -3264,7 +3322,7 @@ index a681c71..65ee8a7 100644
                  continue;
              }
              if (nvlegacy_pbuffer_late() == 2)
-@@ -6332,6 +8480,11 @@ static void nv_late_copy_all( const struct opengl_funcs *funcs )
+@@ -6708,6 +8866,11 @@ static void nv_late_copy_all( const struct opengl_funcs *funcs )
                  funcs->p_glBindTexture( pbuffer->texture_target, texture );
                  bind_depth_buffer_to_texture( pbuffer );
              }
@@ -3276,7 +3334,7 @@ index a681c71..65ee8a7 100644
              continue;
          }
          /* nvlegacy: NEVER reallocate as COLOUR a texture that is a depth texture. The late colour
-@@ -6351,6 +8504,11 @@ static void nv_late_copy_all( const struct opengl_funcs *funcs )
+@@ -6727,6 +8890,11 @@ static void nv_late_copy_all( const struct opengl_funcs *funcs )
                  || inner == 0x8CAD /*DEPTH32F_STENCIL8*/ || inner == 0x1901 /*GL_STENCIL_INDEX*/
                  || inner == 0x8D46 || inner == 0x8D47 || inner == 0x8D48)   /* nvlegacy (0048): enum correct  */
              {
@@ -3288,7 +3346,7 @@ index a681c71..65ee8a7 100644
                  continue;
              }
          }
-@@ -6366,7 +8524,12 @@ static void nv_late_copy_all( const struct opengl_funcs *funcs )
+@@ -6742,7 +8910,12 @@ static void nv_late_copy_all( const struct opengl_funcs *funcs )
              if (!make_internal_context_current( NULL, pbuffer->drawable )) continue;
          }
          funcs->p_glBindTexture( pbuffer->texture_target, texture );
@@ -3299,78 +3357,97 @@ index a681c71..65ee8a7 100644
 +/* nvdbg:begin */
 +        /* nvdbg:end */
          funcs->p_glReadBuffer( GL_BACK );
-         if (!(data = malloc( (size_t)size.cx * size.cy * comps * bytes ))) continue;
-         funcs->p_glGetIntegerv( GL_PACK_ALIGNMENT, &align );
-@@ -6375,6 +8538,12 @@ static void nv_late_copy_all( const struct opengl_funcs *funcs )
-         funcs->p_glReadPixels( 0, 0, size.cx, size.cy, fmt, type, data );
          n = size.cx * size.cy * comps * bytes;
-         for (k = 0; k < n; k++) if (data[k]) { nz++; sum += data[k]; }
+         if (!(data = nv_pbuffer_copy_buffer( n ))) continue;
+@@ -6750,6 +8923,15 @@ static void nv_late_copy_all( const struct opengl_funcs *funcs )
+         funcs->p_glPixelStorei( GL_PACK_ALIGNMENT, 1 );
+         funcs->p_glPixelStorei( GL_UNPACK_ALIGNMENT, 1 );
+         funcs->p_glReadPixels( 0, 0, size.cx, size.cy, fmt, type, data );
 +        /* nvdbg:begin */
 +        if (nvlegacy_wgl_trace())
++        {
++            for (k = 0; k < n; k++) if (data[k]) { nz++; sum += data[k]; }
 +            FIXME( "nvlegacy LATE-COPY: hdc=%p %dx%d texture=%u nonzero=%u/%u sum=%lu err=%#x path=%s\n",
 +                   pbuffer->hdc, size.cx, size.cy, texture, nz, n, sum, funcs->p_glGetError(),
 +                   used_activation ? "context_app" : "inner_context" );
++        }
 +        /* nvdbg:end */
-         funcs->p_glTexImage2D( nv_pbuffer_image_target( pbuffer ), 0, internal, size.cx, size.cy, 0, fmt, type, data );
-         funcs->p_glPixelStorei( GL_PACK_ALIGNMENT, align );
-         free( data );
+         if (nvlegacy_pbuffer_copy_subimage())
+         {
+             GLenum image_target = nv_pbuffer_image_target( pbuffer );
 diff --git a/dlls/win32u/sysparams.c b/dlls/win32u/sysparams.c
-index 76db833..e123cb5 100644
+index 0b86e8e7e7a..2c74691c877 100644
 --- a/dlls/win32u/sysparams.c
 +++ b/dlls/win32u/sysparams.c
-@@ -613,15 +613,26 @@ static void nv_fshack_init( void )
-     mode = getenv( "WINE_NV_FSHACK_MODE" );
+@@ -655,10 +655,17 @@ static void nv_fshack_init( void )
      if (!mode || !*mode)
      {
+         nv_fshack_set_base_env( 0, 0 );
 +        /* nvdbg:begin */
-+        FIXME( "nvlegacy FSHACK: WINE_NV_FSHACK is set but WINE_NV_FSHACK_MODE missing: "
-+               "no effect (needs WINE_NV_FSHACK_MODE=WxH, e.g. 1024x768)\n" );
++        FIXME( "nvlegacy FSHACK: WINE_NV_FSHACK is set without WINE_NV_FSHACK_MODE: "
++               "modeset path enabled, no virtual size chosen until the application or window sets it\n" );
 +        /* nvdbg:end */
          return;
      }
-     if (sscanf( mode, "%dx%d", &nv_fshack_w, &nv_fshack_h ) != 2 ||
-         nv_fshack_w < 320 || nv_fshack_h < 200 || nv_fshack_w > 8192 || nv_fshack_h > 8192)
+     if (!nv_fshack_parse_size_env( mode, &w, &h ))
      {
 +        /* nvdbg:begin */
 +        FIXME( "nvlegacy FSHACK: WINE_NV_FSHACK_MODE='%s' invalid (needs WxH, e.g. 1024x768)\n", mode );
 +        /* nvdbg:end */
-         nv_fshack_w = nv_fshack_h = 0;
+         nv_fshack_set_base_env( 0, 0 );
          return;
      }
+@@ -669,6 +676,10 @@ static void nv_fshack_init( void )
+     nv_fshack_set_base_env( w, h );
      nv_fshack_enabled = TRUE;
+     setenv( "WINE_NV_FSHACK_MODE", mode, 1 );
 +    /* nvdbg:begin */
-+    FIXME( "nvlegacy FSHACK: virtual desktop %dx%d for the display APIs; the X desktop "
++    FIXME( "nvlegacy FSHACK: manual virtual desktop %dx%d for the display APIs; the X desktop "
 +           "stays native (no call on X)\n", nv_fshack_w, nv_fshack_h );
 +    /* nvdbg:end */
  }
  
- /* Applies the fake mode to a service DEVMODEW. It does not touch the source's cached data:
-@@ -2541,11 +2552,46 @@ static RECT monitor_get_rect( struct monitor *monitor, struct ratio dpi, MONITOR
-     if (!(source->state_flags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP)) return rect;
-     source_get_current_settings( source, &current_mode );
+ /* Pick up WINE_NV_FSHACK_MODE changes made by the X11 window piece or by the
+@@ -687,6 +698,9 @@ static void nv_fshack_sync_env( void )
+             nv_fshack_h = h;
+             nv_fshack_enabled = TRUE;
+             emulate_modeset = TRUE;
++            /* nvdbg:begin */
++            FIXME( "nvlegacy FSHACK: mode set to %dx%d by WINE_NV_FSHACK_MODE\n", w, h );
++            /* nvdbg:end */
+         }
+     }
+     else if (nv_fshack_parse_size_env( getenv( "WINE_NV_FSHACK_MODE_BASE" ), &w, &h ))
+@@ -856,11 +870,17 @@ static void nv_fshack_restore_base_mode( void )
+         nv_fshack_h = nv_fshack_base_h;
+         nv_fshack_enabled = TRUE;
+         emulate_modeset = TRUE;
++        /* nvdbg:begin */
++        FIXME( "nvlegacy FSHACK AUTO: reset restored the launcher mode %dx%d\n", nv_fshack_w, nv_fshack_h );
++        /* nvdbg:end */
+     }
+     else
+     {
+         nv_fshack_w = nv_fshack_h = 0;
+         nv_fshack_enabled = FALSE;
++        /* nvdbg:begin */
++        FIXME( "nvlegacy FSHACK AUTO: reset returned to the native desktop\n" );
++        /* nvdbg:end */
+     }
+ }
  
+@@ -876,6 +896,10 @@ static void nv_fshack_note_mode_request( const struct source *source, const DEVM
+     nv_fshack_enabled = TRUE;
+     emulate_modeset = TRUE;
+     nv_fshack_set_env_mode( nv_fshack_w, nv_fshack_h );
 +    /* nvdbg:begin */
-+    if (!nv_fshack_geom_enabled() && nv_fshack_enabled)
-+    {
-+        /* the monitor rect has to be computed on the output's REAL mode: current_mode comes from
-+                 * source_get_current_settings(), which is deliberately fake for the apps' display
-+                 * APIs. */
-+        current_mode.dmPelsWidth = source->current.dmPelsWidth;
-+        current_mode.dmPelsHeight = source->current.dmPelsHeight;
-+    }
++    FIXME( "nvlegacy FSHACK AUTO: application requested %ux%u, virtual desktop becomes %dx%d\n",
++           (unsigned int)mode->dmPelsWidth, (unsigned int)mode->dmPelsHeight, nv_fshack_w, nv_fshack_h );
 +    /* nvdbg:end */
-     mode = type != MDT_EFFECTIVE_DPI ? &source->physical : &current_mode;
-     nv_fshack_init();
-+    /* nvdbg:begin */
-+    if (nv_fshack_geom_enabled())
-+    {
-+        /* source->physical is cached and also feeds DPI and the registry: never modify it, work on
-+                 * a local copy. */
-+        fake_mode = *mode;
-+        nv_fshack_apply( &fake_mode );
-+        mode = &fake_mode;
-+    }
-+    /* nvdbg:end */
+ }
+ 
+ static BOOL source_set_current_settings( const struct source *source, const DEVMODEW *mode )
+@@ -2751,6 +2775,21 @@ static RECT monitor_get_rect( struct monitor *monitor, struct ratio dpi, MONITOR
      SetRect( &rect, mode->dmPosition.x, mode->dmPosition.y,
               mode->dmPosition.x + mode->dmPelsWidth,
               mode->dmPosition.y + mode->dmPelsHeight );
@@ -3392,8 +3469,24 @@ index 76db833..e123cb5 100644
  
      dpi_from = monitor_get_dpi( monitor, type, &x, &y );
      return map_dpi_rect( rect, dpi_from, dpi );
+diff --git a/dlls/win32u/vulkan.c b/dlls/win32u/vulkan.c
+index 92900dbca15..b84ff394bf5 100644
+--- a/dlls/win32u/vulkan.c
++++ b/dlls/win32u/vulkan.c
+@@ -1663,6 +1663,11 @@ static void adjust_surface_capabilities( struct vulkan_instance *instance, struc
+     }
+     else
+     {
++        /* nvdbg:begin */
++        TRACE( "nvlegacy FSHACK-VK-SURFACE: Win32 mode %ldx%ld presented on host surface %ux%u\n",
++               client_rect.right - client_rect.left, client_rect.bottom - client_rect.top,
++               capabilities->currentExtent.width, capabilities->currentExtent.height );
++        /* nvdbg:end */
+     }
+ }
+ 
 diff --git a/dlls/win32u/window.c b/dlls/win32u/window.c
-index 42f4898..8023e72 100644
+index 42f489866a3..8023e72a42c 100644
 --- a/dlls/win32u/window.c
 +++ b/dlls/win32u/window.c
 @@ -360,6 +360,13 @@ static BOOL nv_fshack_win_enabled_win32u( HWND hwnd, LONG cw, LONG ch )
@@ -3439,7 +3532,7 @@ index 42f4898..8023e72 100644
      /* use toplevel visible rect relative position, so drivers can then assume it */
      OffsetRect( monitor_rect, monitor_rects.client.left - monitor_rects.visible.left,
 diff --git a/dlls/winex11.drv/display.c b/dlls/winex11.drv/display.c
-index 3ed8498..d1c4d72 100644
+index 3ed8498baa0..d1c4d7234e0 100644
 --- a/dlls/winex11.drv/display.c
 +++ b/dlls/winex11.drv/display.c
 @@ -321,6 +321,22 @@ RECT get_host_primary_monitor_rect(void)
@@ -3480,7 +3573,7 @@ index 3ed8498..d1c4d72 100644
              if (force && !strcmp( force, "primary" ))
              {
 diff --git a/dlls/winex11.drv/event.c b/dlls/winex11.drv/event.c
-index 23e535a..e463aae 100644
+index 23e535a0480..e463aae8a34 100644
 --- a/dlls/winex11.drv/event.c
 +++ b/dlls/winex11.drv/event.c
 @@ -966,6 +966,26 @@ static BOOL X11DRV_ReparentNotify( HWND hwnd, XEvent *xev )
@@ -3532,122 +3625,58 @@ index 23e535a..e463aae 100644
      /* update our view of the window tree for mouse event coordinate mapping */
      if (data->whole_window && data->parent && !data->parent_invalid)
 diff --git a/dlls/winex11.drv/init.c b/dlls/winex11.drv/init.c
-index 0d877ce..bcdee4e 100644
+index cf11eba61b2..254124e4274 100644
 --- a/dlls/winex11.drv/init.c
 +++ b/dlls/winex11.drv/init.c
-@@ -295,6 +295,20 @@ static void client_surface_update_geometry( HWND hwnd, struct x11drv_client_surf
-     /* nv-legacy (fullscreen hack, piece D): the X client window, i.e. the GLX drawable,
-          * goes to the real monitor size; the Windows side stays at the app mode. Scaling
-          * and centring are done by the present. */
-+    /* nvdbg:begin */
-+    if (nv_fshack_win_enabled())
-+    {
-+        struct x11drv_win_data *fs_data = get_win_data( hwnd );
-+        if (fs_data && fs_data->is_fullscreen)
-+        {
-+            rect = surface->client.monitor_rect;
-+            release_win_data( fs_data );
-+            TRACE( "nvlegacy FSHACK-WIN-D: nv_wnd client a %ldx%ld (real_geom)\n",
-+                   rect.right - rect.left, rect.bottom - rect.top );
-+        }
-+        else if (fs_data) release_win_data( fs_data );
-+    }
-+    /* nvdbg:end */
-     XWindowChanges changes = surface->changes;
-     int mask = 0;
- 
-@@ -386,6 +400,61 @@ static void x11drv_client_surface_update( struct client_surface *client )
-          * because its rects already say 1024x768. Without this the surface ends up the size
-          * of the app render and the fit collapses: on screen you see 1:1 in a corner,
-          * measured and reported by the user. */
-+    /* nvdbg:begin */
-+    if (nv_fshack_win_enabled())
-+    {
-+        struct x11drv_win_data *fs_data = get_win_data( client->toplevel ? client->toplevel : hwnd );
-+        if (fs_data)
-+        {
-+            BOOL scaled = nv_fshack_window_scaled( fs_data );
-+            Window fs_whole = fs_data->whole_window;
-+            release_win_data( fs_data );
-+            /* nv-legacy (piece F): no longer dependent on is_fullscreen. Measured on GasStation:
-+                         * the flag was FALSE, so we never touched monitor_rect and Wine's own value
-+                         * remained - 1920x1080, taken from the per-adapter monitor list - on an X
-+                         * window of 3840x2160 on the 4K. Geometric rule: if the X window is larger
-+                         * than the app mode, the present is scaling and must be aligned to the
-+                         * chosen monitor. */
-+            if (scaled)
-+            {
-+                RECT real_geom;
-+                /* nv-legacy (piece E): not the screen union but the single monitor the window sits on.
-+                                 * The origin stays 0 because monitor_rect here is relative to the whole
-+                                 * window, which the pin has already placed at the monitor origin. */
-+                real_geom.left = 0;
-+                real_geom.top = 0;
-+                real_geom.right = 0;
-+                real_geom.bottom = 0;
-+                {
-+                    RECT mon = nv_fshack_monitor_current( gdi_display, fs_whole );
-+                    real_geom.right = mon.right - mon.left;
-+                    real_geom.bottom = mon.bottom - mon.top;
-+                }
-+                if (real_geom.right >= 320 && real_geom.bottom >= 200)
-+                {
-+                    client->monitor_rect = real_geom;
-+                    if (nv_fshack_c_cnt < 3)
-+                    {
+@@ -310,6 +310,10 @@ static void client_surface_update_geometry( HWND hwnd, struct x11drv_client_surf
+             if (scaled)
+             {
+                 rect = surface->client.monitor_rect;
++                /* nvdbg:begin */
++                TRACE( "nvlegacy FSHACK-WIN-D: nv_wnd client a %ldx%ld (real_geom)\n",
++                       rect.right - rect.left, rect.bottom - rect.top );
++                /* nvdbg:end */
+             }
+         }
+     }
+@@ -440,12 +444,22 @@ static void x11drv_client_surface_update( struct client_surface *client )
+                     client->monitor_rect = real_geom;
+                     if (nv_fshack_c_cnt < 30)
+                     {
 +                        /* nvdbg:begin */
 +                        FIXME( "nvlegacy FSHACK-WIN-C: monitor_rect real_geom %ldx%ld (virtual %ldx%ld)\n",
 +                               real_geom.right - real_geom.left, real_geom.bottom - real_geom.top,
 +                               client->virtual_rect.right - client->virtual_rect.left,
 +                               client->virtual_rect.bottom - client->virtual_rect.top );
 +                        /* nvdbg:end */
-+                        nv_fshack_c_cnt++;
-+                    }
-+                }
-+            }
-+            else if (nv_fshack_c_cnt < 3)
-+            {
+                         nv_fshack_c_cnt++;
+                     }
+                 }
+             }
+             else if (nv_fshack_c_cnt < 30)
+             {
 +                /* nvdbg:begin */
-+                FIXME( "nvlegacy FSHACK-WIN-C: presentation 1:1, not touching monitor_rect\n" );
++                FIXME( "nvlegacy FSHACK-WIN-C: presentation 1:1, not touching monitor_rect (hwnd=%p toplevel=%p)\n",
++                       hwnd, client->toplevel );
 +                /* nvdbg:end */
-+                nv_fshack_c_cnt++;
-+            }
-+        }
-+    }
-+    /* nvdbg:end */
- 
-     client_surface_update_geometry( hwnd, surface );
-     client_surface_update_offscreen( hwnd, surface );
+                 nv_fshack_c_cnt++;
+             }
+         }
 diff --git a/dlls/winex11.drv/mouse.c b/dlls/winex11.drv/mouse.c
-index 88c0320..0c1db87 100644
+index 12f2d68eb08..221eb74d416 100644
 --- a/dlls/winex11.drv/mouse.c
 +++ b/dlls/winex11.drv/mouse.c
-@@ -593,6 +593,24 @@ static BOOL nv_fshack_nograb( void )
- 
- static BOOL grab_clipping_window( const RECT *clip )
- {
-+    /* nvdbg:begin */
-+    if (nv_fshack_nograb())
-+    {
+@@ -633,6 +633,9 @@ static BOOL grab_clipping_window( const RECT *clip )
+     /* nvlegacy */
+     if (nv_fshack_nograb())
+     {
 +        /* nvdbg:begin */
 +        FIXME( "nvlegacy NOGRAB: pointer grab refused (fullscreen hack active)\n" );
 +        /* nvdbg:end */
-+        /* Proof that this shape is the right one, with the measurement attached: the previous
-+                 * version called NtUserClipCursor(NULL) from the driver. X11DRV_ClipCursor is written
-+                 * like this:
-+                 *     if (reset ||!clip ||!grab_clipping_window(clip)) ungrab_clipping_window();
-+                 * so invoking the client from the driver restarts the clip path and a ping-pong
-+                 * starts: the test run produced 576 MB of log with 176471 identical "pointer grab
-+                 * refused" lines in the last 200000 lines, and the demo was stuck on click.
-+                 * Returning FALSE is enough, because the caller ungrabs by itself: exactly the
-+                 * wanted effect. */
-+        return FALSE;
-+    }
-+    /* nvdbg:end */
-     BOOL nv_clip_done = FALSE;
- #ifdef HAVE_X11_EXTENSIONS_XINPUT2_H
-     struct x11drv_thread_data *data = x11drv_thread_data();
-@@ -639,6 +657,10 @@ static BOOL grab_clipping_window( const RECT *clip )
+         /* Proof that this shape is the right one, with the measurement attached: the previous
+                  * version called NtUserClipCursor(NULL) from the driver. X11DRV_ClipCursor is written
+                  * like this:
+@@ -691,6 +694,10 @@ static BOOL grab_clipping_window( const RECT *clip )
          int nv_cx = 0, nv_cy = 0, nv_cw = 0, nv_ch = 0;
          if (nv_fshack_clip_real( clip, &nv_cx, &nv_cy, &nv_cw, &nv_ch ))
          {
@@ -3658,7 +3687,7 @@ index 88c0320..0c1db87 100644
              XMoveResizeWindow( data->display, clip_window, nv_cx, nv_cy, nv_cw, nv_ch );
              nv_clip_done = TRUE;
          }
-@@ -660,6 +682,11 @@ static BOOL grab_clipping_window( const RECT *clip )
+@@ -712,6 +719,11 @@ static BOOL grab_clipping_window( const RECT *clip )
                         PointerMotionMask | ButtonPressMask | ButtonReleaseMask,
                         GrabModeAsync, GrabModeAsync, clip_window, None, CurrentTime ))
          clipping_cursor = TRUE;
@@ -3670,7 +3699,26 @@ index 88c0320..0c1db87 100644
  
      SERVER_START_REQ( set_cursor )
      {
-@@ -982,6 +1009,10 @@ static void nv_fshack_mouse_map_screen( HWND hwnd, POINT *pt )
+@@ -995,6 +1007,18 @@ static void nv_fshack_mouse_scale_window( HWND hwnd, Window xwindow, POINT *pt )
+         if (pt->x > mw - 1) pt->x = mw - 1;
+         if (pt->y > mh - 1) pt->y = mh - 1;
+ 
++        /* nvdbg:begin */
++        {
++            static unsigned nv_cnt;
++            if (nv_cnt < 60)
++            {
++                FIXME( "nvlegacy FSHACK-MOUSE-WINDOW: hwnd=%p xwindow=%lx xsize=%dx%d fit=(%d,%d) %dx%d mode=%dx%d point=%d,%d -> %d,%d\n",
++                       hwnd, xwindow, wa.width, wa.height, fx, fy, fw, fh, mw, mh,
++                       ox, oy, pt->x, pt->y );
++                nv_cnt++;
++            }
++        }
++        /* nvdbg:end */
+     }
+ }
+ 
+@@ -1047,6 +1071,10 @@ static void nv_fshack_mouse_map_screen( HWND hwnd, POINT *pt )
               * there is nothing to translate. */
              if (!rw || !rh)
              {
@@ -3681,7 +3729,7 @@ index 88c0320..0c1db87 100644
              }
              else
                  nv_sk++;
-@@ -1012,6 +1043,11 @@ static void nv_fshack_mouse_map_screen( HWND hwnd, POINT *pt )
+@@ -1087,6 +1115,11 @@ static void nv_fshack_mouse_map_screen( HWND hwnd, POINT *pt )
  
      if (nv_fshack_mouse_cnt < 60)
      {
@@ -3693,7 +3741,7 @@ index 88c0320..0c1db87 100644
          nv_fshack_mouse_cnt++;
      }
  }
-@@ -1019,6 +1055,9 @@ static void nv_fshack_mouse_map_screen( HWND hwnd, POINT *pt )
+@@ -1094,6 +1127,9 @@ static void nv_fshack_mouse_map_screen( HWND hwnd, POINT *pt )
  
  static POINT map_event_coords( HWND hwnd, Window window, Window event_root, POINT root, POINT src )
  {
@@ -3703,7 +3751,7 @@ index 88c0320..0c1db87 100644
      struct x11drv_thread_data *thread_data;
      struct x11drv_win_data *data;
      POINT dst = src;
-@@ -1026,6 +1065,29 @@ static POINT map_event_coords( HWND hwnd, Window window, Window event_root, POIN
+@@ -1101,6 +1137,29 @@ static POINT map_event_coords( HWND hwnd, Window window, Window event_root, POIN
      TRACE( "hwnd %p, window %lx, event_root %lx, root %s, src %s\n", hwnd, window, event_root,
             wine_dbgstr_point( &root ), wine_dbgstr_point( &src ) );
  
@@ -3733,7 +3781,7 @@ index 88c0320..0c1db87 100644
  
      /* nv-legacy (fullscreen hack, mouse piece): the coordinate translation must happen BEFORE
           * root_to_virtual_screen. Measured: that function brings real coordinates inside the
-@@ -1040,6 +1102,9 @@ static POINT map_event_coords( HWND hwnd, Window window, Window event_root, POIN
+@@ -1115,6 +1174,9 @@ static POINT map_event_coords( HWND hwnd, Window window, Window event_root, POIN
      }
      else if (event_root == root_window)
      {
@@ -3743,7 +3791,7 @@ index 88c0320..0c1db87 100644
          POINT real_geom = root;
          nv_fshack_mouse_map_screen( hwnd, &real_geom );
          dst = root_to_virtual_screen( real_geom.x, real_geom.y );
-@@ -1049,12 +1114,18 @@ static POINT map_event_coords( HWND hwnd, Window window, Window event_root, POIN
+@@ -1124,12 +1186,18 @@ static POINT map_event_coords( HWND hwnd, Window window, Window event_root, POIN
          thread_data = x11drv_thread_data();
          if (!thread_data->clipping_cursor) return dst;
          if (thread_data->clip_window != window) return dst;
@@ -3761,8 +3809,8 @@ index 88c0320..0c1db87 100644
 +        /* nvdbg:end */
          if (window == data->client_window)
          {
-             dst.x += data->rects.client.left;
-@@ -1073,6 +1144,18 @@ static POINT map_event_coords( HWND hwnd, Window window, Window event_root, POIN
+             nv_fshack_mouse_scale_window( hwnd, window, &dst );
+@@ -1150,6 +1218,18 @@ static POINT map_event_coords( HWND hwnd, Window window, Window event_root, POIN
      }
  
      TRACE( "mapped %s to %s\n", wine_dbgstr_point( &src ), wine_dbgstr_point( &dst ) );
@@ -3781,7 +3829,7 @@ index 88c0320..0c1db87 100644
      return dst;
  }
  
-@@ -1080,6 +1163,19 @@ static void send_mouse_input( HWND hwnd, POINT pos, UINT flags, UINT data, UINT
+@@ -1157,6 +1237,19 @@ static void send_mouse_input( HWND hwnd, POINT pos, UINT flags, UINT data, UINT
  {
      INPUT input = { .type = INPUT_MOUSE };
  
@@ -3801,7 +3849,7 @@ index 88c0320..0c1db87 100644
  
      if ((flags & MOUSEEVENTF_ABSOLUTE) || pos.x || pos.y) flags |= MOUSEEVENTF_MOVE;
  
-@@ -2218,6 +2314,18 @@ static POINT map_raw_event_coords( XIRawEvent *event, POINT *raw )
+@@ -2295,6 +2388,18 @@ static POINT map_raw_event_coords( XIRawEvent *event, POINT *raw )
      {
          x->value = y->value = 0;
          thread_data->raw_x = thread_data->raw_y = 0;
@@ -3820,7 +3868,7 @@ index 88c0320..0c1db87 100644
      }
  
      TRACE( "event %f,%f value %f,%f input %s, raw %s\n", x_value, y_value, x->value, y->value,
-@@ -2247,6 +2355,28 @@ static BOOL X11DRV_RawMotion( XGenericEventCookie *xev )
+@@ -2324,9 +2429,25 @@ static BOOL X11DRV_RawMotion( XGenericEventCookie *xev )
      }
  
      pt = map_raw_event_coords( event, raw.data );
@@ -3837,40 +3885,31 @@ index 88c0320..0c1db87 100644
 +        }
 +    }
 +    /* nvdbg:end */
-+    /* nvdbg:begin */
-+    if (nv_fshack_noraw())
-+    {
+     /* nvlegacy */
+     if (nv_fshack_noraw())
+     {
 +        /* nvdbg:begin */
 +        FIXME( "nvlegacy RAW-DENIED: raw motion packet not delivered (hack active)\n" );
 +        /* nvdbg:end */
-+        return TRUE;
-+    }
-+    /* nvdbg:end */
- 
-     send_mouse_input( NULL, pt, 0, 0, time, &raw );
-     return TRUE;
-@@ -2286,6 +2416,15 @@ static BOOL X11DRV_RawButtonEvent( XGenericEventCookie *cookie )
+         return TRUE;
      }
  
-     pt = map_raw_event_coords( event, raw.data );
-+    /* nvdbg:begin */
-+    if (nv_fshack_noraw())
-+    {
+@@ -2371,6 +2492,9 @@ static BOOL X11DRV_RawButtonEvent( XGenericEventCookie *cookie )
+     /* nvlegacy */
+     if (nv_fshack_noraw())
+     {
 +        /* nvdbg:begin */
 +        FIXME( "nvlegacy RAW-DENIED: raw button packet not delivered (hack active)\n" );
 +        /* nvdbg:end */
-+        return TRUE;
-+    }
-+    /* nvdbg:end */
+         return TRUE;
+     }
  
-     send_mouse_input( NULL, pt, flags, data, time, &raw );
-     return TRUE;
 diff --git a/dlls/winex11.drv/opengl.c b/dlls/winex11.drv/opengl.c
-index 8c59254..b2dd2ff 100644
+index a33eb6f916b..a08cd3d1a2c 100644
 --- a/dlls/winex11.drv/opengl.c
 +++ b/dlls/winex11.drv/opengl.c
-@@ -103,6 +103,25 @@ static BOOL nvlegacy_pbuffer_float_look( void )
-     if (cached < 0) cached = !!getenv( "WINE_NV_PBUFFER_FLOAT_FALLBACK" );
+@@ -114,6 +114,25 @@ static BOOL nvlegacy_pbuffer_float_look( void )
+         cached = nvlegacy_env_is_off( getenv( "WINE_NV_PBUFFER_FLOAT_FALLBACK" ) ) ? 0 : 1;
      return cached;
  }
 +/* nvdbg:begin */
@@ -3895,7 +3934,7 @@ index 8c59254..b2dd2ff 100644
  
  typedef struct __GLXcontextRec *GLXContext;
  typedef struct __GLXFBConfigRec *GLXFBConfig;
-@@ -1038,6 +1057,9 @@ static UINT x11drv_init_pixel_formats( UINT *onscreen_count )
+@@ -1049,6 +1068,9 @@ static UINT x11drv_init_pixel_formats( UINT *onscreen_count )
              size++;
              duplicates++;
          }
@@ -3905,7 +3944,7 @@ index 8c59254..b2dd2ff 100644
      }
  
      pixel_formats = list;
-@@ -1153,6 +1175,9 @@ static BOOL nvlegacy_float_reports_rgba( void )
+@@ -1166,6 +1188,9 @@ static BOOL nvlegacy_float_reports_rgba( void )
  
  static BOOL x11drv_describe_pixel_format( int format, struct wgl_pixel_format *pf )
  {
@@ -3915,7 +3954,7 @@ index 8c59254..b2dd2ff 100644
      int value, drawable_type = 0, render_type = 0;
      struct glx_pixel_format *fmt = glx_pixel_format_from_format( format );
      int rb, gb, bb, ab;
-@@ -1505,6 +1530,9 @@ static void nv_float_fbo_make_current( struct gl_drawable *gl, GLXContext ctx )
+@@ -1518,6 +1543,9 @@ static void nv_float_fbo_make_current( struct gl_drawable *gl, GLXContext ctx )
          q = getenv( "WINE_NV_FLOAT_FBO" );
          is_active = (q && atoi( q ) > 0) ? 1 : 0;   /* off by default: as long as the redirect is not effective there is no point allocating
                                                               * float FBOs and textures */
@@ -3925,7 +3964,7 @@ index 8c59254..b2dd2ff 100644
      }
      if (!is_active || !nv_float_gl_load())
          return;
-@@ -1514,6 +1542,10 @@ static void nv_float_fbo_make_current( struct gl_drawable *gl, GLXContext ctx )
+@@ -1527,6 +1555,10 @@ static void nv_float_fbo_make_current( struct gl_drawable *gl, GLXContext ctx )
          static unsigned nprint;
          GLint fb_incoming = -1;
          pnvGlGetIntegerv( GL_FRAMEBUFFER_BINDING, &fb_incoming );
@@ -3936,7 +3975,7 @@ index 8c59254..b2dd2ff 100644
      }
      if (!w || !h)
          return;
-@@ -1522,6 +1554,11 @@ static void nv_float_fbo_make_current( struct gl_drawable *gl, GLXContext ctx )
+@@ -1535,6 +1567,11 @@ static void nv_float_fbo_make_current( struct gl_drawable *gl, GLXContext ctx )
           * with NV_WINEDEBUG, not WINEDEBUG). */
      {
          static unsigned nmake;
@@ -3948,7 +3987,7 @@ index 8c59254..b2dd2ff 100644
      }
  
      if (!gl->nv_tex)
-@@ -1567,6 +1604,10 @@ static void nv_float_fbo_make_current( struct gl_drawable *gl, GLXContext ctx )
+@@ -1580,6 +1617,10 @@ static void nv_float_fbo_make_current( struct gl_drawable *gl, GLXContext ctx )
              if (nwarn++ < 6)
                  WARN( "nvlegacy FBO float incomplete: %#x (%dx%d depth=%d)\n", nv_state, w, h, gl->nv_depth_bits );
          }
@@ -3959,7 +3998,7 @@ index 8c59254..b2dd2ff 100644
          gl->nv_slot[gl->nv_slots].ctx = ctx;
          gl->nv_slot[gl->nv_slots].fbo = fbo;
          gl->nv_slot[gl->nv_slots].rbo = rbo;
-@@ -1584,13 +1625,57 @@ static void nv_float_fbo_make_current( struct gl_drawable *gl, GLXContext ctx )
+@@ -1597,9 +1638,45 @@ static void nv_float_fbo_make_current( struct gl_drawable *gl, GLXContext ctx )
          static unsigned nprint2;
          GLint fb_after = -1;
          pnvGlGetIntegerv( GL_FRAMEBUFFER_BINDING, &fb_after );
@@ -3987,7 +4026,7 @@ index 8c59254..b2dd2ff 100644
 +        v = getenv( "WINE_NV_TRACE_ACTIVATE" );
 +        if (v && *v && strcmp( v, "0" )) is_active = 1;
 +    }
-+    if (!is_active || n >= 40) return;
++    if (!is_active || !base || n >= 40) return;
 +    n++;
 +
 +    /* nvdbg:begin */
@@ -4005,7 +4044,10 @@ index 8c59254..b2dd2ff 100644
  
  static BOOL x11drv_context_activate( struct opengl_context *context, struct opengl_drawable *draw_base, struct opengl_drawable *read_base )
  {
-     struct gl_drawable *draw = impl_from_opengl_drawable( draw_base ), *read = impl_from_opengl_drawable( read_base );
+@@ -1607,6 +1684,14 @@ static BOOL x11drv_context_activate( struct opengl_context *context, struct open
+     struct gl_drawable *draw = draw_base ? impl_from_opengl_drawable( draw_base ) : NULL;
+     struct gl_drawable *read = read_base ? impl_from_opengl_drawable( read_base ) : NULL;
+     /* nvlegacy:end */
 +    /* nvdbg:begin */
 +    /* nvdbg:begin */
 +    nv_enable_trace( "draw", draw_base, draw );
@@ -4017,7 +4059,7 @@ index 8c59254..b2dd2ff 100644
      BOOL ret;
  
      TRACE( "context %p, draw %s, read %s\n", context, debugstr_opengl_drawable( draw_base ), debugstr_opengl_drawable( read_base ) );
-@@ -1710,6 +1795,11 @@ static BOOL x11drv_pbuffer_create( HDC hdc, int format, SIZE size, BOOL largest,
+@@ -1730,6 +1815,11 @@ static BOOL x11drv_pbuffer_create( HDC hdc, int format, SIZE size, BOOL largest,
           * removed), so ordinary TRACE lines would not be seen. */
      {
          static unsigned ncrt;
@@ -4029,7 +4071,7 @@ index 8c59254..b2dd2ff 100644
      }
      RECT rect;
  
-@@ -1749,6 +1839,28 @@ static BOOL x11drv_pbuffer_create( HDC hdc, int format, SIZE size, BOOL largest,
+@@ -1769,6 +1859,28 @@ static BOOL x11drv_pbuffer_create( HDC hdc, int format, SIZE size, BOOL largest,
          glx_attribs[count++] = 0;
          if (!(pbuffer = pglXCreatePbuffer( gdi_display, fmt->fbconfig, glx_attribs ))) return FALSE;
      }
@@ -4058,18 +4100,18 @@ index 8c59254..b2dd2ff 100644
      pglXQueryDrawable( gdi_display, pbuffer, GLX_WIDTH, (unsigned int *)&size.cx );
      pglXQueryDrawable( gdi_display, pbuffer, GLX_HEIGHT, (unsigned int *)&size.cy );
  
-@@ -1776,6 +1888,10 @@ static BOOL x11drv_pbuffer_create( HDC hdc, int format, SIZE size, BOOL largest,
-             gl->base.nv_float_depth = (unsigned char)depth;
-             gl->nv_tex = 0;
-             gl->nv_slots = 0;
-+            /* nvdbg:begin */
-+            FIXME( "nvlegacy pbuffer float on duplicated format: format=%d %dx%d depth=%d\n",
-+                   format, gl->base.virtual_size.cx, gl->base.virtual_size.cy, depth );
-+            /* nvdbg:end */
-         }
+@@ -1793,6 +1905,10 @@ static BOOL x11drv_pbuffer_create( HDC hdc, int format, SIZE size, BOOL largest,
+         gl->base.nv_float_depth = (unsigned char)depth;
+         gl->nv_tex = 0;
+         gl->nv_slots = 0;
++        /* nvdbg:begin */
++        FIXME( "nvlegacy pbuffer float on duplicated format: format=%d %dx%d depth=%d\n",
++               format, gl->base.virtual_size.cx, gl->base.virtual_size.cy, depth );
++        /* nvdbg:end */
      }
      SetRect( &rect, 0, 0, gl->base.virtual_size.cx, gl->base.virtual_size.cy );
-@@ -1937,6 +2053,10 @@ static void x11drv_init_extensions( struct opengl_funcs *funcs, BOOLEAN extensio
+     set_dc_drawable( hdc, gl->drawable, &rect, IncludeInferiors );
+@@ -1953,6 +2069,10 @@ static void x11drv_init_extensions( struct opengl_funcs *funcs, BOOLEAN extensio
                   * fbconfigs are the ARB equivalents of NV's float formats. Without advertising it the NV
                   * demos do not ask for float pbuffers and in some cases give up the
                   * pbuffer/render-texture path entirely. */
@@ -4080,7 +4122,7 @@ index 8c59254..b2dd2ff 100644
  
          /* WGL_NV_render_depth_texture has no usable GLX equivalent: we emulate it by copying the
                   * pbuffer's depth buffer into a texture (see bind_to_texture_depth and win32u's
-@@ -1944,6 +2064,10 @@ static void x11drv_init_extensions( struct opengl_funcs *funcs, BOOLEAN extensio
+@@ -1960,6 +2080,10 @@ static void x11drv_init_extensions( struct opengl_funcs *funcs, BOOLEAN extensio
                   * (Vulcan creates a 1024x1024 pbuffer with WGL_DEPTH_TEXTURE_FORMAT_NV and, if the
                   * extension is missing, they give up on pbuffers entirely and use framebuffers: the
                   * 256x192 rectangle textures then get reallocated with glTexImage2D every frame). */
@@ -4091,7 +4133,7 @@ index 8c59254..b2dd2ff 100644
      }
  
      /* EXT Extensions */
-@@ -1996,6 +2120,20 @@ static void x11drv_init_extensions( struct opengl_funcs *funcs, BOOLEAN extensio
+@@ -2012,6 +2136,20 @@ static void x11drv_init_extensions( struct opengl_funcs *funcs, BOOLEAN extensio
      }
  }
  
@@ -4110,9 +4152,9 @@ index 8c59254..b2dd2ff 100644
 +static void nvswap_off( void ) { nvswap_n = 0; }
 +/* nvdbg:end */
  
- static BOOL x11drv_surface_swap( struct opengl_drawable *base )
- 
-@@ -2006,6 +2144,41 @@ static BOOL x11drv_surface_swap( struct opengl_drawable *base )
+ /* Frame-rate cap for the legacy WGL path.
+  *
+@@ -2085,6 +2223,41 @@ static BOOL x11drv_surface_swap( struct opengl_drawable *base )
      BOOL offscreen;
  
      TRACE( "drawable %s\n", debugstr_opengl_drawable( base ) );
@@ -4152,62 +4194,46 @@ index 8c59254..b2dd2ff 100644
 +    }
 +    /* nvdbg:end */
  
-     if (!(offscreen = InterlockedCompareExchange( &base->client->offscreen, 0, 0 )) ||
-         !ctx || !pglXSwapBuffersMscOML) pglXSwapBuffers( gdi_display, gl->drawable );
+     nvlegacy_maxfps_wait();
+ 
 diff --git a/dlls/winex11.drv/window.c b/dlls/winex11.drv/window.c
-index 8b2e5af..9ee5a17 100644
+index a375fb68409..2fd4694aca8 100644
 --- a/dlls/winex11.drv/window.c
 +++ b/dlls/winex11.drv/window.c
-@@ -1550,6 +1550,22 @@ static void window_set_config( struct x11drv_win_data *data, RECT rect, BOOL abo
-     /* nv-legacy (fullscreen hack, piece B): the X window goes to the monitor's real size,
-          * while the Windows-side rectangles stay at the app's mode (piece A). Asking for the real
-          * size also means the window manager does not maximise against us. */
+@@ -1528,6 +1528,9 @@ static void nv_fshack_window_auto_mode( struct x11drv_win_data *data )
+ 
+     snprintf( buf, sizeof(buf), "%dx%d", cw, ch );
+     setenv( "WINE_NV_FSHACK_MODE", buf, 1 );
 +    /* nvdbg:begin */
-+    if (nv_fshack_win_enabled() && nv_fshack_window_scaled( data ))
-+    {
-+        UINT mask_real = mask;
-+        if (nv_fshack_x_real( data, &changes, &mask_real ))
-+        {
++    FIXME( "nvlegacy FSHACK AUTO: window client %dx%d becomes the virtual desktop\n", cw, ch );
++    /* nvdbg:end */
+ }
+ 
+ /* Size of the virtual desktop currently exposed to the application. sysparams keeps the
+@@ -1638,6 +1641,10 @@ static void window_set_config( struct x11drv_win_data *data, RECT rect, BOOL abo
+         UINT mask_real = mask;
+         if (nv_fshack_x_real( data, &changes, &mask_real ))
+         {
++            /* nvdbg:begin */
 +            TRACE( "nvlegacy FSHACK-WIN: X geometry request %dx%d on monitor\n",
 +                   changes.width, changes.height );
-+            mask = mask_real;
-+            data->pending_state.rect.left = changes.x;
-+            data->pending_state.rect.top = changes.y;
-+            data->pending_state.rect.right = changes.x + changes.width;
-+            data->pending_state.rect.bottom = changes.y + changes.height;
-+        }
-+    }
-+    /* nvdbg:end */
- 
-     XReconfigureWMWindow( data->display, data->whole_window, data->vis.screen, mask, &changes );
- }
-@@ -2057,6 +2073,24 @@ void window_configure_notify( struct x11drv_win_data *data, unsigned long serial
-          * the resize the window manager forces on the X window must not enter the Windows-side
-          * rectangles: the app must keep seeing the mode it chose. The real geometry is still
-          * requested from X by piece B, so we do not conflict with the WM. */
-+    /* nvdbg:begin */
-+    if (nv_fshack_win_enabled() && nv_fshack_window_scaled( data ))
-+    {
-+        int mw, mh;
-+        if (nv_fshack_mode_size( &mw, &mh ) && value)
-+        {
-+            LONG rx = value->right - value->left, ry = value->bottom - value->top;
-+            if (rx != mw || ry != mh)
-+            {
-+                static RECT pinned;
-+                SetRect( &pinned, value->left, value->top, value->left + mw, value->top + mh );
++            /* nvdbg:end */
+             mask = mask_real;
+             data->pending_state.rect.left = changes.x;
+             data->pending_state.rect.top = changes.y;
+@@ -2193,6 +2200,10 @@ void window_configure_notify( struct x11drv_win_data *data, unsigned long serial
+             {
+                 static RECT pinned;
+                 SetRect( &pinned, value->left, value->top, value->left + mw, value->top + mh );
++                /* nvdbg:begin */
 +                TRACE( "nvlegacy FSHACK-WIN: X config received %ldx%ld, Windows side kept at %dx%d\n",
 +                       (long)rx, (long)ry, mw, mh );
-+                value = &pinned;
-+            }
-+        }
-+    }
-+    /* nvdbg:end */
- 
-     /* if we've delayed some config we want to continue with it, make sure handle_state_change doesn't overwrite it */
-     if ((*expect_serial || window_needs_config_change_delay( data )) &&
++                /* nvdbg:end */
+                 value = &pinned;
+             }
+         }
 diff --git a/dlls/wow64cpu/cpu.c b/dlls/wow64cpu/cpu.c
-index 3d73ff3..328518b 100644
+index 3d73ff3b3c2..328518b184f 100644
 --- a/dlls/wow64cpu/cpu.c
 +++ b/dlls/wow64cpu/cpu.c
 @@ -405,6 +405,161 @@ NTSTATUS WINAPI BTCpuSetContext( HANDLE thread, HANDLE process, void *unknown, I

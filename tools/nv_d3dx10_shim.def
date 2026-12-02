@@ -1,0 +1,18 @@
+LIBRARY d3dx10
+EXPORTS
+    D3DX10CompileShaderFromFileA
+    D3DX10CompileShaderFromMemory
+    D3DX10PreprocessShaderFromFileA
+    D3DX10PreprocessShaderFromMemory
+    D3DX10CreateFontA
+    D3DX10CreateSprite
+    D3DX10SaveTextureToFileA
+    D3DX10SaveTextureToFileW
+    D3DX10SaveTextureToMemory
+    D3DXMatrixRotationX
+    D3DXMatrixRotationY
+    D3DXMatrixRotationZ
+    D3DXMatrixScaling
+    D3DXMatrixTranslation
+    D3DXMatrixMultiply
+    D3DXVec3TransformCoord

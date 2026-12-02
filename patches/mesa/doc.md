@@ -68,7 +68,8 @@ separable so that a build without it can be proven to behave identically.
 | `NV_point_sprite` | **advertised** | the point-sprite state the demos query is served from the core ARB feature |
 | `NV_vertex_array_range` | **implemented client-side** | `src/glx/nv_array_range.c`: allocation is ordinary client memory; `glFlushVertexArrayRangeNV` is a no-op, which is what the demos need |
 | `EXT_texture_signed_rgba8` | **alias** | folded onto `EXT_texture_snorm`, which is what the demos then use for normal maps |
-| `NV_texture_shader`, `NV_texture_shader2`, `NV_texture_shader3` | **advertised only** | not implemented. They are advertised so `cgGL 1.1` passes its `fp20` profile check; the `glTexEnv(GL_TEXTURE_SHADER_NV)` calls are then accepted instead of raising errors. Enabled by `MESA_NV_ADVERTISE_TEXSHADER` (`run.sh` always sets it) |
+| `NV_float_buffer` | **formats accepted** | `_mesa_nv_internal_format_alias()` maps the legacy `GL_FLOAT_*_NV` internal formats to the modern sized float formats. Box of Smoke uses `GL_FLOAT_RGBA16_NV` on a `GL_TEXTURE_RECTANGLE` lookup table; without the alias `glTexImage2D` fails with `GL_INVALID_VALUE` |
+| `NV_texture_shader`, `NV_texture_shader2`, `NV_texture_shader3` | **advertised only** | not implemented. They are advertised so `cgGL 1.1` passes its `fp20` profile check; the `glTexEnv(GL_TEXTURE_SHADER_NV)` calls are then accepted instead of raising errors. Advertised unconditionally in the product patch; `run.sh` no longer needs an environment switch |
 
 ### 2.3 Behaviour restored, with the measurement that justifies it
 
@@ -170,6 +171,19 @@ comparing with our output. The long archaeology lives in `docs/`; the invariant 
  queries answered -1 in 176 of 177 cases, and the crash was bit-identical to before.
  Without the knob the same constructs are rejected with a message naming the missing
  piece. See `docs/luna-fp40.md`.
+ * **fp40 dynamic loops and vp40 option words accepted/lowered** (`program_lexer.l`,
+ `program_parse.y`, `prog_instruction.h/.c`, `prog_print.c`, `program_parse_extra.c`,
+ `prog_to_nir.c`). Box of Smoke (techdemo 41, cgc 1.6) emits a `vp40` vertex program with
+ `OPTION NV_vertex_program3;` and basic-block labels, plus an `fp40` volume ray caster with
+ `LOOP` / `BRK` / `ENDLOOP`. The parser now accepts the vp option words, labels such as
+ `BB1:`, and the fp40 loop mnemonics. `LOOP` lowers to a structured NIR loop, while
+ conditional `BRK` exits the current loop. See `docs/box-of-smoke.md`.
+ * **ARB program limits are reported in a legacy-Cg-safe range** (`arbprogram.c`).
+ The Cg 1.6 runtime bundled by Box of Smoke stores `glGetProgramivARB` limits in 16-bit
+ signed fields. If zink reports `INT_MAX`, Cg wraps it to `-1` and refuses valid programs
+ with messages such as `Temporary register limit of -2 exceeded`. `get_program_iv()`
+ clamps program-limit replies to `0x7fff`, which is far above the programs these demos
+ use and still lets Mesa validate program sizes internally.
 * **Bound program wins over the enable** (`MESA_NV_PROG_LATCH`, off by default): Blobby
  Dancer binds its NV programs and then turns the enable off before drawing; on NV
  hardware of that era the bound program stayed effective, so the trail-copy pass was
@@ -255,7 +269,7 @@ comparing with our output. The long archaeology lives in `docs/`; the invariant 
  (`GL_COMPARE_REF_TO_TEXTURE` in `GL_TEXTURE_COMPARE_FUNC_NV`) is treated as a request to
  enable comparison with that function - which is what the NV driver did.
 * `LEGACY_BUFFERS`: legacy buffer bindings for the pbuffer chain Timbury needs (set by
- `run.sh`, together with `WINE_NV_PBUFFER_FLOAT_FALLBACK`).
+ `run.sh`; `WINE_NV_PBUFFER_FLOAT_FALLBACK` is now a Wine product default.
 
 **ARB assembly programs carrying NV-era program options**
 
@@ -313,17 +327,43 @@ Programs and the translator
 | `MESA_NV_CMP_SENSE=1` | off | emits the translated `CMP` with a positive condition instead of the default negated one (A/B only) |
 | `MESA_NV_PROGRAM_REMAP=0` | on | disables the NV->ARB program remap |
 | `MESA_NV_REPLACE=<id:old:new[,...]>` | off | textual substitutions in the ARB program text: both the text our translator produced and the text the application uploaded directly in ARB form |
-| `MESA_NV_FP_PATCH`, `MESA_NV_FP_PATCH_SUB` | off | inject / substitute fragment-program text |
+| `MESA_NV_ARB_ENV_SHIFT=<n>` | off | shift direct `env[i]` accesses in ARB vertex programs down by `n` when `i` is in `[n,n+4)`; Adrianne's Cg programs place the global viewProj in `env[24..27]`, while the Cg parameter writes land in `env[0..3]` |
+| `MESA_NV_ARB_ENV_SHIFT_IDS=<list\|all>` | all | optional ARB program-id allow-list for the shift above; useful in A/B, not used by the launcher because program ids move between runs |
+| `MESA_NV_ARB_ENV_SHIFT_SOURCE=<name[,name...]>` | all | allow-list based on the program text (the Cg source file comment), used by the product for Adrianne to limit the shift to the shader families that need it |
+| `MESA_NV_FP_PATCH`, `MESA_NV_FP_PATCH_SUB` | off | inject or substitute whole fragment-program text. Box of Smoke no longer uses the whole-program substitution path; this remains available for diagnostics and deliberate shader overrides |
+| `MESA_NV_FP_PATCH_INSTR=<gate:old:new>` | off | patch one exact instruction inside a matching ARB or NV fragment program. The gate needle identifies the program, while the old instruction is the real condition: if a user-edited shader no longer contains it, the rule does nothing and the edited program is parsed normally. Box uses this for the stock `advectBFECC_f.cg` BFECC tail, replacing `CMP R0, -R1.x, R0, R2;` with `MOV R0, R2;` |
+| `MESA_NV_FP_FENCE_PROGRAM=<needle[\|needle...]>` | off | mark matching ARB fragment programs so every draw that uses them ends with a flush/fence; used for Box of Smoke's legacy render-to-texture dependencies without replacing the program source |
+| `MESA_NV_TEX1D_FRACT=1` | off | during legacy ARB assembly translation, apply `fract()` to the coordinate of every 1D texture lookup. Box's water normal uses a 1D spline table indexed by the fractional part of volume-unit coordinates; without this step the table lookup locks onto integer blocks and creates the regular square water grid |
 | `MESA_NV_PATCH_BITE_FP`, `_TH`, `_FIND` | off | targeted patches of one translated program (the "bite" pass) |
-| `MESA_NV_KILL_FP=<ids>`, `MESA_NV_KILL_VP=<ids>` | off | make the given programs a no-op |
+| `MESA_NV_KILL_FP=<ids>`, `MESA_NV_KILL_VP=<ids>` | off | make the given programs a no-op. `MESA_NV_KILL_FP` now covers programs uploaded through `glProgramStringARB` as well as `glLoadProgramNV`; Box of Smoke was diagnosed through that ARB path |
 | `MESA_NV_SHOW_TEX=<ids>`, `MESA_NV_SHOW_VAR=<ids>` | off | report texture / variable use of the given programs |
 | `MESA_NV_PARAM_SCOPE=<ctx\\|program\\|shared>` | ctx | where NV program parameters live |
 | `MESA_NV_VP_C_LOCAL=1` | off | read `Cc` in vertex programs from local parameters |
 | `MESA_NV_TXP_SHADOW=0` | on | projective/shadow `TXP` translation used by Nalu's soft shadows |
-| `MESA_NV_TEX_SHADOW=1` | off | also turns NON-projective `TEX` fetches into shadow fetches: on NV hardware of the era the comparison lived in the texture, so a plain fetch from a depth map with `GL_TEXTURE_COMPARE_REF_TO_TEXTURE` returned 0/1, not the depth. Mad Mod Mike's Cg receivers use plain fetches, so they need it | 
+| `MESA_NV_TEX_ANISO=<value>` | off | forces a minimum sampler anisotropy level when the application did not request one; larger explicit application values remain in force. Legacy Dusk and Time Machine set `16` |
+| `MESA_NV_TEX_SHADOW` | product default: on (`0` or `no` opts out; Toys overrides it to `0`) | also turns NON-projective `TEX` fetches into shadow fetches: on NV hardware of the era the comparison lived in the texture, so a plain fetch from a depth map with `GL_TEXTURE_COMPARE_REF_TO_TEXTURE` returned 0/1, not the depth. Mad Mod Mike's Cg receivers use plain fetches, so they need it |
+| `MESA_NV_TEX_SCALAR_FORCE_ONE=1` | off | Cg `f1tex*` one-channel fetches arrive as ARB `TEX R.x, coord, texture[N], target`. This rule replaces the whole scalar read with exactly `1.0` and does not emit the texture read. The two filters below restrict which scalar reads are replaced |
+| `MESA_NV_TEX_SCALAR_PROGRAMS=<needle[,...]>` | all programs | optional substring filter over the program text. Cg programs leave `# source file: ...`, so a rule can be limited to one named shader. Froggy does not need this in production, but it remains useful as a narrow A/B or safety net |
+| `MESA_NV_TEX_SCALAR_SAMPLERS=<name[,...]>` | all scalar TEX in the program | required for a practical Froggy override. The filter uses Cg comments `#var sampler2D <name> ... texunit <N>` and maps the declared sampler name to its texture unit. Programs that merely mention a sampler in comments, but do not sample it, are not changed |
+| `MESA_NV_TEX_SCALAR_MODE=<off|one|zero|cpu>` | off | selects the legacy scalar sampler override mode. `one` and `zero` keep the constant workarounds; `cpu` rewrites only the narrow legacy scalar `TEX` into an auxiliary vertex attribute and asks the draw-time helper to compute that scalar on CPU from the current sampler texture and UV attribute. The CPU mode currently requires the sampler filter and one scalar fetch per program |
+| `MESA_NV_TEX_SCALAR_CPU_FILTER=<auto|nearest|linear>` | auto | filter used by the CPU helper. `auto` reads the current texture sampler filter and uses it for the base level; Froggy's sampler is `LINEAR`. `nearest` samples the nearest base red texel; `linear` bilinearly samples the base level. The current implementation samples level 0, which is the right level for Froggy because the vertex fetch LOD is 0 |
+| `MESA_NV_TEX_SCALAR_CPU_TRACE=<n>` | off | traces the CPU scalar helper for at most `n` draws. It reports program, auxiliary attribute, texture unit, texture object, sampled flag, filter, mask counts and first scalar values |
+| `MESA_NV_TEX_SCALAR_FORCE_ZERO=1` | off | diagnostic A/B: replace the scalar sampler read with `0.0`. This activates the shader's `mask != 1` branch for all vertices that reach the sampler. It is not an accepted Froggy product fix |
+| `MESA_NV_FORCE_TFILTER_TEX=<name[,...]>` | off | restricts `MESA_NV_FORCE_TFILTER_SET` and the related forced filter overrides to the named GL texture object(s), instead of all textures with a matching size |
+| `MESA_NV_PROGRAM_SAMPLER_TARGET=1` | off | experimental sampler-target helper. It fills `prog->TexturesUsed` from Cg comments so Gallium can choose a real sampler view. On Froggy it can select `pickMask`, but the transform-feedback pass then loses its skin output; keep it diagnostic only |
+| `MESA_NV_TEX_PREFER_IMAGE_SAMPLER=1` | off | experimental sampler atom fallback. It makes the sampler atom prefer a real image texture when a legacy vertex program does not record a sampler target. On Froggy it makes the skin body disappear and can crash on interaction; keep it diagnostic only |
+| `MESA_NV_DUMP_XFB_END=1`, `MESA_NV_DUMP_XFB_DIR=<dir>`, `MESA_NV_DUMP_XFB_SIZE=<min>[,<max>]` | off | diagnostic XFB dump: after `glEndTransformFeedbackNV()`, read and write the stream-output buffers directly, optionally filtering by buffer size |
+| `MESA_NV_GENMIP_FINALIZE_FIRST=1`, `MESA_NV_GENMIP_TEST_COMPLETE=1`, `MESA_NV_GENMIP_TRACE=<names>`, `MESA_NV_GENMIP_UPDATE_AFTER_UPLOAD=1`, `MESA_NV_GENMIP_UPDATE_COMPLETENESS=1` | off | mipmap-generation diagnostics and A/B hooks. They test whether an old `GL_GENERATE_MIPMAP` texture is visible/complete at the draw where a legacy vertex sampler needs it |
+| `MESA_NV_TEX_INCOMPLETE_NAME=<name[,...]>` | off | diagnostic completeness trace for selected texture object names |
+| `MESA_NV_TRACE_NVTF_END=<n>`, `MESA_NV_TRACE_PROGRAM_NOTIFY=1`, `MESA_NV_TRACE_STVIEWS=1` | off | diagnostics around the NV transform-feedback sampler state, assembly program state-tracker notify, and Gallium sampler-view selection |
 | `MESA_NV_ARB_SHADOW_REF=<z|w|<number>>` | w | which component of the coordinate register is the comparison reference of a non-projective shadow read: `w` is upstream Mesa (the fourth component), `z` is what the NV-era programs carry (the receiver's window-space depth, which the demo builds as `0.5 + 0.5*z - zbias`), a number replaces the reference with that constant. Measured on Mad Mod Mike 2026-11-11: with `TEX_SHADOW=1` and a constant reference, sweeping the number moves the presented frame from lit to shadowed between 0.90 and 0.99 (the wall region of the frame at exchange index 11 goes from 61.38% to 69.21% dark pixels, with 42.7% of its pixels changing), which proves the comparison is live and that the map values sit near 0.95 (the atlas reads 0.9505 mean). With the upstream `w` the reference is the 1.0 filler of the fourth component, so the occlusion depends on geometry only and never on the receiver's depth: that is why `MESA_NV_TEX_SHADOW=1` alone improves the indirect lighting but leaves the wall streaks. |
-| `MESA_NV_SHADOW_BIAS=<float>` | 0.002 | bias applied while translating the soft-shadow compare |
+| `MESA_NV_SHADOW_BIAS=<float>` | 0.0 | shifts the soft-shadow comparison reference. It used to default to 0.002 for factory-era acne compensation, but with the current shadow-map handling 0 is the product default; set a positive value only for A/B. Measured 2026-11-24 on Dusk, Time Machine and Adrianne |
 | `MESA_NV_SHADOW_CLAMP=0` | on | clamp to [0,1] of the shadow-comparison reference (NV path and ARB non-projective shadow reads) |
+| `MESA_NV_ADVERTISE_NV4=0` | **on** | advertises `GL_NV_gpu_program4`, `GL_NV_vertex_program4` and `GL_NV_fragment_program4` in the extension string, count and enumeration. The Cg runtime behind the GeForce 8 demos uses `gp4vp`/`gp4fp` only when the family is visible; Mesa parses that assembly directly. Measured 2026-11-24: Adrianne needs it, and the 14-demo content sweep did not regress |
+| `MESA_NV_ADVERTISE_NV_TF=0` | **on** | advertises `GL_NV_transform_feedback` and `GL_NV_transform_feedback2`. Froggy initializes its skin stream-out through these entry points and reports `Could not initialize transform feedback extention` when they are absent |
+| `MESA_NV_NVTF_REAL=0` | **on** | makes the NV_transform_feedback bridge open and close Mesa's real EXT_transform_feedback sequence. The mapping follows table X.2 of the Khronos specification. Measured 2026-11-25: Froggy's `glEndTransformFeedbackNV` faults unless the end path reads the assembly program's separate linked transform-feedback record |
+| `MESA_NV_SHARED_MUTEX_RECURSIVE=0` | **on** | lets `Shared->Mutex` re-entry succeed when the same thread already holds it. The NV assembly state atoms can create another shader variant while holding the mutex; Froggy deadlocks without the holder check |
+| `MESA_NV_TRACE_EXTXFB=1` | off | traces Mesa's EXT_transform_feedback begin path: source program, linked output record, buffer bindings, flush and stream-output installation. The bridge-level NV calls are traced separately with `MESA_NV_TRACE_NVTF` |
 | `MESA_NV_TXP_OLD=1` | off | old `TXP` expansion, for A/B |
 | `MESA_NV_PROG_LATCH=1`, `MESA_NV_PROG_LATCH_FP`, `MESA_NV_PROG_LATCH_VP` | off (`-1` = inherit) | a bound NV program wins over the enable |
 | `MESA_NV_NVREG_RESTORE=0` | **on** | per-context `v[]` mirror restore |
@@ -352,7 +392,7 @@ Raster, vertex state, bitmaps
 | `MESA_NV_LEGACY_TEXENABLE=0` | **on** | a texture unit is enabled by its target |
 | `MESA_NV_LEGACY_TEXCOMPLETE=<0\\|1\\|2>` | 2 | how incomplete textures are treated |
 | `MESA_NV_LEGACY_SHADOW_SWAP=0` | **on** | compare function arriving in the compare-mode field |
-| `MESA_NV_ARB_TEX_SHADOW=1` | off | mark a plain ARB `TEX 2D` as a shadow fetch when the Cg debug comments declare `sampler2DSHADOW` on that unit (Mad Mod Mike's hard omni receiver) |
+| `MESA_NV_ARB_TEX_SHADOW` | product default: on | mark a plain ARB `TEX 2D` as a shadow fetch when the Cg debug comments declare `sampler2DSHADOW` on that unit. `=0` or `no` opts out |
 | `MESA_NV_LEGACY_BUFFERS=1` | off | legacy buffer bindings (set by run.sh for `BugLooker.exe`) |
 | `MESA_NV_ARRAY_ONCE=1` | off | upload each vertex array only once (Vulcan experiment; correctness then relies on the sampling self-check) |
 
@@ -489,7 +529,7 @@ GLX and captures:
 
 Environment variable taken from upstream Mesa:
 
-* `MESA_MAX_TEXTURE_IMAGE_UNITS` - the series honours it when advertising the number of
+* `MESA_MAX_TEXTURE_IMAGE_UNITS` - product default 16 when unset; the series honours an explicit environment override when advertising the number of
  texture units; `run.sh` sets it to 16 because the legacy demos were written against
  GeForce 3/4 limits (measured: the same binary with 32 units gets different behaviour in
  two demos, so the cap is part of the emulated machine, not a tuning knob).
@@ -585,17 +625,17 @@ chiama GL, perche avviene a mutex del framebuffer tenuto.
  `grep -a 'MESA-NV'` isolates it; the label name is the knob name in capitals, so
  changing a label means changing the tools that grep it (that has already bitten once).
 
-### 3.2 What can be traced (146 `MESA_NV_TRACE_*` switches)
+### 3.2 What can be traced (152 `MESA_NV_TRACE_*` switches)
 
 Grouped by area; the prefix `MESA_NV_TRACE_` is omitted:
 
-* programs and parameters: `NVREJECT, A2C, COMB, COMBDRAW, DRAWPARAMS, ENVPARAM, MASKS, NAMED,
+* programs and parameters: `NVREJECT, A2C, COMB, COMBDRAW, DRAWPARAMS, ENVPARAM, ENV_ROUTE, MASKS, NAMED,
  NAMED_MAX, NVREG, NVREPLAY, PARAMS, PARAMS_ID, PROGS, REMAP, TEXSHADER, TFP,
  VP_IDS`
-* draws and vertex state: `ARRAYS, ARRBUF, ATTRBIND, ATTRIBS, ATTRSET, ATTRS_FP,
+* draws, vertex state, and state atoms: `ARRAYS, ARRBUF, ATTRBIND, ATTRIBS, ATTRSET, ATTRS_FP,
  BADDRAW, BEGINEND, DRAW, DRAWCALL, DRAWCALL_BITE, DRAWCALL_IDX, DRAWCALL_FP,
  DRAWCALL_MAX, DRAWSTATE, DRAW_TARGET,
- DRAW_TARGET_SIZE, PIXDRAWS, PRIM, PRIM_FP, PRIM_MAX, VERTDATA, VERTS, VERTS6,
+ DRAW_TARGET_SIZE, PIXDRAWS, PRIM, PRIM_FP, PRIM_MAX, STATE_ATOMS, VERTDATA, VERTS, VERTS6,
  VERTS_MAX, CLIENCALL, UVBUF`
 * textures, samplers, bindings: `BIND, BINDBUF, BINDBUF_MAX, BINDMISMATCH,
  BINDNOTENABLED, SAMPLER, SAMPLERS, SAMPLERS_FP, SAMPLERS_MAX, SAMPLER_MAX, TEX,
@@ -604,9 +644,9 @@ Grouped by area; the prefix `MESA_NV_TRACE_` is omitted:
  TEXPARAM_MAX, TEXPARAM_NAME, TEXSHADOW_FP, TEXSHADOW_FRAME_MAX, TEXSHADOW_FRAME_MIN,
  TEXSTORAGE, TEXSTORAGE_EVERY, STTEX, COPYPATH, COPYPATH_TEX, RT_UPLOAD,
  RT_UPLOAD_SIZE`
-* framebuffers, swap, presentation: `FB, FBDRAW, FBDRAW_FP, FBDRAW_SKIP, FBDRAW_TEX,
+* framebuffers, buffers, swap, presentation: `FB, FBDRAW, FBDRAW_FP, FBDRAW_SKIP, FBDRAW_TEX,
  FBO, FBSIZE, FB_FILTER, FBSIZE_RESET, FRAMES, SLOT, STATE, STATE_MAX, STATE_SKIP,
- SWAP, VISUAL, BLEND, CLEAR, CLEAR_ALL, MATRIX, RAST, RASTPOS, BITMAP, DEPTHSTATO,
+ SWAP, VISUAL, BLEND, BUFFER_DATA, CLEAR, CLEAR_ALL, MATRIX, RAST, RASTPOS, BITMAP, DEPTHSTATO,
  ENABLES, ENABLE, FALLBACK, GET, LOCK, MIPMAP, NVCOUNTS, OCC, OCCFORCE, READBUF,
  READPIXELS, READPIXELS_SIZE, ALPHA_LOW, ALPHA_LOW_FP, ALPHA_LOW_MAX, TRACK_ANSWER`
 * blit and copy paths: `BLIT, BLIT_DUMP, BLIT_EVERY, COPY, COPYDATA, COPY_MAX,
@@ -623,7 +663,7 @@ Grouped by area; the prefix `MESA_NV_TRACE_` is omitted:
  diagnostics), `FORCE_BLEND` (see 2.5: it forces the blend state for an A/B, it is not
  only a trace), `DUMP_*` below
 
-### 3.3 What can be dumped (56 `MESA_NV_DUMP_*`)
+### 3.3 What can be dumped (60 `MESA_NV_DUMP_*`)
 
 `ARBTEXT(_DIR,_MAX), ARRAY(_DIR,_MAX), ATTRIBS(_DIR,_MAX), BUFMAP(_DIR,_MAX), COLTEX(_MAXW,_MINW),
 CPARAMS, DEPTHTEX(_EVERY,_MAXPX,_MINW), FB(_IMAGES: _MAX,_SIZES,_FROM,_UNTIL), PARSEFAIL,
@@ -643,6 +683,17 @@ NO_SRGB_VISUAL, POS_CLAMP, SKIP_COPY, MAX_ANISO, GL_RENDERER, GL_VENDOR, ALPHA_T
 ALPHA_TEST_FP, FP_REPLACE, FP_SCALE, GENMIP_FORCES_LOD, INJECT_MASK(_FP,_DANGER),
 PROBE, PROBE_ALL, SAMPLE_TARGET, TRACK_ANSWER, UNBOUND_TEX, UPLOAD_KB, VP_C_LOCAL,
 VP_FORCE, BUFFER_CENSUS(_MAX), CENSUS_DUMP(_DIR)`
+
+`MESA_NV_DISABLE_TC` prevents Mesa's threaded context from being created; it is in the
+features series because it changes driver threading, not merely output, and it is the A/B
+switch that isolated Froggy's stream-out and sampler-state faults.
+
+`MESA_NV_GENMIP_FORCES_LOD` applies the legacy `GL_GENERATE_MIPMAP` min-filter rule: a
+NEAREST or LINEAR min filter becomes the corresponding mip-mapped filter, and enabling
+`GL_GENERATE_MIPMAP` updates the effective filter at that moment. It is a feature knob,
+not a trace: Froggy's `pickMaskV` mask depends on it, because `custopStepUpperLip()`
+compares the sampled mask against exactly 1.0 and moves the lip geometry when that
+comparison fails. The knob remains opt-in, and `run.sh froggy` enables it.
 
 `MESA_NV_TRACE_DRAWCALL_IDX=1` samples the index *data* of a draw. Off by default on
 purpose: measured on the BugLooker replay, the pointer reaching the probe can map a
@@ -900,7 +951,7 @@ d'ombra di Luna, id 138, era gia' corretto).
 
 Chiavi:
 
-    MESA_NV_ARB_TXP_SHADOW=1   accende il comportamento; spento di default
+    MESA_NV_ARB_TXP_SHADOW   default prodotto: acceso; =0 o no lo spegne per A/B
     MESA_NV_ARB_TXP_DIV=0      non divide (per capire se la demo divide gia' nel suo vertex stage)
     MESA_NV_ARB_TXP_REF=<f>    forza il riferimento al costante <f> (per leggere dove sta il
                                riferimento reale della scena)
@@ -935,7 +986,7 @@ dal vivo. Misura con l'accoppiamento per contenuto: la scena della cupola (fotog
 238) e quasi identica fra base e chiave (distanza di firma 1.5), mentre la scena del fotogramma 257
 cambia molto (distanza 22.8).
 
-Stato: accettata e accesa da `run.sh` nel solo ramo di Luna (`MESA_NV_ARB_TXP_SHADOW=1`, sovrascrivibile
+Stato: accettata e resa default globale per i programmi ARB/fp40 (`MESA_NV_ARB_TXP_SHADOW`, sovrascrivibile
 dall'ambiente come le altre chiavi del ramo). Verdetto visivo sul feramento, raccolto dal vivo il
 8 novembre alle 08:57: le ombre corrispondono al feramento reale e la scattering subsuperficiale
 della creatura resta integra, quindi la chiave non tocca la correzione delle venature

@@ -2,33 +2,23 @@
 # install_demos.sh - install the NVIDIA tech demos into this toolchain's Wine prefix.
 #
 # What it does, in order:
-#   1. creates the prefix with OUR wine (if missing) via wineboot --init
-#   2. launches each installer found in ./techdemo_installers
-#   3. after installing, looks for the demo executable inside the prefix and prints
+#   1. if run with no arguments, uses ./techdemo_installers when present, otherwise asks
+#      the user for the installer folder through zenity
+#   2. creates the prefix with OUR wine (if missing) via wineboot --init
+#   3. scans the installer folder for the installers this project recognizes by content
+#   4. launches each recognized installer in normal interactive mode, one after another
+#   5. after installing, looks for the demo executable inside the prefix and prints
 #      where it is, because that table is what run.sh uses for its menu
 #
-# Design decision, taken at the user's explicit request: THIS SCRIPT DOES NOT SIMULATE
-# USER INPUT. No xdotool, no synthetic Enter keys sent to dialogs - an installer that
-# clicks for you is not something we ship. So:
-#   - with no response file, the installer runs normally and the user clicks
-#     Next/Install/Finish, leaving the default directory
-#     (measured default: C:\Program Files (x86)\NVIDIA Corporation\NVidia demos\<name>
-#      - "NVidia demos", not "NVIDIA Demos"; read from a prefix where Blobby is installed)
-#   - if the user records a response file themselves (setup.exe /r"C:\...\name.iss"),
-#     this script uses it and the install becomes silent:
-#     setup.exe /s /f1"C:\...\name.iss"
-#   - silent mode is then VERIFIED: if the expected executable does not appear, the
-#     script says so instead of claiming success (exit code 0 proves nothing)
+# Design decision, taken after testing the different installer families: this script does
+# NOT simulate clicks and does NOT use silent mode. InstallShield response files, NSIS /S
+# and other silent switches behave differently, and a tool that silently installs a set of
+# old Windows payloads is not acceptable for an end-user installer. Every installer is
+# launched as an ordinary interactive setup: the user clicks Next/Install/Finish and can
+# choose the normal default directory.
 #
-# Why plain "/s" is not enough - measured, not guessed. These installers are
-# InstallShield InstallScript setups, not MSI wrappers:
-#   - the temp directory ends up with "Disk1/setup.log" containing
-#     "[InstallShield Silent] / Version=v7.00 / File=Log File / [ResponseResult] /
-#      ResultCode=-5"
-#   - the binaries contain the dialog names (SdWelcome, SdAskDestPath2, SdFinish) and a
-#     GUID such as {A3EA21C8-01BB-4531-A694-4807B6414B4C}
-#   - "/s /v/qn", which is the right thing for an MSI-wrapping setup, exited with RC=0
-#     and installed NOTHING (tested with Nalu in a clean prefix: no demo files appeared)
+# The exit code of Wine is still not trusted as proof of success: the script keeps a
+# before/after prefix witness and checks the expected demo executable.
 #
 # Watch out when calling wine from a shell by hand: build/wine.env exports PATH and
 # WINE but NOT WINE_PREFIX, so "$WINE_PREFIX/bin/wine" after sourcing it resolves to
@@ -36,32 +26,51 @@
 # pinned ref is wine-11.18, and it segfaults creating a prefix).
 #
 # Usage:
-#   ./install_demos.sh                 install everything it finds
+#   ./install_demos.sh                 guided interactive install (uses zenity when possible)
+#   ./install_demos.sh --no-gui        install everything it finds, without the guided flow
 #   ./install_demos.sh --list          list installers and install state, install nothing
 #   ./install_demos.sh --only nalu     one demo (table key, or a substring of the filename)
 #   ./install_demos.sh --verify        only scan the prefix
-  #   ./install_demos.sh --dry-run       recognise installers, show what WOULD run
+#   ./install_demos.sh --dry-run       recognise installers, show what WOULD run
 #   ./install_demos.sh --prefix DIR    different prefix (default ./wineprefix)
 #   ./install_demos.sh --installers D  installer directory (default ./techdemo_installers)
 set -u
 
 DIR=$(cd "$(dirname "$0")" && pwd)
 PREFIX=${NV_WINEPREFIX:-$DIR/wineprefix}
-WINE=${NV_WINE:-$DIR/build/wine/bin/wine}
+if [ -z "${NV_WINE:-}" ]; then
+    if [ -x "$DIR/build/wine/bin/wine" ]; then
+        WINE=$DIR/build/wine/bin/wine
+    elif [ -x "$DIR/build-release/wine/bin/wine" ]; then
+        WINE=$DIR/build-release/wine/bin/wine
+    else
+        WINE=$DIR/build/wine/bin/wine
+    fi
+else
+    WINE=$NV_WINE
+    if [ "${WINE#/}" = "$WINE" ]; then
+        WINE=$DIR/$WINE
+    fi
+fi
 # Where the installers are looked for, in order. The repo directory is what we tell
 # users about; the two others are what this development machine actually has, and a
 # tool that only works in one hand-made layout is a tool that will be blamed.
+INSTALLERS_USER_SET=0
 if [ -n "${NV_DEMO_INSTALLERS:-}" ]; then
     INSTALLERS="$NV_DEMO_INSTALLERS"
+    INSTALLERS_USER_SET=1
 else
     INSTALLERS=""
-    for cand in "$DIR/techdemo_installers" "$DIR/../techdemo_installers" "$HOME/techdemo_installers"; do
+    for cand in "$DIR/techdemo_installers" "$DIR/../techdemo_installers" "$HOME/techdemo_installers" "$HOME/techdemo gf8"; do
         if [ -d "$cand" ]; then INSTALLERS=$(cd "$cand" && pwd); break; fi
     done
     [ -n "$INSTALLERS" ] || INSTALLERS="$DIR/techdemo_installers"
 fi
 ACTION=install
 ONLY=""
+GUI_OFF=0
+DEFAULT_ARGS=0
+[ $# -eq 0 ] && DEFAULT_ARGS=1
 
 say() { echo "=== $*"; }
 
@@ -92,68 +101,60 @@ witness_changed() {  # $1 = before, $2 = after; echoes the verdict; 0 = somethin
 
 die() { echo "ERROR: $*" >&2; exit 1; }
 
-# The ten demos this project has fixed: key|expected executable|description.
-# We search by EXECUTABLE NAME anywhere under the NVIDIA Corporation directories,
-# because the install subdirectories differ per installer and are documented nowhere.
+# Demos whose expected executable is checked after installation.
+# The first column is the run.sh key; the third column uses the same GPU and
+# title shown by run_gui.sh.
 DEMOS=(
-  "gas|GasStation.exe|GeForce FX 5900 - Last Chance Gas Station (wireframe, NV_vertex_program2)"
-  "vulcan|vulcan.exe|GeForce FX 5900 - Vulcan (volcanic fire)"
-  "dusk|Dusk.exe|GeForce FX 5900 - Dusk (Cg 1.1, NV_vertex_program + register combiners)"
-  "dawn|Fairy.exe|GeForce FX 5800 - Dawn / Fairy"
-  "blobby|BlobbyDancer64.exe|GeForce FX 5200 - Blobby Dancer (configuration menu)"
-  "truck|Truck.exe|GeForce FX 5800 - Time Machine / Truck"
-  "toys|DepthOfField.exe|GeForce FX 5800 - Toys (depth of field)"
+  "gas|GasStation.exe|GeForce FX 5900 - Last Chance Gas"
+  "vulcan|vulcan.exe|GeForce FX 5900 - Vulcan"
+  "dusk|Dusk.exe|GeForce FX 5900 - Dusk"
+  "duskultra|Dusk.exe|GeForce FX 5900 Ultra - Dusk Ultra"
+  "dawn|Fairy.exe|GeForce FX 5800 - Dawn"
+  "blobby|BlobbyDancer64.exe|GeForce FX 5200 - Blobby Dancer"
+  "truck|Truck.exe|GeForce FX 5800 - Time Machine"
+  "toys|DepthOfField.exe|GeForce FX 5800 - Toys"
   "cs|PirateShip.exe|GeForce 6800 - Clear Sailing"
-  "timbury|BugLooker.exe|GeForce 6800 - Timbury (bugs, glBitmap slider text)"
-  "nalu|mermaid.exe|GeForce 6800 - Nalu (submarine, soft shadows, god rays)"
-  # Luna was recognized by hash and installed but never listed here, so the post-install
-  # check was silently skipped for it (measured 2026-11-05: the log reported
-  # "installazioni fallite: 0" for a run in which the installer never even started, because
-  # Wine printed "ShellExecuteEx failed: File not found." and still returned RC=0).
-  # Being listed here verifies the INSTALL only: Luna still crashes at launch, and it is
-  # deliberately NOT in the presentation baseline and not in run.sh's demo table.
-  "luna|Luna.exe|GeForce 6/7 era - Luna (hair, Cg 1.x; installs, does not run yet)"
-  # Mad Mod Mike (techdemo 39): installata l'8 novembre 2026. Non si avvia: muore su
-  # un puntatore nullo a mike+0xa03af, e la sua stessa OutputDebugString dice
-  # "Failed to initialize extension EXT_framebuffer_object". La misura dei nomi che
-  # chiede (tools/nv_proc_wgl.exe, 156 nomi dal PE) da' 7 soli nomi di estensione non
-  # risolvibili, tutti della bozza NV del 2004-2005: docs/mad-mod-mike.md. Essere qui
-  # dentro serve a verificare l'INSTALL, non a dire che rende: non e' nella tabella
-  # condivisa tools/nv_demo_table.sh ne' negli sweep, per non rendere verde una demo
-  # che crasha.
-  "mike|MadModMike.exe|GeForce 7800 GTX - Mad Mod Mike (fur, Cg 1.4 source shaders; starts and renders after tools/nv_mike_materiali.py rewires the materials)"
+  "timbury|BugLooker.exe|GeForce 6800 - Timbury"
+  "nalu|mermaid.exe|GeForce 6800 - Nalu"
+  "luna|Luna.exe|GeForce 7800 GTX - Luna"
+  "mike|MadModMike.exe|GeForce 7800 GTX - Mad Mod Mike"
+  "smoke|SMOKE_SIM.exe|GeForce 8800 GTX - Box of Smoke"
+  "adrianne|Adrianne.exe|GeForce 8800 GTX - Adrianne"
+  "froggy|Froggy.exe|GeForce 8800 GTX - Froggy"
+  "froggylite|FroggyLite.exe|GeForce 8800 GTX - Froggy Lite"
+  "cascades|cascades.exe|GeForce 8800 GTX - Cascades"
+  "humanhead|HumanHead.exe|GeForce 8800 Ultra - Human Head"
+  "ogre|Spellcraft.exe|GeForce FX 5200 - Ogre"
+  "geoforms|geoforms.exe|GeForce 7800 GTX - GeoForms"
 )
 
-# Installers we know how to install, identified by CONTENT (sha256 + size), not by
-# filename.  Why hash instead of name: the CD names differ per revision (Dusk_Ultra_1_1,
-# BlobbyDancer_AMD), users rename files, and launching an arbitrary .exe found in a
-# directory is not something an installer script should do.  An unrecognised .exe is
-# skipped and its hash printed, so adding it is a deliberate act.
-# Measured on this machine (sha256sum of ./techdemo_installers, 11 files).
+# Installers are recognized by content (sha256 + size), not by filename.
+# Users can rename installers; unrecognized .exe files are skipped and their
+# hash is printed.  Add a supported installer only after verifying what it is.
+# Dusk and Dusk Ultra are separate installers even though both contain Dusk.exe.
+# The larger Froggy package is one installer and provides Froggy and Froggy Lite.
 SUPPORTED_INSTALLERS=(
-  "c805acabf0cdb667abc539dd3800ae6060be0c71ee197cbd341cfae9dca8e109|74014720|dawn|Dawn / Fairy (GeForce FX 5800)"
-  "cddd1f58b3b639841074987769df854ec1a40504c534b22e4311a9be651d2e93|89491325|gas|Last Chance Gas Station (GeForce FX 5900)"
+  "c805acabf0cdb667abc539dd3800ae6060be0c71ee197cbd341cfae9dca8e109|74014720|dawn|Dawn (GeForce FX 5800)"
+  "cddd1f58b3b639841074987769df854ec1a40504c534b22e4311a9be651d2e93|89491325|gas|Last Chance Gas (GeForce FX 5900)"
   "1842dd6536dd5384e96cc2ed5feff4cc0492d6be3e5570d13bbae3c9d926ee2a|62943009|vulcan|Vulcan (GeForce FX 5900)"
-  "fe18550c12ba3a1fabf546c1431539dc2f901477388db75d603c4dd1ff92bf31|87389789|dusk|Dusk Ultra 1.1 (GeForce FX 5900)"
-  "823f066b327f27224f6ccb48b4fe3614638e311aa27705abca2e06e761b41bae|65755625|toys|Toys / DepthOfField (GeForce FX 5800)"
-  "c362f08e88c478a683edf69de67911a6616ed58cee7d81003a7919b768c30768|70269992|truck|Time Machine / Truck (GeForce FX 5800)"
-  "ae764c3907e596e3334ee480d7c788bd097d7a113eda2b565b1aa44708107cad|125215244|cs|Clear Sailing / PirateShip (GeForce 6800)"
-  "d135395500f2c9c61eff174bb8c7643df79481824110f1c04e8eb40d76eedf03|125051857|timbury|Timbury / BugLooker (GeForce 6800)"
-  "a360412386312462983084e64deb957d71f78cd722b80e8b963e9062526c50fb|138577963|nalu|Nalu / mermaid (GeForce 6800)"
-  "43b4ce68fbe563e71f59e6ee2f806a09860bc4f6fb9d2afffcaca7f6989345fd|19440910|blobby|Blobby Dancer AMD (GeForce FX 5200)"
-  # Luna: tech demo 26 (GeForce FX5200). L'installer non segue la convenzione
-  # "Nvidia-Techdemo-NN-Geforce-XXX.exe" ma si chiama "LunaSetup_v2.exe", quindi il
-  # nome non aiuterebbe: riconoscimento solo per contenuto (hash + dimensione).
-  # L'eseguibile della demo si scoprira' dopo l'installazione: non lo inventiamo qui.
-  "a6bab2887aac275d395cc43608127b3b44be485a96753b4087d32ff59e3904e4|138622843|luna|Nvidia techdemo 26 Luna (GeForce FX5200)"
-  # Mad Mod Mike: techdemo numero 39, era GeForce 7800 GTX. Hash e dimensione misurati
-  # su questa macchina l'8 novembre 2026 (sha256sum + stat -c %s). L'installer e' dello
-  # stesso tipo InstallShield degli altri undici, quindi non c'e' niente di nuovo da
-  # temere nel formato; il nome del file invece non dice niente di verificabile, quindi
-  # il riconoscimento resta solo di contenuto.
-  # L'eseguibile della demo NON e' ancora nella tabella DEMOS: lo si scoprira' dopo
-  # l'installazione, come promettono le note di Luna, senza inventarselo.
-  "9d99e32451ccd93ac8cf784f95eb50df8dc6b239ff1f3530b82864357905eb2d|160203454|mike|Nvidia techdemo 39 Mad Mod Mike (GeForce 7800 GTX)"
+  "037c14c2d15f1b5d7280bec436a6e3d04cd351594fc96bca3f842191344c3e7c|68388937|dusk|Dusk (GeForce FX 5900)"
+  "fe18550c12ba3a1fabf546c1431539dc2f901477388db75d603c4dd1ff92bf31|87389789|duskultra|Dusk Ultra (GeForce FX 5900 Ultra)"
+  "823f066b327f27224f6ccb48b4fe3614638e311aa27705abca2e06e761b41bae|65755625|toys|Toys (GeForce FX 5800)"
+  "c362f08e88c478a683edf69de67911a6616ed58cee7d81003a7919b768c30768|70269992|truck|Time Machine (GeForce FX 5800)"
+  "ae764c3907e596e3334ee480d7c788bd097d7a113eda2b565b1aa44708107cad|125215244|cs|Clear Sailing (GeForce 6800)"
+  "d135395500f2c9c61eff174bb8c7643df79481824110f1c04e8eb40d76eedf03|125051857|timbury|Timbury (GeForce 6800)"
+  "a360412386312462983084e64deb957d71f78cd722b80e8b963e9062526c50fb|138577963|nalu|Nalu (GeForce 6800)"
+  "43b4ce68fbe563e71f59e6ee2f806a09860bc4f6fb9d2afffcaca7f6989345fd|19440910|blobby|Blobby Dancer (GeForce FX 5200)"
+  "a6bab2887aac275d395cc43608127b3b44be485a96753b4087d32ff59e3904e4|138622843|luna|Luna (GeForce 7800 GTX)"
+  "9d99e32451ccd93ac8cf784f95eb50df8dc6b239ff1f3530b82864357905eb2d|160203454|mike|Mad Mod Mike (GeForce 7800 GTX)"
+  "550fbc1d7d55a987db7424a849b561fedd7007deea04f602711ef03ed9ff3476|6188097|smoke|Box of Smoke (GeForce 8800 GTX)"
+  "99badefe252c2ece99ff24e3b19dadf489d5431d7369801b927a5a403593288f|102121724|adrianne|Adrianne (GeForce 8800 GTX)"
+  "21a9775951dc7747b90388615064cb1cb38fa3e1d5f0ba1cc3917d2827782020|181559006|froggy|Froggy (GeForce 8800 GTX)"
+  "42c31ba6a757375aa75c35f635ee6ce49c7c0c66fbe12cafb5ed38693ffed93f|201425211|froggy|Froggy and Froggy Lite (GeForce 8800 GTX)"
+  "b2bad3b53482cfc1e454c2d1d4a838fe18e617932632735b18b08a50e4cce424|168633465|cascades|Cascades (GeForce 8800 GTX)"
+  "e5532c43eb93dcd607c24445568b99b4575a8938ce6f7c4b0d13132531f4c054|250019329|ogre|Ogre (GeForce FX 5200)"
+  "c223ba2953f8c3249d0aa0a52ea4d7c36a4ee2ea25afd7be9a12a20bead7f676|18437579|geoforms|GeoForms (GeForce 7800 GTX)"
+  "bb28a30e9e79734c3ff0cea2e4fee77e0be3622d4139ac8e90e67b189c2cc3d8|106823847|humanhead|Human Head (GeForce 8800 Ultra)"
 )
 
 sha256_of() { sha256sum "$1" 2>/dev/null | cut -d' ' -f1; }
@@ -176,6 +177,21 @@ recognize() {  # $1 = installer path; prints "key|label" when the content is kno
 # hidden any more: a missing directory must be visible, not swallowed by 2>/dev/null.
 prefix_roots() {
     local r
+    for r in \
+        "$PREFIX/drive_c/Program Files (x86)/Nvidia Corporation/Nvidia Demos" \
+        "$PREFIX/drive_c/Program Files (x86)/Nvidia Corporation/NVIDIA Demos" \
+        "$PREFIX/drive_c/Program Files (x86)/NVIDIA Corporation/Nvidia Demos" \
+        "$PREFIX/drive_c/Program Files (x86)/NVIDIA Corporation/NVIDIA Demos" \
+        "$PREFIX/drive_c/Program Files (x86)/NVIDIA Corporation/NVidia demos" \
+        "$PREFIX/drive_c/Program Files/Nvidia Corporation/Nvidia Demos" \
+        "$PREFIX/drive_c/Program Files/Nvidia Corporation/NVIDIA Demos" \
+        "$PREFIX/drive_c/Program Files/NVIDIA Corporation/Nvidia Demos" \
+        "$PREFIX/drive_c/Program Files/NVIDIA Corporation/NVIDIA Demos" \
+        "$PREFIX/drive_c/Program Files/NVIDIA Corporation/NVidia demos"
+    do
+        [ -d "$r" ] && printf '%s\n' "$r"
+    done
+
     for r in "$PREFIX/drive_c/Program Files (x86)" "$PREFIX/drive_c/Program Files"; do
         [ -d "$r" ] || continue
         find "$r" -maxdepth 1 -type d -iname '*nvidia*' 2>/dev/null
@@ -198,13 +214,14 @@ find_exe() {  # $1 = executable name; prints every path found, canonical copy FI
 report() {   # prints the table; leaves REPORT_FOUND set to how many demos are present
     local found n=0 copie=0
     REPORT_FOUND=0
-    printf "%-9s %-21s %-11s %s\n" "DEMO" "EXECUTABLE" "STATE" "WHERE"
+    printf "%-20s %-13s %-21s %-11s %s\n" "DEMO" "run.sh key" "EXECUTABLE" "STATE" "WHERE"
     for entry in "${DEMOS[@]}"; do
         IFS='|' read -r key exe desc <<<"$entry"
+        disp=$(demo_short_name "$key" "$key")
         found=$(find_exe "$exe")
         if [ -n "$found" ]; then
             n=$((n+1))
-            printf "%-9s %-21s %-11s %s\n" "$key" "$exe" "INSTALLED" \
+            printf "%-20s %-13s %-21s %-11s %s\n" "$disp" "$key" "$exe" "INSTALLED" \
                 "$(printf '%s' "$found" | head -1 | sed "s#^$PREFIX##")"
             if [ "$(printf '%s\n' "$found" | sed '/^$/d' | wc -l)" -gt 1 ]; then
                 copie=$((copie+1))
@@ -213,7 +230,7 @@ report() {   # prints the table; leaves REPORT_FOUND set to how many demos are p
                     "$(printf '%s\n' "$found" | sed -n '2,$p' | sed "s#^$PREFIX##" | tr '\n' ' ')"
             fi
         else
-            printf "%-9s %-21s %-11s\n" "$key" "$exe" "not found"
+            printf "%-20s %-13s %-21s %-11s\n" "$disp" "$key" "$exe" "not found"
         fi
     done
     REPORT_FOUND=$n
@@ -233,6 +250,7 @@ matches() {  # $1 installer filename, $2 --only filter; true when this installer
             gas)     [[ $f == *gas* ]] ;;
             vulcan)  [[ $f == *vulcan* ]] ;;
             dusk)    [[ $f == *dusk* ]] ;;
+            duskultra) [[ $f == *dusk*ultra* || $f == *duskultra* ]] ;;
             dawn)    [[ $f == *dawn* ]] ;;
             blobby)  [[ $f == *blobby* ]] ;;
             truck)   [[ $f == *truck* || $f == *time*machine* ]] ;;
@@ -240,6 +258,13 @@ matches() {  # $1 installer filename, $2 --only filter; true when this installer
             cs)      [[ $f == *sailing* || $f == *pirateship* ]] ;;
             timbury) [[ $f == *timbury* ]] ;;
             nalu)    [[ $f == *nalu* ]] ;;
+            smoke)   [[ $f == *box*smoke* || $f == *smoke* ]] ;;
+            adrianne) [[ $f == *adrianne* ]] ;;
+            froggy|froggylite) [[ $f == *froggy* ]] ;;
+            cascades) [[ $f == *cascades* ]] ;;
+            ogre)     [[ $f == *ogre* ]] ;;
+            geoforms) [[ $f == *geo*forms* || $f == *geoforms* ]] ;;
+            humanhead) [[ $f == *human*head* || $f == *humanhead* ]] ;;
             *)       return 1 ;;
         esac
         return $?
@@ -251,16 +276,20 @@ matches_key() {   # $1 = chiave riconosciuta dalla tabella, $2 = valore di --onl
     [ -z "$2" ] && return 0
     local k u
     k=$(printf '%s' "$1" | tr 'A-Z' 'a-z'); u=$(printf '%s' "$2" | tr 'A-Z' 'a-z')
-    [ "$k" = "$u" ]
+    [ "$k" = "$u" ] && return 0
+    # froggylite is not a separate installer: the larger Froggy installer provides
+    # the FroggyLite payload. Allow --only froggylite to select the Froggy installer.
+    [ "$k" = froggy ] && [ "$u" = froggylite ]
 }
 
 demo_for_installer() {
     local f=$(printf '%s' "$1" | tr 'A-Z' 'a-z')
     local key
-    for key in gas vulcan dusk dawn blobby truck toys cs timbury nalu; do
+    for key in gas vulcan dusk duskultra dawn blobby truck toys cs timbury nalu smoke adrianne froggy froggylite cascades ogre geoforms humanhead; do
         case "$key" in
             gas)     [[ $f == *gas* ]] && { echo gas; return; } ;;
             vulcan)  [[ $f == *vulcan* ]] && { echo vulcan; return; } ;;
+            duskultra) [[ $f == *dusk*ultra* || $f == *duskultra* ]] && { echo duskultra; return; } ;;
             dusk)    [[ $f == *dusk* ]] && { echo dusk; return; } ;;
             dawn)    [[ $f == *dawn* ]] && { echo dawn; return; } ;;
             blobby)  [[ $f == *blobby* ]] && { echo blobby; return; } ;;
@@ -269,9 +298,214 @@ demo_for_installer() {
             cs)      [[ $f == *sailing* || $f == *pirateship* ]] && { echo cs; return; } ;;
             timbury) [[ $f == *timbury* ]] && { echo timbury; return; } ;;
             nalu)    [[ $f == *nalu* ]] && { echo nalu; return; } ;;
+            smoke)   [[ $f == *box*smoke* || $f == *smoke* ]] && { echo smoke; return; } ;;
+            adrianne) [[ $f == *adrianne* ]] && { echo adrianne; return; } ;;
+            froggy|froggylite) [[ $f == *froggy* ]] && { echo froggy; return; } ;;
+            cascades) [[ $f == *cascades* ]] && { echo cascades; return; } ;;
+            ogre) [[ $f == *ogre* ]] && { echo ogre; return; } ;;
+            geoforms) [[ $f == *geo*forms* || $f == *geoforms* ]] && { echo geoforms; return; } ;;
+            humanhead) [[ $f == *human*head* || $f == *humanhead* ]] && { echo humanhead; return; } ;;
         esac
     done
     echo "?"
+}
+
+ensure_display_args_helper() {
+    local script=$DIR/tools/nv_display_args_build.sh
+    local source=$DIR/tools/nv_display_args.c
+    local exe=$DIR/tools/nv_display_args.exe
+
+    if [ -x "$exe" ]; then
+        if [ -f "$source" ] && [ "$source" -nt "$exe" ]; then
+            bash "$script" || die "failed to build tools/nv_display_args.exe"
+        fi
+        return 0
+    fi
+
+    [ -f "$source" ] || return 0
+    [ -f "$script" ] || return 0
+    command -v i686-w64-mingw32-gcc >/dev/null 2>&1 ||
+        die "i686-w64-mingw32-gcc is required to build tools/nv_display_args.exe for the selected demo"
+    bash "$script" || die "failed to build tools/nv_display_args.exe"
+}
+
+INSTALLER_FILES=()
+INSTALLER_KEYS=()
+INSTALLER_LABELS=()
+SELECTED_FILES=()
+SELECTED_KEYS=()
+SELECTED_LABELS=()
+PROGRESS_PID=""
+PROGRESS_FIFO=""
+PROGRESS_TMP_DIR=""
+
+extract_single_quoted() {
+    local file=$1
+    local name=$2
+    [ -f "$file" ] || return 1
+    sed -n "s/^${name}='\(.*\)'$/\1/p" "$file" | head -n 1
+}
+
+demo_short_name() {
+    local key=$1
+    local fallback=$2
+    local conf title
+
+    conf=$DIR/confs/$key.conf
+    if [ -f "$conf" ]; then
+        title=$(extract_single_quoted "$conf" DEMO_TITLE)
+        if [ -n "$title" ]; then
+            printf '%s\n' "$title"
+            return 0
+        fi
+    fi
+
+    printf '%s\n' "${fallback:-$key}"
+}
+
+demo_display_name() {
+    local key=$1
+    local fallback=$2
+    local conf title gpu
+
+    conf=$DIR/confs/$key.conf
+    if [ -f "$conf" ]; then
+        title=$(extract_single_quoted "$conf" DEMO_TITLE)
+        gpu=$(extract_single_quoted "$conf" DEMO_GPU)
+        if [ -n "$title" ] && [ -n "$gpu" ]; then
+            printf '%s (%s)\n' "$title" "$gpu"
+            return 0
+        fi
+        if [ -n "$title" ]; then
+            printf '%s\n' "$title"
+            return 0
+        fi
+        if [ -n "$gpu" ]; then
+            printf '%s\n' "$gpu"
+            return 0
+        fi
+    fi
+
+    printf '%s\n' "${fallback:-$key}"
+}
+
+collect_installers() {
+    INSTALLER_FILES=()
+    INSTALLER_KEYS=()
+    INSTALLER_LABELS=()
+
+    local f h rec k lbl seen=""
+    [ -d "$INSTALLERS" ] || return 0
+
+    while IFS= read -r -d '' f; do
+        rec=$(recognize "$f") || continue
+        h=$(sha256_of "$f")
+        case "$seen" in *"|$h|"*) continue ;; esac
+        seen="$seen|$h|"
+        IFS='|' read -r k lbl <<<"$rec"
+        INSTALLER_FILES+=("$f")
+        INSTALLER_KEYS+=("$k")
+        INSTALLER_LABELS+=("$(demo_display_name "$k" "$lbl")")
+    done < <(find "$INSTALLERS" -maxdepth 3 -type f -iname '*.exe' -print0 2>/dev/null | sort -z)
+}
+
+select_installers() {
+    SELECTED_FILES=()
+    SELECTED_KEYS=()
+    SELECTED_LABELS=()
+
+    local i f k lbl name
+    for i in "${!INSTALLER_FILES[@]}"; do
+        f=${INSTALLER_FILES[$i]}
+        k=${INSTALLER_KEYS[$i]}
+        lbl=${INSTALLER_LABELS[$i]}
+        name=$(basename "$f")
+        matches "$name" "$ONLY" || continue
+        matches_key "$k" "$ONLY" || continue
+        SELECTED_FILES+=("$f")
+        SELECTED_KEYS+=("$k")
+        SELECTED_LABELS+=("$lbl")
+    done
+}
+
+progress_pick_tmp_dir() {
+    local cand
+    PROGRESS_TMP_DIR=${NV_PROGRESS_TMP:-}
+    if [ -n "$PROGRESS_TMP_DIR" ]; then
+        mkdir -p "$PROGRESS_TMP_DIR" 2>/dev/null && return 0
+        PROGRESS_TMP_DIR=""
+    fi
+
+    for cand in "$DIR/tmp" "${XDG_RUNTIME_DIR:-}" /dev/shm "${TMPDIR:-}"; do
+        [ -n "$cand" ] || continue
+        mkdir -p "$cand" 2>/dev/null || continue
+        [ -w "$cand" ] || continue
+        PROGRESS_TMP_DIR=$cand
+        return 0
+    done
+
+    return 1
+}
+
+progress_start() {
+    [ "${GUI_PROGRESS:-0}" = 1 ] || return 0
+
+    progress_pick_tmp_dir || {
+        say "progress zenity disabled: cannot create a temporary progress file"
+        GUI_PROGRESS=0
+        return 1
+    }
+
+    PROGRESS_FIFO="$PROGRESS_TMP_DIR/nv-install-progress-$$.fifo"
+    rm -f "$PROGRESS_FIFO"
+    mkfifo "$PROGRESS_FIFO" 2>/dev/null || {
+        say "progress zenity disabled: cannot create $PROGRESS_FIFO"
+        GUI_PROGRESS=0
+        return 1
+    }
+
+    zenity --title='NVIDIA techdemos installer' --width=760 --height=150 \
+        --progress --text='# Preparing installers' --percentage=0 --no-cancel --auto-close \
+        < "$PROGRESS_FIFO" &
+    PROGRESS_PID=$!
+
+    if ! exec 3<>"$PROGRESS_FIFO" 2>/dev/null; then
+        kill "$PROGRESS_PID" 2>/dev/null || true
+        wait "$PROGRESS_PID" 2>/dev/null || true
+        rm -f "$PROGRESS_FIFO" 2>/dev/null || true
+        PROGRESS_PID=""
+        GUI_PROGRESS=0
+        say "progress zenity disabled: cannot open $PROGRESS_FIFO"
+        return 1
+    fi
+
+    return 0
+}
+
+progress_update() {
+    [ "${GUI_PROGRESS:-0}" = 1 ] || return 0
+    if ! printf '# %s\n' "$1" >&3 || ! printf '%s\n' "$2" >&3; then
+        GUI_PROGRESS=0
+        return 1
+    fi
+    return 0
+}
+
+progress_stop() {
+    if [ "${GUI_PROGRESS:-0}" = 1 ]; then
+        exec 3>&- || true
+    fi
+
+    if [ -n "$PROGRESS_PID" ]; then
+        kill "$PROGRESS_PID" 2>/dev/null || true
+        wait "$PROGRESS_PID" 2>/dev/null || true
+        PROGRESS_PID=""
+    fi
+
+    if [ -n "$PROGRESS_FIFO" ]; then
+        rm -f "$PROGRESS_FIFO" 2>/dev/null || true
+        PROGRESS_FIFO=""
+    fi
 }
 
 while [ $# -gt 0 ]; do
@@ -283,8 +517,9 @@ while [ $# -gt 0 ]; do
         --selftest)   ACTION=selftest ;;
         --only)       [ $# -ge 2 ] || die "--only needs a name"; ONLY=$2; shift ;;
         --prefix)     [ $# -ge 2 ] || die "--prefix needs a directory"; PREFIX=$2; shift ;;
-        --installers) [ $# -ge 2 ] || die "--installers needs a directory"; INSTALLERS=$2; shift ;;
-        -h|--help)    sed -n '2,44p' "$0"; exit 0 ;;
+        --installers) [ $# -ge 2 ] || die "--installers needs a directory"; INSTALLERS=$2; INSTALLERS_USER_SET=1; shift ;;
+        --no-gui)     GUI_OFF=1 ;;
+        -h|--help)    sed -n '2,40p' "$0"; exit 0 ;;
         *)            die "unknown option: $1" ;;
     esac
     shift
@@ -340,8 +575,31 @@ fi
 # A scan/verify should not require an installer directory that the user may have
 # deliberately cleaned away, and should not require Wine just to read the prefix.
 # Those dependencies apply only when ACTION=install actually runs setup payloads.
+GUI_ENABLED=0
+GUI_PROGRESS=0
+if [ "$ACTION" = install ] && [ "$DEFAULT_ARGS" = 1 ] && [ "$GUI_OFF" != 1 ]; then
+    if command -v zenity >/dev/null 2>&1 && [ -n "${DISPLAY:-}" ]; then
+        GUI_ENABLED=1
+        GUI_PROGRESS=1
+    else
+        say "guided zenity flow unavailable: using the terminal install path"
+    fi
+fi
+
+if [ "$GUI_ENABLED" = 1 ] && [ "$INSTALLERS_USER_SET" = 0 ]; then
+    if [ -d "$DIR/techdemo_installers" ]; then
+        INSTALLERS=$DIR/techdemo_installers
+    else
+        selected=$(zenity --title='NVIDIA techdemos' --file-selection \
+            --directory --text='Select the folder containing the NVIDIA techdemo installers') ||
+            die "installer folder selection canceled"
+        [ -d "$selected" ] || die "selected installer folder is not a directory: $selected"
+        INSTALLERS=$(cd "$selected" && pwd)
+    fi
+fi
+
 if [ "$ACTION" = install ]; then
-    [ -x "$WINE" ] || die "wine not found: $WINE (run ./build.sh first, or set NV_WINE=/path/to/wine)"
+    [ -x "$WINE" ] || die "wine not found: $WINE (run ./build.sh --release or ./build.sh first, or set NV_WINE=/path/to/wine)"
     [ -d "$INSTALLERS" ] || die "installer directory not found: $INSTALLERS
   put the installer .exe files there (also searched: $DIR/../techdemo_installers and
   \$HOME/techdemo_installers), or pass --installers DIR"
@@ -355,8 +613,9 @@ if [ "$ACTION" = list ] || [ "$ACTION" = verify ] || [ "$ACTION" = dry_run ]; th
             rec=$(recognize "$f")
             if [ -n "$rec" ]; then
                 IFS='|' read -r k lbl <<<"$rec"
-                printf '  SCELTO   %-58s -> %-8s %s\n' "$(basename "$f")" "$k" \
-                    "$([ -f "${f%.exe}.iss" ] && echo '(file di risposta: installazione silenziosa)' || echo '(nessun .iss: installazione interattiva)')"
+                disp=$(demo_display_name "$k" "$lbl")
+                mod='(installazione interattiva)'
+                printf '  SCELTO   %-58s -> %-11s %-20s %s\n' "$(basename "$f")" "$k" "$disp" "$mod"
             else
                 printf '  SCARTATO %-58s   contenuto non nella tabella dei supportati; sha256=%s\n' \
                     "$(basename "$f")" "$(sha256_of "$f")"
@@ -366,14 +625,10 @@ if [ "$ACTION" = list ] || [ "$ACTION" = verify ] || [ "$ACTION" = dry_run ]; th
     fi
     if [ "$ACTION" = dry_run ]; then
         say "dry run: nessun eseguibile verra' lanciato; questi lo sarebbero"
-        shopt -s nullglob
-        for f in "$INSTALLERS"/*.exe; do
-            rec=$(recognize "$f") || continue
-            IFS='|' read -r k lbl <<<"$rec"
-            matches "$(basename "$f")" "$ONLY" || continue
-            matches_key "$k" "$ONLY" || continue
-            printf '  %-8s %s %s\n' "$k" "$f" \
-                "$([ -f "${f%.exe}.iss" ] && echo "[con /s /f1...]" || echo "[interattivo]")"
+        collect_installers
+        select_installers
+        for i in "${!SELECTED_FILES[@]}"; do
+            printf '  %-20s %-8s %s [interattivo]\n' "${SELECTED_LABELS[$i]}" "${SELECTED_KEYS[$i]}" "${SELECTED_FILES[$i]}"
         done
         echo
     fi
@@ -404,46 +659,53 @@ export WINEDLLOVERRIDES="${WINEDLLOVERRIDES:-mscoree=,mshtml=}"
 # --- install ---------------------------------------------------------------
 shopt -s nullglob
 scelti=0
-scartati=0
 falliti=0
-for file in "$INSTALLERS"/*.exe; do
+
+# We scan recursively, recognize by content, then let --only select what runs. The
+# installer directory may contain duplicates or renamed files; the recognized entries
+# are the ones launched, always interactively.
+collect_installers
+select_installers
+scelti=${#SELECTED_FILES[@]}
+total_found=$(find "$INSTALLERS" -maxdepth 3 -type f -iname '*.exe' 2>/dev/null | wc -l)
+scartati=$((total_found - ${#INSTALLER_FILES[@]}))
+[ "$scartati" -ge 0 ] || scartati=0
+
+if [ "$scelti" -eq 0 ]; then
+    if [ "$GUI_PROGRESS" = 1 ]; then
+        zenity --error --title='NVIDIA techdemos installer' --text="No supported installer was found in: $INSTALLERS" || true
+    fi
+    die "no supported installer found in $INSTALLERS"
+fi
+
+trap progress_stop EXIT INT TERM
+progress_start
+
+for i in "${!SELECTED_FILES[@]}"; do
+    file=${SELECTED_FILES[$i]}
+    dkey=${SELECTED_KEYS[$i]}
+    dlabel=${SELECTED_LABELS[$i]}
     name=$(basename "$file")
-    rec=$(recognize "$file")
-    if [ -z "$rec" ]; then
-        say "installer: $name  -> NON SUPPORTATO: contenuto non riconosciuto, non viene eseguito"
-        say "  sha256=$(sha256_of "$file")  size=$(stat -c %s "$file" 2>/dev/null)"
-        say "  per supportarlo aggiungi questa coppia alla tabella SUPPORTED_INSTALLERS"
-        say "  (dopo aver verificato cosa installa): non lanciamo exe sconosciuti nel prefisso."
-        scartati=$((scartati+1))
-        continue
-    fi
-    IFS='|' read -r dkey dlabel <<<"$rec"
-    matches "$name" "$ONLY" || continue
-    matches_key "$dkey" "$ONLY" || continue
-    scelti=$((scelti+1))
+    total=${#SELECTED_FILES[@]}
+    index=$((i + 1))
+    start_pct=$(( (index - 1) * 100 / total ))
+    done_pct=$(( index * 100 / total ))
+
     say "installer: $name"
+    progress_update "Installer $index/$total: $dlabel" "$start_pct"
     prima=$(prefix_witness)     # fingerprint of drive_c before this installer runs
-    iss="${file%.exe}.iss"
-    if [ -f "$iss" ]; then
-        win_iss=$("$WINE" winepath -w "$iss" 2>/dev/null)
-        [ -n "$win_iss" ] || die "winepath could not map $iss to a Windows path"
-        say "  silent mode, using response file $(basename "$iss")"
-        WINEDEBUG=-all "$WINE" "$file" /s "/f1$win_iss"
-        rc=$?
-        "$WINE" wineserver -w 2>/dev/null
-        say "  installer exited RC=$rc - which proves nothing, so the files are checked below"
-    else
-        say "  no .iss response file: starting the installer in normal mode."
-        say "  Click Next / Install / Finish, and LEAVE the default directory"
-        say "  (C:\\Program Files (x86)\\NVIDIA Corporation\\NVidia demos\\<name>)."
-        say "  If you want silent installs later, record the response file YOURSELF once:"
-        say "    $WINE '$file' '/rC:\\temp\\$(basename "${file%.exe}").iss'"
-        say "  then keep that .iss next to the installer, with the same base name."
-        "$WINE" "$file"
-        rc=$?
-        "$WINE" wineserver -w 2>/dev/null
-        say "  installer exited RC=$rc"
-    fi
+
+    say "  interactive mode: click Next / Install / Finish in the installer window."
+    say "  the default directory used by these techdemos is normally:"
+    say "  C:\\Program Files (x86)\\NVIDIA Corporation\\NVidia demos\\<name>"
+    "$WINE" "$file"
+    rc=$?
+    # Force the whole Wine session down between installers.  Some old setup payloads
+    # leave helper processes behind, for example IKernel.exe, and the next installer
+    # can fail because the previous setup is still sitting in the background.
+    "$WINE" wineserver -k -w 2>/dev/null
+    say "  installer exited RC=$rc - which proves nothing, so the files are checked below"
+
     dopo=$(prefix_witness)
     if [ "$(witness_changed "$prima" "$dopo")" = uguale ]; then
         # Nothing at all was written: whatever the exit code said, this installer did not
@@ -453,8 +715,9 @@ for file in "$INSTALLERS"/*.exe; do
     else
         say "  witness prefisso: $prima -> $dopo (file scritti dall'installer)"
     fi
-    # L header prometteva questo controllo e il codice non lo faceva: un installer puo'
-    # uscire con RC=0 senza installare niente (misurato con il solo "/s").
+
+    # The exit code of Wine proves nothing: an installer can exit RC=0 without installing
+    # the expected payload. Keep the expected-executable check.
     exp=""
     for entry in "${DEMOS[@]}"; do
         IFS='|' read -r k e _ <<<"$entry"; [ "$k" = "$dkey" ] && exp=$e
@@ -467,42 +730,175 @@ for file in "$INSTALLERS"/*.exe; do
             falliti=$((falliti+1))
         fi
     fi
+
+    progress_update "Completed: $dlabel" "$done_pct"
 done
-[ "$scelti" -gt 0 ] || say "no installer matched (check --only, and the contents of $INSTALLERS)"
-say "scelti: $scelti   non riconosciuti e saltati: $scartati   installazioni fallite: $falliti"
+
+progress_stop
+trap - EXIT INT TERM
+
+say "scelti: $scelti   non riconosciuti o saltati: $scartati   installazioni fallite: $falliti"
+
+# Some demo configs call tools/nv_display_args.exe to read or rewrite their args files.
+# Like the Timbury companion, build the helper only when one of the selected installers
+# provides a demo whose config needs it.
+uses_display_args_helper() {
+    local cfg=$DIR/confs/$1.conf
+    [ -f "$cfg" ] && grep -q 'tools/nv_display_args\.exe' "$cfg"
+}
+
+need_display_args_helper=0
+if [ "$scelti" -gt 0 ]; then
+    for dkey in "${SELECTED_KEYS[@]}"; do
+        [ -n "$dkey" ] || continue
+        if uses_display_args_helper "$dkey"; then
+            need_display_args_helper=1
+            break
+        fi
+    done
+fi
+
+if [ "$need_display_args_helper" = 1 ]; then
+    ensure_display_args_helper
+fi
+
+NV_DXVK_DIR=${NV_DXVK_PREFIX:-}
+if [ -z "$NV_DXVK_DIR" ]; then
+    if [ -d "$DIR/build-release/dxvk/x32" ]; then
+        NV_DXVK_DIR="$DIR/build-release/dxvk/x32"
+    else
+        NV_DXVK_DIR="$DIR/build/dxvk/x32"
+    fi
+fi
 
 # Timbury needs companion files, not a modified installer payload.  The tools
 # refuse to touch anything except the known BugLooker.exe hash and write their
-# files next to it.  The current default is the race companion winmm.dll: it
-# leaves BugLooker.exe original and patches the startup steering loop in memory
-# without writing logs.  The DLL is now built from the repo sources by
-# nv_timbury_race_winmm_build.py (NASM cave + generated C + MinGW), not copied
-# from a stale binary.  The old BugLooker_offset_swarm.exe remains available
-# for diagnosis only.
+# files next to it.  The product companion is the race winmm.dll: it leaves
+# BugLooker.exe original and patches the startup steering loop in memory.
+# It is built from the repo sources (NASM cave, generated C, MinGW), not copied
+# from a stale binary.
 if [ -x "$DIR/tools/nv_timbury_race_winmm_patch.py" ] && command -v python3 >/dev/null 2>&1; then
     first_timbury=$(find_exe BugLooker.exe | head -1)
     if [ -n "$first_timbury" ]; then
         if python3 "$DIR/tools/nv_timbury_race_winmm_patch.py" "$first_timbury"; then
-            say "  Timbury race companion built and installed (nv_timbury_race_winmm_patch.py)"
+            say "  Timbury race companion built and installed"
         else
-            say "  FALLITO: Timbury race companion non creato (nv_timbury_race_winmm_patch.py); run.sh timbury non avra' la winmm.dll di race"
+            say "  FAILED: Timbury race winmm.dll was not created; run.sh timbury may start badly"
             falliti=$((falliti+1))
         fi
     fi
 fi
-for nv_timbury_tool in nv_timbury_offset_patch.py nv_timbury_swarm_patch.py; do
-    if [ -x "$DIR/tools/$nv_timbury_tool" ] && command -v python3 >/dev/null 2>&1; then
-        first_timbury=$(find_exe BugLooker.exe | head -1)
-        if [ -n "$first_timbury" ]; then
-            if python3 "$DIR/tools/$nv_timbury_tool" "$first_timbury"; then
-                say "  Timbury companion checked/created ($nv_timbury_tool)"
-            else
-                say "  FALLITO: Timbury companion non creato ($nv_timbury_tool); run.sh timbury potrebbe non funzionare"
-                falliti=$((falliti+1))
-            fi
-        fi
+
+# Cascades needs runtime files beside cascades.exe, not a modified installer
+# payload: patched 32-bit DXVK DLLs, the custom D3DX10 shim, and a local dxvk.conf.
+# The args.txt file stays untouched: the demo owns its display-mode choice.
+setup_cascades_runtime() {
+    local exe=$1 bin dll need_dxvk=0 old
+    local dlls=(d3d10core.dll d3d11.dll dxgi.dll d3d8.dll d3d9.dll)
+    local shim_src="$DIR/tools/nv_d3dx10_shim.c"
+    local shim_def="$DIR/tools/nv_d3dx10_shim.def"
+
+    bin=$(cd "$(dirname "$exe")" && pwd)
+
+    for dll in "${dlls[@]}"; do
+        [ -f "$NV_DXVK_DIR/$dll" ] || need_dxvk=1
+    done
+    if [ "$need_dxvk" = 1 ] && [ -x "$DIR/build.sh" ]; then
+        say "  Cascades: patched DXVK x32 DLLs missing, building DXVK"
+        "$DIR/build.sh" --dxvk-only || return 1
     fi
-done
+
+    for dll in "${dlls[@]}"; do
+        [ -f "$NV_DXVK_DIR/$dll" ] || {
+            echo "  ERROR: missing DXVK DLL: $NV_DXVK_DIR/$dll" >&2
+            return 1
+        }
+        cp -f "$NV_DXVK_DIR/$dll" "$bin/$dll"
+    done
+
+    # A file named d3d10.dll can hide Wine's builtin d3d10. run.sh binds Wine's
+    # d3d10 plus DXVK d3d10core, so move an old wrong wrapper out of the way.
+    if [ -e "$bin/d3d10.dll" ]; then
+        mv -f "$bin/d3d10.dll" "$bin/d3d10.dll.before_cascades_setup_$(date +%Y%m%d_%H%M%S)"
+    fi
+
+    [ -f "$shim_src" ] && [ -f "$shim_def" ] || {
+        echo "  ERROR: Cascades D3DX10 shim sources are missing" >&2
+        return 1
+    }
+    command -v i686-w64-mingw32-gcc >/dev/null 2>&1 || {
+        echo "  ERROR: i686-w64-mingw32-gcc is required to build Cascades/bin/d3dx10.dll" >&2
+        return 1
+    }
+    i686-w64-mingw32-gcc -shared -O2 -std=gnu17 -w \
+        -o "$bin/d3dx10.dll" "$shim_src" "$shim_def" \
+        -Wl,--kill-at -Wl,--enable-stdcall-fixup -lkernel32 || return 1
+
+    # Remove old verbose shim outputs. They are diagnostic-only and used to grow.
+    for old in "$bin/nv_d3dx10_expanded.log" "$bin/nv_d3dx10_preprocess.log" "$bin/nv_d3dx10_final.log" \
+              "$bin/nv_d3dx10_shader_"*.cso "$bin/nv_d3dx10_mem_shader_"*.cso; do
+        [ -e "$old" ] && rm -f "$old"
+    done
+
+    if [ ! -f "$bin/dxvk.conf" ]; then
+        cat > "$bin/dxvk.conf" <<'NV_CASCADES_DXVKCONF'
+dxgi.customVendorId = 10de
+dxgi.customDeviceId = 0191
+dxgi.customDeviceDesc = "NVIDIA GeForce 8800 GTX"
+dxvk.maxFrameRate = 60
+NV_CASCADES_DXVKCONF
+    fi
+}
+first_cascades=$(find_exe cascades.exe | head -1)
+if [ -n "$first_cascades" ]; then
+    if setup_cascades_runtime "$first_cascades"; then
+        say "  Cascades DXVK and D3DX10 shim installed next to cascades.exe"
+    else
+        say "  FAILED: Cascades runtime files were not completed; run.sh cascades will be missing DXVK or d3dx10.dll"
+        falliti=$((falliti+1))
+    fi
+fi
+
+# GeoForms needs patched 32-bit DXVK d3d9.dll and dxgi.dll next to geoforms.exe.
+# The installed args.txt is left untouched: the demo discovers its display mode.
+setup_geoforms_runtime() {
+    local exe=$1 bin dll src
+    bin=$(cd "$(dirname "$exe")" && pwd)
+    [ -d "$NV_DXVK_DIR" ] || {
+        echo "  ERROR: DXVK 32-bit directory not found: $NV_DXVK_DIR" >&2
+        return 1
+    }
+
+    for dll in d3d9.dll dxgi.dll; do
+        src="$NV_DXVK_DIR/$dll"
+        [ -f "$src" ] || {
+            echo "  ERROR: missing DXVK DLL: $src" >&2
+            return 1
+        }
+        if [ -f "$bin/$dll" ] && [ ! -f "$bin/$dll.before_geoforms_setup" ]; then
+            cp -f "$bin/$dll" "$bin/$dll.before_geoforms_setup"
+        fi
+        cp -f "$src" "$bin/$dll"
+    done
+
+    if [ ! -f "$bin/dxvk.conf" ]; then
+        cat > "$bin/dxvk.conf" <<'NV_GEOFORMS_DXVKCONF'
+dxgi.customVendorId = 10de
+dxgi.customDeviceId = 0090
+dxgi.customDeviceDesc = "NVIDIA GeForce 7800 GTX"
+dxvk.maxFrameRate = 60
+NV_GEOFORMS_DXVKCONF
+    fi
+}
+first_geoforms=$(find_exe geoforms.exe | head -1)
+if [ -n "$first_geoforms" ]; then
+    if setup_geoforms_runtime "$first_geoforms"; then
+        say "  GeoForms DXVK installed next to geoforms.exe"
+    else
+        say "  FAILED: GeoForms runtime files were not completed; run.sh geoforms may not start"
+        falliti=$((falliti+1))
+    fi
+fi
 
 echo
 say "where each demo lives now"

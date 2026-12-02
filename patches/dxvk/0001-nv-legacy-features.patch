@@ -1,0 +1,580 @@
+diff --git a/src/d3d11/d3d11_device.cpp b/src/d3d11/d3d11_device.cpp
+index d29fc0e..9f96c26 100644
+--- a/src/d3d11/d3d11_device.cpp
++++ b/src/d3d11/d3d11_device.cpp
+@@ -2298,9 +2298,7 @@ namespace dxvk {
+ 
+     xfbHasher.update(pBufferStrides, sizeof(*pBufferStrides) * NumStrides);
+     xfbHasher.update(&RasterizedStream, sizeof(RasterizedStream));
+-    xfbHasher.finalize();
+-
+-    auto xfbHash = xfbHasher.getDigest();
++    auto xfbHash = xfbHasher.finalize();
+ 
+     return DxvkShaderHash(Stage, BytecodeLength,
+       binHash.data.data(), binHash.data.size(),
+diff --git a/src/d3d11/d3d11_swapchain.cpp b/src/d3d11/d3d11_swapchain.cpp
+index 279cfcf..afa2c6d 100644
+--- a/src/d3d11/d3d11_swapchain.cpp
++++ b/src/d3d11/d3d11_swapchain.cpp
+@@ -6,11 +6,37 @@
+ 
+ #include "../util/util_win32_compat.h"
+ 
++#include <cstdlib>
++#include <cstring>
++
+ #include <d3d11_composition_vert.h>
+ #include <d3d11_composition_frag.h>
+ 
+ namespace dxvk {
+ 
++  static bool nvlegacyFshackEnabled() {
++    const char *master = std::getenv("WINE_NV_FSHACK");
++    const char *win = std::getenv("WINE_NV_FSHACK_WIN");
++
++    if (!master || !*master || !std::strcmp(master, "0"))
++      return false;
++    if (win && !std::strcmp(win, "0"))
++      return false;
++    return true;
++  }
++
++
++  static bool nvlegacyFshackAspectFitEnabled() {
++    if (!nvlegacyFshackEnabled())
++      return false;
++
++    const char *fit = std::getenv("WINE_NV_FSHACK_MOUSE_FIT");
++    if (!fit || !*fit || !std::strcmp(fit, "contain") || !std::strcmp(fit, "fit"))
++      return true;
++    return false;
++  }
++
++
+   static uint16_t MapGammaControlPoint(float x) {
+     if (x < 0.0f) x = 0.0f;
+     if (x > 1.0f) x = 1.0f;
+@@ -782,7 +808,12 @@ namespace dxvk {
+   VkRect2D D3D11SwapChain::ComputeDstPresentRect(VkExtent2D DstSize, VkExtent2D SrcSize) const {
+     VkRect2D result = {};
+ 
+-    switch (m_desc.Scaling) {
++    bool aspectScaling = m_desc.Scaling == DXGI_SCALING_ASPECT_RATIO_STRETCH ||
++      (m_desc.Scaling == DXGI_SCALING_STRETCH &&
++       nvlegacyFshackAspectFitEnabled() &&
++       DstSize.width * SrcSize.height != SrcSize.width * DstSize.height);
++
++    switch (aspectScaling ? DXGI_SCALING_ASPECT_RATIO_STRETCH : m_desc.Scaling) {
+       default:
+       case DXGI_SCALING_STRETCH: {
+         result.extent = DstSize;
+@@ -794,7 +825,8 @@ namespace dxvk {
+       } break;
+ 
+       case DXGI_SCALING_ASPECT_RATIO_STRETCH: {
+-        if (DstSize.width * SrcSize.height > SrcSize.width * DstSize.height) {
++        if (DstSize.width && SrcSize.width && DstSize.height && SrcSize.height) {
++          if (DstSize.width * SrcSize.height > SrcSize.width * DstSize.height) {
+           // Destination is wider than source, offset horizontally
+           result.extent.width = (SrcSize.width * DstSize.height) / SrcSize.height;
+           result.extent.height = DstSize.height;
+@@ -808,6 +840,9 @@ namespace dxvk {
+           // Aspect ratio matches, simple stretch.
+           result.extent = DstSize;
+         }
++        } else {
++          result.extent = DstSize;
++        }
+       } break;
+     }
+ 
+diff --git a/src/d3d9/d3d9_swapchain.cpp b/src/d3d9/d3d9_swapchain.cpp
+index 452f131..ee590c8 100644
+--- a/src/d3d9/d3d9_swapchain.cpp
++++ b/src/d3d9/d3d9_swapchain.cpp
+@@ -2,11 +2,24 @@
+ #include "d3d9_surface.h"
+ #include "d3d9_monitor.h"
+ 
++#include <cstdlib>
++#include <cstring>
++
+ #include "d3d9_hud.h"
+ #include "d3d9_window.h"
+ 
+ namespace dxvk {
+ 
++
++  static bool nvlegacyFshackEnabled() {
++    const char *master = std::getenv("WINE_NV_FSHACK");
++    const char *win = std::getenv("WINE_NV_FSHACK_WIN");
++
++    if (!master || !*master || !std::strcmp(master, "0")) return false;
++    if (win && !std::strcmp(win, "0")) return false;
++    return true;
++  }
++
+   static uint16_t MapGammaControlPoint(float x) {
+     if (x < 0.0f) x = 0.0f;
+     if (x > 1.0f) x = 1.0f;
+@@ -1338,8 +1351,21 @@ namespace dxvk {
+     }
+     
+     UINT width, height;
++    bool usePresentFit = false;
+     wsi::getWindowSize(m_window, &width, &height);
+ 
++    if (nvlegacyFshackEnabled() && m_wctx && m_wctx->presenter) {
++      const VkExtent2D extent = m_wctx->presenter->nvlegacySurfaceExtent();
++
++      if (extent.width && extent.height &&
++          extent.width * 10u >= width * 9u && extent.height * 10u >= height * 9u &&
++          (extent.width > width || extent.height > height)) {
++        width = extent.width;
++        height = extent.height;
++        usePresentFit = true;
++      }
++    }
++
+     RECT dstRect;
+     if (pDestRect == nullptr || !isWindowed) {
+       // TODO: Should we hook WM_SIZE message for this?
+@@ -1351,12 +1377,42 @@ namespace dxvk {
+       dstRect = *pDestRect;
+     }
+ 
++    if (usePresentFit && (pDestRect == nullptr || !isWindowed)) {
++      // Wine's fullscreen hack makes the Vulkan surface larger than the Win32
++      // virtual client. Keep D3D9's source aspect, centre it inside the real
++      // drawable, and leave the remaining swap-chain pixels black.
++      const UINT srcW = m_presentParams.BackBufferWidth;
++      const UINT srcH = m_presentParams.BackBufferHeight;
++
++      if (srcW && srcH && width && height) {
++        const double scaleX = double(width) / double(srcW);
++        const double scaleY = double(height) / double(srcH);
++        const double scale = scaleX < scaleY ? scaleX : scaleY;
++
++        const LONG fitW = LONG(double(srcW) * scale + 0.5);
++        const LONG fitH = LONG(double(srcH) * scale + 0.5);
++        const LONG fitX = (LONG(width) - fitW) / 2;
++        const LONG fitY = (LONG(height) - fitH) / 2;
++
++        dstRect.left   = fitX;
++        dstRect.top    = fitY;
++        dstRect.right  = fitX + fitW;
++        dstRect.bottom = fitY + fitH;
++      }
++    }
++
+     m_partialCopy =
+        dstRect.left != 0
+     || dstRect.top != 0
+     || dstRect.right  - dstRect.left != LONG(width)
+     || dstRect.bottom - dstRect.top  != LONG(height);
+ 
++    // Under Wine FSHack the whole Vulkan swap chain is the presentation target.
++    // The destination rectangle may be a centred fit rect, but that is not the
++    // old GDI partial-present case; the Vulkan blitter clears the bars itself.
++    if (usePresentFit)
++      m_partialCopy = false;
++
+     m_swapchainExtent = { width, height };
+     m_dstRect = dstRect;
+   }
+diff --git a/src/dxgi/dxgi_factory.cpp b/src/dxgi/dxgi_factory.cpp
+index d89409e..130b385 100644
+--- a/src/dxgi/dxgi_factory.cpp
++++ b/src/dxgi/dxgi_factory.cpp
+@@ -6,6 +6,7 @@
+ #include "dxgi_swapchain_dispatcher.h"
+ 
+ #include "../util/util_singleton.h"
++#include "../wsi/wsi_window.h"
+ 
+ namespace dxvk {
+ 
+@@ -535,6 +536,9 @@ namespace dxvk {
+       wsi::getWindowSize(hWnd,
+         desc.Width  ? nullptr : &desc.Width,
+         desc.Height ? nullptr : &desc.Height);
++
++      DxgiSwapChain::NvlegacyFshackForceVirtualSize(&desc);
++      DxgiSwapChain::NvlegacyFshackApplyScaling(&desc);
+     }
+ 
+     // If necessary, set up a default set of
+@@ -550,6 +554,11 @@ namespace dxvk {
+       fsDesc.Windowed         = TRUE;
+     }
+ 
++    if (!fsDesc.Windowed && hWnd) {
++      DxgiSwapChain::NvlegacyFshackNoteRequestedMode(
++        wsi::getWindowMonitor(hWnd), desc.Width, desc.Height);
++    }
++
+     // Probe various modes to create the swap chain object
+     Com<IDXGISwapChain4> frontendSwapChain;
+ 
+diff --git a/src/dxgi/dxgi_output.cpp b/src/dxgi/dxgi_output.cpp
+index 8814f5c..46a8fbb 100644
+--- a/src/dxgi/dxgi_output.cpp
++++ b/src/dxgi/dxgi_output.cpp
+@@ -175,6 +175,21 @@ namespace dxvk {
+     const DxgiOptions* options = m_factory->GetOptions();
+ 
+     DXGI_MODE_DESC1 modeToMatch = *pModeToMatch;
++
++    {
++      uint32_t virtualWidth = 0;
++      uint32_t virtualHeight = 0;
++      if (DxgiSwapChain::NvlegacyFshackVirtualSize(&virtualWidth, &virtualHeight) &&
++          modeToMatch.Width && modeToMatch.Height &&
++          (uint64_t(modeToMatch.Width) * 100u) >= (uint64_t(virtualWidth) * 110u) &&
++          (uint64_t(modeToMatch.Height) * 100u) >= (uint64_t(virtualHeight) * 110u)) {
++        modeToMatch.Width = virtualWidth;
++        modeToMatch.Height = virtualHeight;
++        Logger::debug(str::format("DXVK FSHACK: matching mode request against virtual desktop ",
++          virtualWidth, "x", virtualHeight));
++      }
++    }
++
+     if (options->forceRefreshRate)
+       modeToMatch.RefreshRate = {options->forceRefreshRate, 1u};
+ 
+diff --git a/src/dxgi/dxgi_swapchain.cpp b/src/dxgi/dxgi_swapchain.cpp
+index b7d0f76..b15f4b6 100644
+--- a/src/dxgi/dxgi_swapchain.cpp
++++ b/src/dxgi/dxgi_swapchain.cpp
+@@ -3,10 +3,137 @@
+ #include "dxgi_swapchain.h"
+ 
+ #include "../util/util_misc.h"
++#include "../util/util_string.h"
+ 
+ #include <d3d12.h>
+ 
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++
+ namespace dxvk {
++
++  bool DxgiSwapChain::NvlegacyFshackVirtualSize(uint32_t *width, uint32_t *height) {
++    const char *master = std::getenv("WINE_NV_FSHACK");
++    if (!master || !*master || !std::strcmp(master, "0"))
++      return false;
++
++    const char *win = std::getenv("WINE_NV_FSHACK_WIN");
++    if (win && !std::strcmp(win, "0"))
++      return false;
++
++    const char *mode = std::getenv("WINE_NV_FSHACK_MODE");
++    if (!mode || !*mode)
++      return false;
++
++    int modeWidth = 0;
++    int modeHeight = 0;
++    if (std::sscanf(mode, "%dx%d", &modeWidth, &modeHeight) != 2)
++      return false;
++
++    if (modeWidth < 320 || modeHeight < 200 || modeWidth > 8192 || modeHeight > 8192)
++      return false;
++
++    if (width)
++      *width = uint32_t(modeWidth);
++    if (height)
++      *height = uint32_t(modeHeight);
++    return true;
++  }
++
++
++  void DxgiSwapChain::NvlegacyFshackApplyScaling(DXGI_SWAP_CHAIN_DESC1 *pDesc) {
++    if (!pDesc)
++      return;
++
++    uint32_t virtualWidth = 0;
++    uint32_t virtualHeight = 0;
++    if (!NvlegacyFshackVirtualSize(&virtualWidth, &virtualHeight))
++      return;
++
++    const char *fit = std::getenv("WINE_NV_FSHACK_MOUSE_FIT");
++    if (fit && (*fit == '\0' ||
++                !std::strcmp(fit, "stretch") || !std::strcmp(fit, "fill")))
++      return;
++
++    if (pDesc->Scaling == DXGI_SCALING_NONE)
++      return;
++
++    pDesc->Scaling = DXGI_SCALING_ASPECT_RATIO_STRETCH;
++    Logger::debug(str::format("DXVK FSHACK: using aspect-ratio presenter scaling ",
++      pDesc->Width, "x", pDesc->Height));
++  }
++
++
++  void DxgiSwapChain::NvlegacyFshackForceVirtualSize(DXGI_SWAP_CHAIN_DESC1 *pDesc) {
++    uint32_t virtualWidth = 0;
++    uint32_t virtualHeight = 0;
++
++    if (!pDesc || !pDesc->Width || !pDesc->Height)
++      return;
++    if (!NvlegacyFshackVirtualSize(&virtualWidth, &virtualHeight))
++      return;
++
++    /* Only replace a clearly host-sized description. A swap chain that already matches
++     * the app mode, or a small windowed swap chain, is left alone. */
++    if ((uint64_t(pDesc->Width) * 100u) < (uint64_t(virtualWidth) * 110u) ||
++        (uint64_t(pDesc->Height) * 100u) < (uint64_t(virtualHeight) * 110u))
++      return;
++
++    const uint32_t oldWidth = pDesc->Width;
++    const uint32_t oldHeight = pDesc->Height;
++
++    pDesc->Width = virtualWidth;
++    pDesc->Height = virtualHeight;
++    Logger::debug(str::format("DXVK FSHACK: forcing swapchain source ",
++      virtualWidth, "x", virtualHeight, " instead of ",
++      oldWidth, "x", oldHeight));
++  }
++
++
++  /* If our Wine fullscreen hack has no manual or already-discovered mode, a D3D swap
++   * chain request can supply the mode directly. This is how Cascades' args.txt sizes
++   * reach Wine: DXVK asks DXGI for the back-buffer size, Wine reports that requested
++   * size in its mode list, and the later ChangeDisplaySettings call chooses it exactly. */
++  void DxgiSwapChain::NvlegacyFshackNoteRequestedMode(HMONITOR hMonitor, uint32_t width, uint32_t height) {
++    if (!width || !height) return;
++
++    const char *master = std::getenv("WINE_NV_FSHACK");
++    if (!master || !*master || !std::strcmp(master, "0")) return;
++
++    const char *autoMode = std::getenv("WINE_NV_FSHACK_AUTO_MODE");
++    if (autoMode && (*autoMode == '0' ||
++                     !std::strcmp(autoMode, "no") || !std::strcmp(autoMode, "off")))
++      return;
++
++    const char *base = std::getenv("WINE_NV_FSHACK_MODE_BASE");
++    if (base && *base) return;
++
++    const char *current = std::getenv("WINE_NV_FSHACK_MODE");
++    if (current && *current) {
++      int curWidth = 0, curHeight = 0;
++      if (std::sscanf(current, "%dx%d", &curWidth, &curHeight) == 2 &&
++          curWidth >= 320 && curHeight >= 200 && curWidth <= 8192 && curHeight <= 8192) {
++        int nativeWidth = 0, nativeHeight = 0;
++        const char *native = std::getenv("WINE_NV_FSHACK_MODE_NATIVE");
++        if (!native || std::sscanf(native, "%dx%d", &nativeWidth, &nativeHeight) != 2 ||
++            curWidth != nativeWidth || curHeight != nativeHeight)
++          return;
++        if (width == (uint32_t)curWidth && height == (uint32_t)curHeight)
++          return;
++      }
++    }
++
++    wsi::WsiMode host = { };
++    if (!hMonitor || !wsi::getCurrentDisplayMode(hMonitor, &host)) return;
++
++    /* A native back buffer does not need a fake desktop. */
++    if (width * 10 >= host.width * 9 && height * 10 >= host.height * 9) return;
++
++    char buf[32];
++    std::snprintf(buf, sizeof(buf), "%ux%u", width, height);
++    _putenv_s("WINE_NV_FSHACK_MODE", buf);
++  }
+   
+   DxgiSwapChain::DxgiSwapChain(
+           DxgiFactory*                pFactory,
+@@ -441,6 +568,8 @@ namespace dxvk {
+       wsi::getWindowSize(m_window,
+         m_desc.Width  ? nullptr : &m_desc.Width,
+         m_desc.Height ? nullptr : &m_desc.Height);
++
++      NvlegacyFshackForceVirtualSize(&m_desc);
+     }
+     
+     if (BufferCount != 0)
+@@ -847,10 +976,27 @@ namespace dxvk {
+     // Find a mode that the output supports
+     DXGI_OUTPUT_DESC outputDesc;
+     pOutput->GetDesc(&outputDesc);
++
++    DxgiSwapChain::NvlegacyFshackNoteRequestedMode(outputDesc.Monitor,
++      pDisplayMode->Width, pDisplayMode->Height);
+     
+     DXGI_MODE_DESC1 preferredMode = *pDisplayMode;
+     DXGI_MODE_DESC1 selectedMode = { };
+ 
++    {
++      uint32_t virtualWidth = 0;
++      uint32_t virtualHeight = 0;
++      if (NvlegacyFshackVirtualSize(&virtualWidth, &virtualHeight) &&
++          preferredMode.Width && preferredMode.Height &&
++          (uint64_t(preferredMode.Width) * 100u) >= (uint64_t(virtualWidth) * 110u) &&
++          (uint64_t(preferredMode.Height) * 100u) >= (uint64_t(virtualHeight) * 110u)) {
++        preferredMode.Width = virtualWidth;
++        preferredMode.Height = virtualHeight;
++        Logger::debug(str::format("DXVK FSHACK: requested display mode clamped to virtual desktop ",
++          virtualWidth, "x", virtualHeight));
++      }
++    }
++
+     if (!(m_desc.Flags & DXGI_SWAP_CHAIN_FLAG_ALLOW_MODE_SWITCH)) {
+       preferredMode.Width = 0;
+       preferredMode.Height = 0;
+diff --git a/src/dxgi/dxgi_swapchain.h b/src/dxgi/dxgi_swapchain.h
+index 7becd55..1996094 100644
+--- a/src/dxgi/dxgi_swapchain.h
++++ b/src/dxgi/dxgi_swapchain.h
+@@ -34,6 +34,28 @@ namespace dxvk {
+             IUnknown*                   pDevice);
+     
+     ~DxgiSwapChain();
++
++    /* Helper shared with the DXGI factory. A D3D app can provide its desired virtual
++     * desktop size through the swap-chain description before it ever calls a display-mode
++     * API. If our Wine fullscreen hack is automatic and has no current mode, publish that
++     * size through WINE_NV_FSHACK_MODE. */
++    static void NvlegacyFshackNoteRequestedMode(HMONITOR hMonitor, uint32_t width, uint32_t height);
++
++    /* Shared helper: true when Wine's fullscreen hack has a smaller virtual desktop
++     * mode published in the environment. */
++    static bool NvlegacyFshackVirtualSize(uint32_t *width, uint32_t *height);
++
++    /* Shared with the DXGI factory. When the mouse FSHack fit is not `stretch`, the
++     * D3D10/D3D11 presenter must also preserve the source aspect ratio and leave black
++     * bars in the unused host-drawable area. */
++    static void NvlegacyFshackApplyScaling(DXGI_SWAP_CHAIN_DESC1 *pDesc);
++
++    /* Shared with the DXGI factory and with buffer resizes.
++     * When Wine's fullscreen hack has published a smaller virtual desktop size, D3D
++     * swap chains must render that size even if the host window geometry is the real
++     * output size. This mirrors the D3D9 fullscreen-hack present rule: the app mode
++     * is the source, the host window is only the presentation drawable. */
++    static void NvlegacyFshackForceVirtualSize(DXGI_SWAP_CHAIN_DESC1 *pDesc);
+     
+     HRESULT STDMETHODCALLTYPE QueryInterface(
+             REFIID                    riid,
+diff --git a/src/dxvk/dxvk_presenter.cpp b/src/dxvk/dxvk_presenter.cpp
+index efb0e41..efa2e39 100644
+--- a/src/dxvk/dxvk_presenter.cpp
++++ b/src/dxvk/dxvk_presenter.cpp
+@@ -593,6 +593,30 @@ namespace dxvk {
+   }
+ 
+ 
++  VkExtent2D Presenter::nvlegacySurfaceExtent() {
++    std::lock_guard lock(m_surfaceMutex);
++
++    if (!m_images.empty()) {
++      const DxvkImageCreateInfo &info = m_images.front()->info();
++      if (info.extent.width && info.extent.height)
++        return { info.extent.width, info.extent.height };
++    }
++
++    if (!m_surface && createSurface() != VK_SUCCESS)
++      return { };
++
++    VkSurfaceCapabilitiesKHR caps = { };
++    VkResult vr = m_vki->vkGetPhysicalDeviceSurfaceCapabilitiesKHR(
++      m_device->adapter()->handle(), m_surface, &caps);
++
++    if (vr || caps.currentExtent.width == 0xffffffffu ||
++        caps.currentExtent.height == 0xffffffffu)
++      return { };
++
++    return caps.currentExtent;
++  }
++
++
+   void Presenter::setHdrMetadata(VkHdrMetadataEXT hdrMetadata) {
+     std::lock_guard lock(m_surfaceMutex);
+ 
+diff --git a/src/dxvk/dxvk_presenter.h b/src/dxvk/dxvk_presenter.h
+index 008e4c3..37a2bee 100644
+--- a/src/dxvk/dxvk_presenter.h
++++ b/src/dxvk/dxvk_presenter.h
+@@ -257,6 +257,16 @@ namespace dxvk {
+      */
+     void setSurfaceExtent(VkExtent2D extent);
+ 
++    /**
++     * \brief Queries the extent of the underlying Vulkan surface
++     *
++     * This is used by the Wine fullscreen hack: the Win32 client size can
++     * be smaller than the X11 drawable that backs the window, and a D3D9
++     * present region has to be expressed in the real drawable size.
++     * \returns Surface extent, or an empty extent if unavailable
++     */
++    VkExtent2D nvlegacySurfaceExtent();
++
+     /**
+      * \brief Sets HDR metadata
+      *
+diff --git a/src/util/log/log.cpp b/src/util/log/log.cpp
+index 5158cd7..30c310a 100644
+--- a/src/util/log/log.cpp
++++ b/src/util/log/log.cpp
+@@ -1,5 +1,14 @@
+ #include <utility>
+ 
++#ifdef _WIN32
++#include <cstdint>
++extern "C" {
++  // Some MinGW runtimes used for the 32-bit cross build do not provide this
++  // libcxx compatibility symbol even though newer headers reference it.
++  char __libc_single_threaded = 0;
++}
++#endif
++
+ #include "log.h"
+ 
+ #include "../util_env.h"
+diff --git a/subprojects/dxbc-spirv/dxbc/dxbc_converter.cpp b/subprojects/dxbc-spirv/dxbc/dxbc_converter.cpp
+index 18b380c..6cef0fa 100644
+--- a/subprojects/dxbc-spirv/dxbc/dxbc_converter.cpp
++++ b/subprojects/dxbc-spirv/dxbc/dxbc_converter.cpp
+@@ -1045,7 +1045,7 @@ bool Converter::handleFloatArithmetic(ir::Builder& builder, const Instruction& o
+     src.push_back(value);
+   }
+ 
+-  ir::Op result = [opCode, vectorType, &src] {
++  ir::Op result = [opCode, vectorType, &src, &builder] {
+     switch (opCode) {
+       case OpCode::eDAdd:
+       case OpCode::eAdd:        return ir::Op::FAdd(vectorType, src.at(0u), src.at(1u));
+@@ -1053,7 +1053,17 @@ bool Converter::handleFloatArithmetic(ir::Builder& builder, const Instruction& o
+       case OpCode::eDiv:        return ir::Op::FDiv(vectorType, src.at(0u), src.at(1u));
+       case OpCode::eExp:        return ir::Op::FExp2(vectorType, src.at(0u));
+       case OpCode::eFrc:        return ir::Op::FFract(vectorType, src.at(0u));
+-      case OpCode::eLog:        return ir::Op::FLog2(vectorType, src.at(0u));
++      case OpCode::eLog: {
++        /* DXBC lowers pow(x, y) to exp2(log2(x) * y).  On the legacy
++         * fixed-function-era D3D10 drivers, pow() with a negative base did
++         * not produce a NaN that poisons the whole expression.  The Cascades
++         * demo depends on that: it calls pow() on values that may be negative
++         * and expects those terms to vanish.  Clamp the log source so that a
++         * negative base turns into a zero contribution instead of NaN. */
++        ir::SsaDef base = src.at(0u);
++        base = builder.add(ir::Op::FMax(vectorType, base, builder.makeConstantZero(vectorType)));
++        return ir::Op::FLog2(vectorType, base);
++      }
+       case OpCode::eDMax:
+       case OpCode::eMax:        return ir::Op::FMax(vectorType, src.at(0u), src.at(1u));
+       case OpCode::eDMin:
+diff --git a/subprojects/dxbc-spirv/ir/passes/ir_pass_arithmetic.cpp b/subprojects/dxbc-spirv/ir/passes/ir_pass_arithmetic.cpp
+index dcd5533..1bd0b13 100644
+--- a/subprojects/dxbc-spirv/ir/passes/ir_pass_arithmetic.cpp
++++ b/subprojects/dxbc-spirv/ir/passes/ir_pass_arithmetic.cpp
+@@ -1222,6 +1222,11 @@ SsaDef ArithmeticPass::buildPowLegacyFunc(BasicType type) {
+     SsaDef a = m_builder.add(Op::ParamLoad(type, entry->function, paramA));
+     SsaDef b = m_builder.add(Op::ParamLoad(type, entry->function, paramB));
+ 
++    /* Match the DXBC log lowering below: a negative pow base must not leak a
++     * NaN through the result.  Legacy D3D10-era behavior effectively makes
++     * such terms zero, which Cascades relies on. */
++    a = m_builder.add(Op::FMax(type, a, m_builder.makeConstantZero(type)));
++
+     SsaDef result = m_builder.add(Op::FLog2(type, a));
+     result = m_builder.add(emitMulLegacy(type, b, result));
+     result = m_builder.add(Op::FExp2(type, result));

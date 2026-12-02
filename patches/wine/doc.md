@@ -80,8 +80,8 @@ today implements neither that surface nor the semantics those demos assume:
 | `WGL_NV_vertex_array_range`, `GLX_NV_vertex_array_range` | **accepted and served**: allocation is client memory, and both the `wgl` and `gl` prefixed names are resolvable, because Wine's WGL layer does not know them and the clients look them up with `dlsym()` |
 | gamma / `SetDeviceGammaRamp` paths | served where the demos use them: the present path reports whether the default gamma ramp is in effect (`gamma_default=` in the blit trace line) |
 
-Advertising is conservative: `WINE_NV_ADVERTISE_DEPTH_TEXTURE` and
-`WINE_NV_ADVERTISE_NV_FLOAT` gate the NV-specific strings so a plain Wine build does not
+Advertising is now the product default: `WGL_NV_render_depth_texture` and
+`WGL_NV_float_buffer` are enabled unconditionally; a plain Wine build without this patch
 grow capabilities it cannot honour.
 
 ### 2.2 pbuffer and render-texture plumbing
@@ -90,6 +90,11 @@ grow capabilities it cannot honour.
   in the win32u paths. Without it the pbuffer's drawable is never created, which is what
   made Dusk, Truck (Time Machine) and Toys render nothing (measured: no
   `GLX_ARB_create_context`-side drawable for the pbuffer).
+  The same handoff must be null-safe: display-mode enumeration can initialize OpenGL
+  before any window or surface exists, and at that moment `get_target()` receives
+  `drawable == NULL`. Measured: without the null guard, `nv_display_args.exe modes --list`
+  reached the null `get_target()` path and hung in Wine's exception handling before
+  returning any mode list.
 * **Depth archive**: for `render_depth_texture` pbuffers Wine copies the depth buffer into
   the texture at the right moment and in the right context. Several paths exist and were
   measured one against the other: in-line at bind time (`WINE_NV_DEPTH_INLINE`), late at
@@ -103,7 +108,7 @@ grow capabilities it cannot honour.
 * **Colour readback**: `wglQueryFramebufferChannelNV`-style reads and the
   render-texture store are served from the system framebuffer
   (`WINE_NV_RT_READ_FBO0`, on).
-* **Perf**: `WINE_NV_MAP_ONCE` maps a vertex buffer once per buffer instead of once per
+* **Perf**: `WINE_NV_MAP_ONCE` is a product default: it maps a vertex buffer once per buffer instead of once per
   draw (the Nalu/SteamID class of fix); `run.sh` enables it for `mermaid.exe`,
   `BugLooker.exe` and `PirateShip.exe`.
 
@@ -149,6 +154,15 @@ How it is turned on:
 
 What it changes, and the measurement behind each rule:
 
+* **Application mode changes** (`WINE_NV_FSHACK_AUTO_MODE`): the product launcher does not
+  normally set a fixed `WINE_NV_FSHACK_MODE`. The fake desktop follows what the demo asks
+  for. If the application changes the display mode through `ChangeDisplaySettings`, the
+  requested mode is accepted even when it is absent from the static mode list. If a
+  fullscreen X window covers the monitor but its Win32 client rectangle is a different,
+  valid size, that client rectangle becomes the mode. A reset restores a manually forced
+  base mode, or returns to the native desktop when the launcher did not force one. This
+  keeps sysparams and winex11 synchronized through the same `WINE_NV_FSHACK_MODE` contract,
+  avoiding a display-device recursion.
 * **Fake mode list** (`WINE_NV_FSHACK_MODES`, `WINE_NV_FSHACK_GEOM`): the application must
   see its own mode. Pinning the framebuffer to the desktop size while the window is
   1920x1080 and the GL buffer 1440x1080 produced the "off-centre and cropped" complaint;
@@ -184,6 +198,11 @@ What it changes, and the measurement behind each rule:
   of the flush: saving inside the blit captures an already-altered baseline.
 * **sRGB stays off** (`WINE_NV_FSHACK_SRGB`): enabling `GL_FRAMEBUFFER_SRGB` in the
   present path measured as double encoding, i.e. visibly too bright.
+* **Release placement**: every product call site must be in `0001`, not only the
+  helper definitions. The window pin, client-surface monitor rect, pointer grab/clip,
+  raw-motion filter and fake-mode geometry were briefly inside `nvdbg` regions, so a
+  features-only release build had the helpers but not their callers. `tools/nv_fshack_serie_check.py`
+  now greps the `0001` series for those call sites as a regression gate.
 * **The blit-only branch stays off** (`WINE_NV_FSHACK_BLITONLY`): forcing it produced a
   black screen.
 
@@ -204,8 +223,11 @@ Fullscreen hack
 
 | knob | default | effect |
 |------|---------|--------|
-| `WINE_NV_FSHACK=1\\|0` | off in the code, **on in run.sh** | master switch; requires `WINE_NV_FSHACK_MODE` or a mode derived from the demo's args |
-| `WINE_NV_FSHACK_MODE=WxH` | unset | the fake desktop mode; the launcher derives it from the demo's `args.txt` |
+| `WINE_NV_FSHACK=1\\|0` | off in the code, **on in run.sh** | master switch; normally no explicit mode is set, the demo mode is discovered automatically |
+| `WINE_NV_FSHACK_MODE=WxH` | unset | optional manual fake desktop mode; when set, it also prevents window-geometry auto-derivation |
+| `WINE_NV_FSHACK_AUTO_MODE=0\|1` | 1 | follow application display-mode requests and fullscreen window client sizes; 0 keeps a manual launcher mode fixed |
+| `WINE_NV_FSHACK_MODE_BASE` | set by Wine | internal marker for a manually forced base mode; prevents auto-derivation from drifting away from that override |
+
 | `WINE_NV_FSHACK_MODES=native` | fake list | lets the application enumerate the real modes instead |
 | `WINE_NV_FSHACK_GEOM=fake` | off | report the fake geometry as the real one (measured: breaks the present chain on several demos) |
 | `WINE_NV_FSHACK_PIN=1\\|0` | measured default | pin the X window to the monitor origin and size |
@@ -217,20 +239,25 @@ Fullscreen hack
 | `WINE_NV_FSHACK_BLITONLY=1` | off | force the blit branch of the present (measured black) |
 | `WINE_NV_FSHACK_VP=0` | on | recompute the application viewport from the client surface |
 | `WINE_NV_FSHACK_MOUSE=0` | on when the hack is on | translate pointer coordinates through the fit rectangle |
+| `WINE_NV_FSHACK_MOUSE_FIT=contain|stretch|off` | contain | when `WINE_NV_FSHACK_MOUSE=1`, match pointer mapping to the visible presentation fit: contain uses the letterboxed rectangle, stretch fills the client rectangle, off disables the mouse FSHack |
+| `WINE_NV_WINDOW_MAXIMIZE=0|no|off|1|yes` | off | opt-in presentation hint: ask the window manager to start managed top-level windows maximized and without decorations; used by `smoke-enhanced` for Box, not a synthetic input and not FSHack |
 | `WINE_NV_FSHACK_NOGRAB=1` | off in code, **on in run.sh** | refuse pointer grab/clip (raw-delta warping corrupts input) |
 | `WINE_NV_FSHACK_NORAW=1` | off | suppress raw pointer events (measured worse) |
 | `WINE_USE_EGL=0` | forced by `run.sh` | Wine's EGL backend does not advertise the extensions above; GLX is required |
+| `WINE_NV_WGL_SRGB_FORMATS=0\|no\|off\|1\|yes` | on (run.sh disables it for Human Head) | controls whether a window pixel format reported as sRGB capable also causes Wine to build its WGL render surfaces with `GL_SRGB8_ALPHA8`; `0` keeps the surface internal format linear `GL_RGBA8`, which is the legacy display-referred path. Human Head measured `srgb=1` on the drawable and became dark from the second transfer curve; with `0` the live screen matches the native replay of its own trace |
 | `WINE_NV_EMULATE_MODESET=<0|1>` | unset: the FSHack machinery decides (2.3) | explicit control of the presentation option; `0` restores the native corner presentation even with FSHack on, and `1` forces it even with FSHack off, which is the combination that shows nothing |
+| `WINE_NV_GAMMA_SYNC=all` | automatic | default waits on the gamma-buffer fence only when the gamma ramp changes or the fence is missing; `all` (and its synonym `mainline`) restores Wine's unconditional fence wait. Froggy stalls on the unconditional wait in its normal present sequence |
+| `WINE_NV_GAMMA_SYNC=all` | automatic | default waits on the gamma-buffer fence only when the gamma ramp changes or the fence is missing; `all` (and its synonym `mainline`) restores Wine's unconditional fence wait. Froggy stalls on the unconditional wait in its normal present sequence |
 
 pbuffers, render textures, float formats
 
 | knob | default | effect |
 |------|---------|--------|
-| `WINE_NV_ADVERTISE_DEPTH_TEXTURE=1` | off | advertise `WGL_NV_render_depth_texture` |
-| `WINE_NV_ADVERTISE_NV_FLOAT=1` | off | advertise `WGL_NV_float_buffer` |
+| `WINE_NV_TRACE_THUNKS=1` | off | write the `opengl32` thunk log to `/home/wine/tmp/nv_gl_thunks.log` (cap 500000) |
+| `WGL_NV_render_depth_texture` and `WGL_NV_float_buffer` | default | both NV strings are advertised without an environment switch |
 | `WINE_NV_TFP=<path>` | automatic | which `texture_from_pixmap` path to use for `wglBindTexImageARB` |
 | `WINE_NV_TFP_BACK=<buf>` | front | which GLX buffer feeds the texture |
-| `WINE_NV_RT_COLOR_TFP=0` | **on** | colour render textures without a copy (set 0 to force the copy) |
+| `WINE_NV_RT_COLOR_TFP` | product default: `0` (copy); `1`, `all` or `yes` requests zero-copy | colour render textures use the copy path unless the historic bind path is explicitly requested |
 | `WINE_NV_RT_READ_FBO0=0` | **on** | read from the system framebuffer |
 | `WINE_NV_RT_FOLLOW_TEX_FORMAT=1` | off | the colour delivery takes the channel width from the texture the application allocated: when that texture is RGBA16F, RGB16F, RGBA32F or RGB32F the delivery stays wide instead of redefining the storage to 8 bits
 | `WINE_NV_PBUFFER_FLIP_SIZES=<WxH[,WxH]>` | every size | limits the row flip of `WINE_NV_PBUFFER_FLIP` to the listed sizes |
@@ -238,7 +265,7 @@ pbuffers, render textures, float formats
 | `WINE_NV_PBUFFER_CUBE_LATCH=1` | off (run.sh turns it on for Mad Mod Mike) | at `wglSetPbufferAttribARB`, copy the pbuffer surface into the cube face the application is leaving, so the six per-face passes of one frame are not lost; reads the surface only while this pbuffer is the drawable of the calling context, and puts back `GL_READ_BUFFER` and the scissor test (measured on Mad Mod Mike: without it one 96x96 cube showed the same wall view in all six faces, L1 of 0.00 per channel) |
 | `WINE_NV_PBUFFER_CUBE_LATCH=2` | off (run.sh uses this shape for Mad Mod Mike) | save-and-restore cube latch: after the leaving face is copied into the cube, the entering face is copied from the cube back into the single pbuffer surface. This is what real hardware gives when the demo revisits a face later in the same frame, and it stops Mike's RGB and alpha soft-cube passes from mixing the state of different faces. |
 | `WINE_NV_PBUFFER_CUBE_FACE_FBO=1` | off | other shape of the same fix: attach the named cube face as the colour attachment of the framebuffer this context uses for the pbuffer, created at face selection and never at make-current (an attempt hooked at make-current produced an access violation inside `wglMakeContextCurrentARB`), and skip the delivery copy while it is active It also covers depth cubes: for a pbuffer made through WGL_NV_render_depth_texture and never bound as colour, the selected face is attached as GL_DEPTH_ATTACHMENT and the depth copy is skipped (CUBE-DEPTH-ASSOC, CUBE-DEPTH-SKIP); needed because Mad Mod Mike's 96x96 depth cube has 6013 face selections and 2 binds per frame in the reference trace and zero face deliveries in ours |
-| `WINE_NV_CUBE_STORE_DEPTH=1` | off in the code, **on for Mad Mod Mike through run.sh** | lets the two cube-face levers above also take over **depth** cube pbuffers. The measurement of 2026-11-12 that kept it off: Mad Mod Mike's 96x96 depth cube (object 8 in the census, the omni shadow store) is attached face by face by the application itself - the new `MESA_NV_TRACE_FBATTACH` probe shows 1416 attachments on +X, 1416 on -Z and 708 on each of the remaining four faces for that one object in a 708-swap run - and what the survey read in those faces was a symmetric distance blob: depth mean 0.0743, 0.0000..0.2824, identical on all six faces. With the levers applied to that pbuffer the six faces hold something else instead (mean 0.1180 with the store, 0.4664 with store and latch together, structured with hard black areas). That reading is withdrawn as of 2026-11-13: it came from a chain that was delivering the cube badly, and the face dump shows what the guard closed actually leaves behind. Two runs with identical probes and the same dump, guard closed then open: on the 96x96 faces the fraction of texels under 2 percent of luminance goes 55.06 to 0.00 and 56.62 to 0.00, distinct colours go 152 to 482 and 292 to 1116, on the 80x80 face 1396 to 2851. A phase-controlled pair (1280x720 window, every exchange captured) is byte identical at exchanges 0 and 2 and separates at exchange 4, where 27.44 percent of the sampled pixels change, 6.23 percent brighter and 5.93 percent darker; at exchange 6 it is 67.33 percent, 20.68 brighter and 21.39 darker. Brighter where the indirect lighting fills in, darker where the shadow lands. The judgment at the screen asked for this to stay on for the demo, and the hard omni shadows, the jetpack spikes and the composite tile were not fixed by it.
+| `WINE_NV_CUBE_STORE_DEPTH` | product default: on (`0` or `no` opts out); the cube-face latch itself stays Mike-specific | lets the two cube-face levers above also take over **depth** cube pbuffers. The measurement of 2026-11-12 that kept it off: Mad Mod Mike's 96x96 depth cube (object 8 in the census, the omni shadow store) is attached face by face by the application itself - the new `MESA_NV_TRACE_FBATTACH` probe shows 1416 attachments on +X, 1416 on -Z and 708 on each of the remaining four faces for that one object in a 708-swap run - and what the survey read in those faces was a symmetric distance blob: depth mean 0.0743, 0.0000..0.2824, identical on all six faces. With the levers applied to that pbuffer the six faces hold something else instead (mean 0.1180 with the store, 0.4664 with store and latch together, structured with hard black areas). That reading is withdrawn as of 2026-11-13: it came from a chain that was delivering the cube badly, and the face dump shows what the guard closed actually leaves behind. Two runs with identical probes and the same dump, guard closed then open: on the 96x96 faces the fraction of texels under 2 percent of luminance goes 55.06 to 0.00 and 56.62 to 0.00, distinct colours go 152 to 482 and 292 to 1116, on the 80x80 face 1396 to 2851. A phase-controlled pair (1280x720 window, every exchange captured) is byte identical at exchanges 0 and 2 and separates at exchange 4, where 27.44 percent of the sampled pixels change, 6.23 percent brighter and 5.93 percent darker; at exchange 6 it is 67.33 percent, 20.68 brighter and 21.39 darker. Brighter where the indirect lighting fills in, darker where the shadow lands. The judgment at the screen asked for this to stay on for the demo, and the hard omni shadows, the jetpack spikes and the composite tile were not fixed by it.
 | `WINE_NV_PBUFFER_SPLIT_FMT=1` | off | do not let the depth-texture request erase the colour bind format (Luna asks both on one pbuffer) |
 | `WINE_NV_PBUFFER_PROMOTE_FLOAT=1` | off | give render-to-texture pbuffers real float storage even when the pixel format is fixed-point (measured on Luna: engages, but the copies come out empty, so the draws do not land in the store we own) |
 | `WINE_NV_PBUFFER_RT_ALIAS=1` | off (gate sets it for `mermaid.exe`) | alias the pbuffer render texture |
@@ -251,13 +278,20 @@ pbuffers, render textures, float formats
 | `WINE_NV_PBUFFER_FLIP=1` | off | flip the row order of the pixels read from a colour pbuffer before uploading them; measured on Mad Mod Mike it must stay off, the delivered store is already oriented like the scene |
 | `WINE_NV_PBUFFER_SOURCE=<f\\|b\\|d\\|n>` | front -> `GL_BACK` | which source buffer feeds the ptexture: `f`ront, `b`ack, `d`ouble, `n`one |
 | `WINE_NV_PBUFFER_COPY=<mode>` | the zero-copy path | `f`ront / `b`ack / `d`ouble / `n`one copy mode; on Nalu both paths give the same content per frame |
-| `WINE_NV_PBUFFER_FLOAT_FALLBACK=1` | off (gate sets it for `BugLooker.exe`) | accept a float pbuffer request that the format list cannot satisfy, together with `MESA_NV_LEGACY_BUFFERS` |
-| `WINE_NV_WGL_FLOAT_TYPE_RGBA=1` | off (the run script sets it for Luna only) | make the duplicated float pixel formats declare themselves as WGL_TYPE_RGBA_ARB and bindable as RGBA float textures; without this the demo's wglChoosePixelFormatARB request (pixel type RGBA, float components, bind to texture RGBA) can never match our float copies, which used to report WGL_TYPE_RGBA_FLOAT_ATI with texture binding off, and its float pbuffer chain fails |
-| `WINE_NV_FLOAT_FBO=<...>`, `WINE_NV_FLOAT_PFB=<0\\|1>`, `WINE_NV_FLOAT_DUP_MAX=<n>` | automatic; `FLOAT_PFB` follows `WINE_NV_PBUFFER_FLOAT_FALLBACK` unless set to `0`; the run script sets `WINE_NV_FLOAT_PFB=0` for Mad Mod Mike, where the substitute float store is the two bloom colour stores and the demo's draws never land in them (measured 2026-11-11: 0 of 803 reads with content with the substitute in place, 794 of 801 once it is refused) | float pbuffer plumbing and format duplication |
+| `WINE_NV_PBUFFER_FLOAT_FALLBACK` | product default: on (`0` or `no` opts out) | accept a float pbuffer request that the format list cannot satisfy; Timbury still needs `MESA_NV_LEGACY_BUFFERS` |
+| `WINE_NV_WGL_FLOAT_TYPE_RGBA` | product default: on (`0` or `no` opts out; Timbury overrides it to `0`) | make the duplicated float pixel formats declare themselves as WGL_TYPE_RGBA_ARB and bindable as RGBA float textures; without this the demo's wglChoosePixelFormatARB request (pixel type RGBA, float components, bind to texture RGBA) can never match our float copies, which used to report WGL_TYPE_RGBA_FLOAT_ATI with texture binding off, and its float pbuffer chain fails |
+| `WINE_NV_GL_FORCE_MSAA=<2|4|8|16|32>` | off | enhanced-mode pixel-format override: when set, Wine injects `WGL_SAMPLE_BUFFERS_ARB=1` and `WGL_SAMPLES_ARB=<value>` into plain on-screen `wglChoosePixelFormatARB` requests, and can switch the legacy `wglChoosePixelFormat` result to a compatible multisample index. Float pbuffers, render-texture pbuffers, depth-texture pbuffers and other special WGL requests are intentionally skipped, because forcing samples there can break the legacy demo paths. The value is clamped to the supported list; values below 2 disable it. It does not create a hidden MSAA FBO; it only forces the GLX/EGL drawable chosen for a normal WGL window context |
+| `WINE_NV_FLOAT_FBO=<...>`, `WINE_NV_FLOAT_PFB=<0\\|1>`, `WINE_NV_FLOAT_DUP_MAX=<n>` | automatic; `FLOAT_PFB` follows the now-default `WINE_NV_PBUFFER_FLOAT_FALLBACK` unless set to `0`; the run script sets `WINE_NV_FLOAT_PFB=0` for Mad Mod Mike, where the substitute float store is the two bloom colour stores and the demo's draws never land in them (measured 2026-11-11: 0 of 803 reads with content with the substitute in place, 794 of 801 once it is refused) | float pbuffer plumbing and format duplication |
 | `WINE_NV_DEPTH_INLINE=1`, `WINE_NV_DEPTH_KEEP_CURRENT=1`, `WINE_NV_DEPTH_PICK_CTX=1`, `WINE_NV_DEPTH_BIND_CTX=1`, `WINE_NV_DEPTH_FORCE_READBACK=1` | off | the depth-archive paths of section 2.2 |
 | `WINE_NV_DEPTH_READBUF=<mode>` | automatic | which read buffer the depth copy uses |
 | `WINE_NV_LATE_DEPTH_CONTENT=1`, `WINE_NV_LATE_DEPTH_DRAWER_CTX=1` | off | where the late depth content comes from |
-| `WINE_NV_MAP_ONCE=1\\|all\\|yes` | off (gate on for three demos) | map each vertex buffer once instead of once per draw |
+| `WINE_NV_MAP_ONCE` | product default: on (`0|no` opts out) | map each vertex buffer once instead of once per draw |
+| `WINE_NV_SWAP_INTERVAL=<int>` | off | force the window WGL swap interval regardless of what the application requests; Nalu enhanced uses `0` to remove the era vsync wait |
+| `WINE_NV_TRACK_CACHE=0\|no\|off` | product default: on | answer repeated `glGetTrackMatrixivNV` queries in the Wine `opengl32` thunk; invalidate on `glTrackMatrixNV`; avoids the WoW64 round trip for Nalu's Cg runtime |
+| `WINE_NV_PBUFFER_RT_SUBIMAGE=1` | off | refresh an already correctly sized colour render-texture level with `glTexSubImage2D` instead of reallocating it at every delivery |
+| `WINE_NV_PBUFFER_RT_BGRA=1` | off | when the pbuffer pixel-format masks are BGRA, read and upload the render-texture copy as `GL_BGRA` so Mesa avoids two R/B channel swaps |
+| `WINE_NV_RT_BIND_SKIP_CLEAN=1` | off | ask Mesa whether the paired pbuffer store changed since the last delivery; if it did not, keep the bind successful but skip ReadPixels and the texture upload |
+| `WINE_NV_PROGRAM_PARAM_CACHE=1` | off | skip a direct NV program parameter write only when it repeats the exact same target, index and four values; named and program lifecycle calls invalidate it |
 
 Timing
 
@@ -266,6 +300,7 @@ Timing
 | `WINE_QPC_STEP=<ns>` | off | make the QPC advance by a fixed step (synthetic clock) |
 | `WINE_QPC_QUANT=<ns>` | off | quantise the QPC to a period, like 2005 hardware |
 | `WINE_QPC_REPORT=<n>` | off | print QPC read statistics (`WINE_QPC_*` live in `ntdll/unix/sync.c`) |
+| `MESA_MAXFPS=<fps>` | off (run.sh sets 60 for Blobby, Truck and Smoke) | caps the legacy X11/GLX `wglSwapBuffers` path in `winex11.drv/opengl.c`; offscreen pbuffers are not throttled, and unset/zero leaves the frame interval unchanged |
 
 ---
 

@@ -1,0 +1,1684 @@
+/* nv_display_args.c - parser and editor for NVIDIA demo display arguments.
+
+   Build:
+     i686-w64-mingw32-gcc -O2 -Wall -Wextra -std=c11 -o nv_display_args.exe nv_display_args.c
+
+   The program runs under Wine and does not need xrandr or host shell helpers.  It
+   understands several args.txt and displayArgs.txt layouts used by the NVIDIA legacy
+   demos, and it can list or change the display modes reported by Wine.
+
+   Commands:
+     get <file>
+     set <file> [--width N] [--height N] [--render-width N] [--render-height N]
+                 [--samples N] [--fullscreen true|false]
+                 [--format auto|common|displayargs|cascades|candidate]
+     modes [--list] [--test WxH[@FREQ]] [--set WxH[@FREQ]] [--restore]
+*/
+
+#include <windows.h>
+
+#include <ctype.h>
+#include <errno.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define MAX_TOKENS 16
+
+enum fmt {
+   FMT_UNKNOWN = 0,
+   FMT_COMMON,
+   FMT_DISPLAYARGS,
+   FMT_CASCADES,
+   FMT_CANDIDATE,
+   FMT_DEMOPARAMS,
+   FMT_CS
+};
+
+static bool parse_bool(const char *s, bool *out)
+{
+   if (s == NULL || *s == 0)
+      return false;
+
+   if (_stricmp(s, "true") == 0) {
+      if (out != NULL)
+         *out = true;
+      return true;
+   }
+
+   if (_stricmp(s, "false") == 0) {
+      if (out != NULL)
+         *out = false;
+      return true;
+   }
+
+   return false;
+}
+
+static bool parse_int(const char *s, int *out)
+{
+   char *end;
+   long v;
+
+   if (s == NULL || *s == 0)
+      return false;
+
+   errno = 0;
+   v = strtol(s, &end, 10);
+   if (errno != 0 || end == s || *end != 0 || v < (-2147483647L - 1) ||
+       v > 2147483647L) {
+      return false;
+   }
+
+   if (out != NULL)
+      *out = (int) v;
+   return true;
+}
+
+static bool is_line_comment(const char *line)
+{
+   while (*line != 0 && isspace((unsigned char) *line))
+      line++;
+
+   return line[0] == '/' && line[1] == '/';
+}
+
+static char *dup_range(const char *s, size_t len)
+{
+   char *d = malloc(len + 1);
+
+   if (d == NULL)
+      return NULL;
+
+   memcpy(d, s, len);
+   d[len] = 0;
+   return d;
+}
+
+static char *read_file(const char *path, size_t *out_len)
+{
+   FILE *f;
+   char *buf;
+   long len;
+
+   f = fopen(path, "rb");
+   if (f == NULL) {
+      fprintf(stderr, "cannot open %s: %s\n", path, strerror(errno));
+      return NULL;
+   }
+
+   if (fseek(f, 0, SEEK_END) != 0) {
+      fclose(f);
+      return NULL;
+   }
+
+   len = ftell(f);
+   if (len < 0) {
+      fclose(f);
+      return NULL;
+   }
+
+   rewind(f);
+   buf = malloc((size_t) len + 1);
+   if (buf == NULL) {
+      fclose(f);
+      return NULL;
+   }
+
+   if (len > 0 && fread(buf, 1, (size_t) len, f) != (size_t) len) {
+      free(buf);
+      fclose(f);
+      return NULL;
+   }
+
+   buf[len] = 0;
+   fclose(f);
+
+   if (out_len != NULL)
+      *out_len = (size_t) len;
+
+   return buf;
+}
+
+static int tokenize(char *s, char *tokens[], int max)
+{
+   int n = 0;
+   char *tok = strtok(s, " \t\r\n");
+
+   while (tok != NULL && n < max) {
+      tokens[n++] = tok;
+      tok = strtok(NULL, " \t\r\n");
+   }
+
+   return n;
+}
+
+static enum fmt detect_format(const char *text)
+{
+   const char *p;
+
+   if (strstr(text, "display resolution") != NULL)
+      return FMT_DISPLAYARGS;
+
+   if (strstr(text, "scene pass width/height/samples") != NULL)
+      return FMT_CS;
+
+   if (strstr(text, "RenderTarget_Primary") != NULL)
+      return FMT_DEMOPARAMS;
+
+   if (strstr(text, "fullscreen mode resolution") != NULL ||
+       strstr(text, "if windowed, the client size") != NULL)
+      return FMT_CASCADES;
+
+   if (strstr(text, "auto-detect w/max width") != NULL ||
+       strstr(text, "number of samples per pixel for FAR render pass") != NULL ||
+       strstr(text, "rendering area width") != NULL) {
+      return FMT_CANDIDATE;
+   }
+
+   p = text;
+   while (*p != 0) {
+      const char *eol = strchr(p, '\n');
+      size_t len = eol == NULL ? strlen(p) : (size_t) (eol - p);
+      char *line = dup_range(p, len);
+      char *content;
+      char *comment;
+      char *tokens[MAX_TOKENS];
+      int n;
+      bool is_first_two = false;
+
+      if (line == NULL)
+         return FMT_UNKNOWN;
+
+      if (!is_line_comment(line)) {
+         content = dup_range(line, len);
+         if (content == NULL) {
+            free(line);
+            return FMT_UNKNOWN;
+         }
+
+         comment = strstr(content, "//");
+         if (comment != NULL)
+            *comment = 0;
+
+         n = tokenize(content, tokens, MAX_TOKENS);
+         if (n >= 2 && parse_int(tokens[0], NULL) &&
+             parse_int(tokens[1], NULL)) {
+            is_first_two = true;
+         }
+
+         free(content);
+      }
+
+      free(line);
+      if (is_first_two)
+         return FMT_COMMON;
+
+      p = eol == NULL ? p + len : eol + 1;
+   }
+
+   return FMT_UNKNOWN;
+}
+
+static const char *fmt_name(enum fmt f)
+{
+   switch (f) {
+   case FMT_DISPLAYARGS: return "displayargs";
+   case FMT_CASCADES: return "cascades";
+   case FMT_CANDIDATE: return "candidate";
+   case FMT_DEMOPARAMS: return "demoparams";
+   case FMT_CS: return "cs";
+   case FMT_COMMON: return "common";
+   default: return "unknown";
+   }
+}
+
+static void print_pair(const char *name, const char *value)
+{
+   printf("%s=%s\n", name, value == NULL ? "" : value);
+}
+
+static bool parse_candidate(const char *path)
+{
+   char *text = NULL;
+   size_t len = 0;
+   char *p;
+
+   text = read_file(path, &len);
+   if (text == NULL)
+      return false;
+
+   p = text;
+   while (*p != 0) {
+      char *eol = strchr(p, '\n');
+      size_t llen = eol == NULL ? strlen(p) : (size_t) (eol - p);
+      char *line = dup_range(p, llen);
+      char *content;
+      char *comment;
+      char *tokens[MAX_TOKENS];
+      int n;
+      bool is_candidate = false;
+      bool b;
+
+      if (line == NULL) {
+         free(text);
+         return false;
+      }
+
+      if (!is_line_comment(line)) {
+         content = dup_range(line, llen);
+         if (content == NULL) {
+            free(line);
+            free(text);
+            return false;
+         }
+
+         comment = strstr(content, "//");
+         if (comment != NULL)
+            *comment = 0;
+
+         n = tokenize(content, tokens, MAX_TOKENS);
+
+         if ((n == 5 || n == 6) && parse_int(tokens[0], NULL) &&
+             parse_int(tokens[1], NULL)) {
+            const char *fs_token = n == 5 ? tokens[4] : tokens[5];
+            is_candidate = parse_bool(fs_token, &b);
+         }
+
+         if (is_candidate) {
+            int w, h, rw, rh;
+            float stretch;
+            bool fs;
+
+            parse_int(tokens[0], &w);
+            parse_int(tokens[1], &h);
+            parse_int(tokens[2], &rw);
+            parse_int(tokens[3], &rh);
+            stretch = 1.0f;
+            fs = false;
+
+            if (n == 5) {
+               parse_bool(tokens[4], &fs);
+            } else {
+               stretch = (float) strtod(tokens[4], NULL);
+               parse_bool(tokens[5], &fs);
+            }
+
+            char buf[64];
+            snprintf(buf, sizeof(buf), "%d", w);
+            print_pair("width", buf);
+            snprintf(buf, sizeof(buf), "%d", h);
+            print_pair("height", buf);
+            snprintf(buf, sizeof(buf), "%d", rw);
+            print_pair("render_width", buf);
+            snprintf(buf, sizeof(buf), "%d", rh);
+            print_pair("render_height", buf);
+            snprintf(buf, sizeof(buf), "%g", (double) stretch);
+            print_pair("stretch", buf);
+            print_pair("fullscreen", fs ? "true" : "false");
+
+            free(content);
+            free(line);
+            free(text);
+            return true;
+         }
+
+         free(content);
+      }
+
+      free(line);
+      p = eol == NULL ? p + llen : eol + 1;
+   }
+
+   free(text);
+   return false;
+}
+
+static bool get_common(const char *path)
+{
+   char *text = read_file(path, NULL);
+   char *p;
+   int stage = 0;
+   bool found = false;
+
+   if (text == NULL)
+      return false;
+
+   p = text;
+   while (*p != 0) {
+      char *eol = strchr(p, '\n');
+      size_t llen = eol == NULL ? strlen(p) : (size_t) (eol - p);
+      char *line = dup_range(p, llen);
+      char *content;
+      char *comment;
+      char *tokens[MAX_TOKENS];
+      int n;
+      bool b;
+      int iv;
+      char buf[64];
+
+      if (line == NULL) {
+         free(text);
+         return false;
+      }
+
+      if (!is_line_comment(line)) {
+         content = dup_range(line, llen);
+         if (content == NULL) {
+            free(line);
+            free(text);
+            return false;
+         }
+
+         comment = strstr(content, "//");
+         if (comment != NULL)
+            *comment = 0;
+
+         n = tokenize(content, tokens, MAX_TOKENS);
+
+         if (stage == 0 && n >= 2 && parse_int(tokens[0], NULL) &&
+             parse_int(tokens[1], NULL)) {
+            print_pair("width", tokens[0]);
+            print_pair("height", tokens[1]);
+            found = true;
+            stage = 1;
+         } else if (stage == 1 && n >= 3 && parse_int(tokens[0], &iv)) {
+            print_pair("color_bits", tokens[0]);
+            print_pair("depth_bits", tokens[1]);
+            print_pair("stencil_bits", tokens[2]);
+            stage = 2;
+         } else if (stage == 2 && n == 1 && parse_int(tokens[0], NULL)) {
+            print_pair("samples", tokens[0]);
+            stage = 3;
+         } else if (stage == 3 && n >= 1 && parse_bool(tokens[0], &b)) {
+            print_pair("fullscreen", b ? "true" : "false");
+            found = true;
+            stage = 4;
+         }
+
+         free(content);
+      }
+
+      free(line);
+      p = eol == NULL ? p + llen : eol + 1;
+      (void) buf;
+   }
+
+   free(text);
+   return found;
+}
+
+static bool get_displayargs(const char *path)
+{
+   char *text = read_file(path, NULL);
+   char *p;
+   int stage = 0;
+   bool found = false;
+
+   if (text == NULL)
+      return false;
+
+   p = text;
+   while (*p != 0) {
+      char *eol = strchr(p, '\n');
+      size_t llen = eol == NULL ? strlen(p) : (size_t) (eol - p);
+      char *line = dup_range(p, llen);
+      char *content;
+      char *comment;
+      char *tokens[MAX_TOKENS];
+      int n;
+      bool b;
+
+      if (line == NULL) {
+         free(text);
+         return false;
+      }
+
+      if (!is_line_comment(line)) {
+         content = dup_range(line, llen);
+         if (content == NULL) {
+            free(line);
+            free(text);
+            return false;
+         }
+
+         comment = strstr(content, "//");
+         if (comment != NULL)
+            *comment = 0;
+
+         n = tokenize(content, tokens, MAX_TOKENS);
+
+         if (stage == 0 && n >= 2) {
+            print_pair("display_width", tokens[0]);
+            print_pair("display_height", tokens[1]);
+            found = true;
+            stage = 1;
+         } else if (stage == 1 && n >= 2) {
+            print_pair("render_width", tokens[0]);
+            print_pair("render_height", tokens[1]);
+            stage = 2;
+         } else if (stage == 2 && n >= 1) {
+            print_pair("aspect_ratio", tokens[0]);
+            stage = 3;
+         } else if (stage == 3 && n >= 1) {
+            print_pair("samples", tokens[0]);
+            stage = 4;
+         } else if (stage == 4 && n >= 3) {
+            print_pair("color_bits", tokens[0]);
+            print_pair("depth_bits", tokens[1]);
+            print_pair("stencil_bits", tokens[2]);
+            stage = 5;
+         } else if (stage == 5 && n >= 1 && parse_bool(tokens[0], &b)) {
+            print_pair("fullscreen", b ? "true" : "false");
+            found = true;
+            stage = 6;
+         }
+
+         free(content);
+      }
+
+      free(line);
+      p = eol == NULL ? p + llen : eol + 1;
+   }
+
+   free(text);
+   return found;
+}
+
+static bool get_demoparams(const char *path)
+{
+   char *text = read_file(path, NULL);
+   char *p;
+   bool found = false;
+
+   if (text == NULL)
+      return false;
+
+   p = text;
+   while (*p != 0) {
+      char *eol = strchr(p, '\n');
+      size_t llen = eol == NULL ? strlen(p) : (size_t) (eol - p);
+      char *line = dup_range(p, llen);
+      char *content;
+      char *comment;
+      char *tokens[MAX_TOKENS];
+      int n;
+
+      if (line == NULL) {
+         free(text);
+         return false;
+      }
+
+      if (!is_line_comment(line)) {
+         content = dup_range(line, llen);
+         if (content == NULL) {
+            free(line);
+            free(text);
+            return false;
+         }
+
+         comment = strstr(content, "//");
+         if (comment != NULL)
+            *comment = 0;
+
+         n = tokenize(content, tokens, MAX_TOKENS);
+
+         if (n >= 4 && strcmp(tokens[1], "=") == 0 &&
+             parse_int(tokens[2], NULL) && parse_int(tokens[3], NULL)) {
+            printf("%s_width=%s\n", tokens[0], tokens[2]);
+            printf("%s_height=%s\n", tokens[0], tokens[3]);
+            found = true;
+         } else if (n >= 3 && strcmp(tokens[1], "=") == 0) {
+            print_pair(tokens[0], tokens[2]);
+            found = true;
+         }
+
+         free(content);
+      }
+
+      free(line);
+      p = eol == NULL ? p + llen : eol + 1;
+   }
+
+   free(text);
+   return found;
+}
+
+static bool get_cs(const char *path)
+{
+   char *text = read_file(path, NULL);
+   char *p;
+   bool found = false;
+   int stage = 0;
+
+   if (text == NULL)
+      return false;
+
+   p = text;
+   while (*p != 0 && stage < 5) {
+      char *eol = strchr(p, '\n');
+      size_t llen = eol == NULL ? strlen(p) : (size_t) (eol - p);
+      char *line = dup_range(p, llen);
+      char *content;
+      char *comment;
+      char *tokens[MAX_TOKENS];
+      int n;
+
+      if (line == NULL) {
+         free(text);
+         return false;
+      }
+
+      if (!is_line_comment(line)) {
+         content = dup_range(line, llen);
+         if (content == NULL) {
+            free(line);
+            free(text);
+            return false;
+         }
+
+         comment = strstr(content, "//");
+         if (comment != NULL)
+            *comment = 0;
+
+         n = tokenize(content, tokens, MAX_TOKENS);
+
+         if (n >= 3 && parse_int(tokens[0], NULL) && parse_int(tokens[1], NULL) &&
+             parse_int(tokens[2], NULL)) {
+            if (stage == 0) {
+               print_pair("width", tokens[0]);
+               print_pair("height", tokens[1]);
+               print_pair("samples", tokens[2]);
+               stage = 1;
+               found = true;
+            } else if (stage == 3) {
+               print_pair("scene_width", tokens[0]);
+               print_pair("scene_height", tokens[1]);
+               print_pair("scene_samples", tokens[2]);
+               stage = 4;
+               found = true;
+            } else if (stage == 4) {
+               print_pair("refl_width", tokens[0]);
+               print_pair("refl_height", tokens[1]);
+               print_pair("refl_samples", tokens[2]);
+               stage = 5;
+               found = true;
+            }
+         } else if (stage == 1 && n >= 1) {
+            print_pair("fullscreen", tokens[0]);
+            stage = 2;
+            found = true;
+         } else if (stage == 2 && n >= 1) {
+            print_pair("hdr", tokens[0]);
+            stage = 3;
+            found = true;
+         }
+
+         free(content);
+      }
+
+      free(line);
+      p = eol == NULL ? p + llen : eol + 1;
+   }
+
+   free(text);
+   return found;
+}
+
+static int get_cmd(const char *path, enum fmt forced)
+{
+   enum fmt fmt = forced;
+
+   if (fmt == FMT_UNKNOWN) {
+      char *text = read_file(path, NULL);
+
+      if (text == NULL)
+         return 1;
+
+      fmt = detect_format(text);
+      free(text);
+   }
+
+   printf("path=%s\n", path);
+   printf("format=%s\n", fmt_name(fmt));
+
+   switch (fmt) {
+   case FMT_DISPLAYARGS:
+      return get_displayargs(path) ? 0 : 1;
+   case FMT_DEMOPARAMS:
+      return get_demoparams(path) ? 0 : 1;
+   case FMT_CS:
+      return get_cs(path) ? 0 : 1;
+   case FMT_CANDIDATE:
+      return parse_candidate(path) ? 0 : 1;
+   case FMT_COMMON:
+   case FMT_CASCADES:
+      return get_common(path) ? 0 : 1;
+   default:
+      return 1;
+   }
+}
+
+static bool line_at(char *text, size_t len, size_t offset,
+                    char **line, size_t *line_len, size_t *next_offset)
+{
+   char *eol;
+   size_t llen;
+   size_t nlen;
+
+   if (offset >= len)
+      return false;
+
+   eol = strchr(text + offset, '\n');
+   llen = eol == NULL ? len - offset : (size_t) (eol - (text + offset));
+
+   *line = dup_range(text + offset, llen);
+   if (*line == NULL)
+      return false;
+
+   nlen = eol == NULL ? 0 : 1;
+   *line_len = llen;
+   *next_offset = offset + llen + nlen;
+   return true;
+}
+
+static bool replace_at(char **text, size_t *len, size_t offset, size_t old_len,
+                       const char *new_line)
+{
+   char *buf;
+   size_t head = offset;
+   size_t new_len = strlen(new_line);
+   size_t tail;
+
+   if (*text == NULL || offset > *len || old_len > *len - offset)
+      return false;
+
+   tail = *len - (offset + old_len);
+
+   buf = malloc(head + new_len + tail + 1);
+   if (buf == NULL)
+      return false;
+
+   memcpy(buf, *text, head);
+   memcpy(buf + head, new_line, new_len);
+   memcpy(buf + head + new_len, *text + offset + old_len, tail);
+   buf[head + new_len + tail] = 0;
+
+   free(*text);
+   *text = buf;
+   *len = head + new_len + tail;
+   return true;
+}
+
+static bool set_line_tokens(const char *line, const char *const *vals,
+                            int val_count, char **out)
+{
+   const char *comment = strstr(line, "//");
+   size_t content_len = comment == NULL ? strlen(line) : (size_t) (comment - line);
+   const char *p = line;
+   const char *leading_end;
+   size_t leading;
+   size_t token_end[MAX_TOKENS];
+   int tok_count = 0;
+   size_t total;
+   char *o;
+   size_t written;
+   int i;
+
+   if (line == NULL || vals == NULL || val_count <= 0)
+      return false;
+
+   while (p < line + content_len && isspace((unsigned char) *p))
+      p++;
+
+   leading_end = p;
+   leading = (size_t) (leading_end - line);
+
+   while (p < line + content_len && tok_count < MAX_TOKENS) {
+      const char *start;
+
+      while (p < line + content_len && isspace((unsigned char) *p))
+         p++;
+
+      start = p;
+      while (p < line + content_len && !isspace((unsigned char) *p))
+         p++;
+
+      if (p == start)
+         break;
+
+      token_end[tok_count] = (size_t) (p - line);
+      tok_count++;
+   }
+
+   if (tok_count < val_count)
+      return false;
+
+   total = leading + 1;
+   for (i = 0; i < val_count; i++)
+      total += strlen(vals[i]) + 1;
+   total += strlen(line + token_end[val_count - 1]) + 1;
+
+   o = malloc(total);
+   if (o == NULL)
+      return false;
+
+   memcpy(o, line, leading);
+   written = leading;
+   o[written] = 0;
+
+   for (i = 0; i < val_count; i++) {
+      size_t l = strlen(vals[i]);
+      memcpy(o + written, vals[i], l);
+      written += l;
+      o[written++] = ' ';
+   }
+
+   while (written > leading && o[written - 1] == ' ')
+      written--;
+
+   strcpy(o + written, line + token_end[val_count - 1]);
+
+   if (comment != NULL && o[written] == 0)
+      strcpy(o + written, comment);
+
+   *out = o;
+   return true;
+}
+
+static bool edit_line_at(char **text, size_t *len, size_t offset, size_t llen,
+                         const char *line, const char *const *vals, int nvals,
+                         size_t *new_len)
+{
+   char *replacement;
+
+   if (!set_line_tokens(line, vals, nvals, &replacement))
+      return false;
+
+   if (!replace_at(text, len, offset, llen, replacement)) {
+      free(replacement);
+      return false;
+   }
+
+   if (new_len != NULL)
+      *new_len = strlen(replacement);
+
+   free(replacement);
+   return true;
+}
+
+static bool set_common(char **text, size_t *len,
+                       const char *width, const char *height,
+                       const char *samples, const char *fullscreen)
+{
+   size_t offset = 0;
+   int stage = 0;
+   bool found_any = false;
+
+   while (offset < *len) {
+      char *line;
+      size_t llen;
+      size_t next;
+      char *content;
+      char *comment;
+      char *tokens[MAX_TOKENS];
+      int n;
+      bool b;
+      int iv;
+
+      if (!line_at(*text, *len, offset, &line, &llen, &next))
+         return false;
+
+      if (!is_line_comment(line)) {
+         content = dup_range(line, llen);
+         if (content == NULL) {
+            free(line);
+            return false;
+         }
+
+         comment = strstr(content, "//");
+         if (comment != NULL)
+            *comment = 0;
+
+         n = tokenize(content, tokens, MAX_TOKENS);
+
+         if (stage == 0 && n >= 2 && parse_int(tokens[0], NULL) &&
+             parse_int(tokens[1], NULL)) {
+            if (width != NULL && height != NULL) {
+               const char *vals[2] = { width, height };
+               if (edit_line_at(text, len, offset, llen, line, vals, 2, &llen))
+                  next = offset + llen;
+            }
+            stage = 1;
+            found_any = true;
+         } else if (stage == 1 && n >= 3 && parse_int(tokens[0], &iv)) {
+            stage = 2;
+         } else if (stage == 2 && n == 1 && parse_int(tokens[0], NULL)) {
+            if (samples != NULL) {
+               const char *vals[1] = { samples };
+               if (edit_line_at(text, len, offset, llen, line, vals, 1, &llen))
+                  next = offset + llen;
+            }
+            stage = 3;
+         } else if (stage == 3 && n >= 1 && parse_bool(tokens[0], &b)) {
+            if (fullscreen != NULL) {
+               const char *vals[1] = { fullscreen };
+               if (edit_line_at(text, len, offset, llen, line, vals, 1, &llen))
+                  next = offset + llen;
+            }
+            stage = 4;
+         }
+
+         free(content);
+      }
+
+      offset = next;
+      free(line);
+   }
+
+   return found_any;
+}
+
+static bool set_displayargs(char **text, size_t *len,
+                            const char *width, const char *height,
+                            const char *rw, const char *rh,
+                            const char *samples, const char *fullscreen)
+{
+   size_t offset = 0;
+   int stage = 0;
+   bool found_any = false;
+
+   while (offset < *len) {
+      char *line;
+      size_t llen;
+      size_t next;
+      char *content;
+      char *comment;
+      char *tokens[MAX_TOKENS];
+      int n;
+      bool b;
+
+      if (!line_at(*text, *len, offset, &line, &llen, &next))
+         return false;
+
+      if (!is_line_comment(line)) {
+         content = dup_range(line, llen);
+         if (content == NULL) {
+            free(line);
+            return false;
+         }
+
+         comment = strstr(content, "//");
+         if (comment != NULL)
+            *comment = 0;
+
+         n = tokenize(content, tokens, MAX_TOKENS);
+
+         if (stage == 0 && n >= 2) {
+            if (width != NULL && height != NULL) {
+               const char *vals[2] = { width, height };
+               if (edit_line_at(text, len, offset, llen, line, vals, 2, &llen))
+                  next = offset + llen;
+            }
+            stage = 1;
+            found_any = true;
+         } else if (stage == 1 && n >= 2) {
+            if (rw != NULL && rh != NULL) {
+               const char *vals[2] = { rw, rh };
+               if (edit_line_at(text, len, offset, llen, line, vals, 2, &llen))
+                  next = offset + llen;
+            }
+            stage = 2;
+         } else if (stage == 2 && n >= 1) {
+            stage = 3;
+         } else if (stage == 3 && n >= 1 && parse_int(tokens[0], NULL)) {
+            if (samples != NULL) {
+               const char *vals[1] = { samples };
+               if (edit_line_at(text, len, offset, llen, line, vals, 1, &llen))
+                  next = offset + llen;
+            }
+            stage = 4;
+         } else if (stage == 4 && n >= 3 && parse_int(tokens[0], NULL)) {
+            stage = 5;
+         } else if (stage == 5 && n >= 1 && parse_bool(tokens[0], &b)) {
+            if (fullscreen != NULL) {
+               const char *vals[1] = { fullscreen };
+               if (edit_line_at(text, len, offset, llen, line, vals, 1, &llen))
+                  next = offset + llen;
+            }
+            stage = 6;
+         }
+
+         free(content);
+      }
+
+      offset = next;
+      free(line);
+   }
+
+   return found_any;
+}
+
+static bool set_demoparams(char **text, size_t *len, const char *rw, const char *rh)
+{
+   size_t offset = 0;
+   bool changed = false;
+
+   if (rw == NULL || rh == NULL)
+      return false;
+
+   while (offset < *len) {
+      char *line;
+      size_t llen;
+      size_t next;
+      char *content;
+      char *comment;
+      char *tokens[MAX_TOKENS];
+      int n;
+
+      if (!line_at(*text, *len, offset, &line, &llen, &next))
+         return false;
+
+      if (!is_line_comment(line)) {
+         content = dup_range(line, llen);
+         if (content == NULL) {
+            free(line);
+            return false;
+         }
+
+         comment = strstr(content, "//");
+         if (comment != NULL)
+            *comment = 0;
+
+         n = tokenize(content, tokens, MAX_TOKENS);
+
+         if (n >= 4 && strcmp(tokens[1], "=") == 0 &&
+             strcmp(tokens[0], "RenderTarget_Primary") == 0 &&
+             parse_int(tokens[2], NULL) && parse_int(tokens[3], NULL)) {
+            const char *vals[4] = { tokens[0], "=", rw, rh };
+
+            if (edit_line_at(text, len, offset, llen, line, vals, 4, NULL)) {
+               changed = true;
+               free(content);
+               free(line);
+               break;
+            }
+         }
+
+         free(content);
+      }
+
+      offset = next;
+      free(line);
+   }
+
+   return changed;
+}
+
+static bool set_candidate(char **text, size_t *len,
+                          const char *width, const char *height,
+                          const char *rw, const char *rh,
+                          const char *fullscreen)
+{
+   size_t offset = 0;
+   bool changed = false;
+
+   while (offset < *len) {
+      char *line;
+      size_t llen;
+      size_t next;
+      char *content;
+      char *comment;
+      char *tokens[MAX_TOKENS];
+      int n;
+      bool b;
+
+      if (!line_at(*text, *len, offset, &line, &llen, &next))
+         return false;
+
+      if (!is_line_comment(line)) {
+         content = dup_range(line, llen);
+         if (content == NULL) {
+            free(line);
+            return false;
+         }
+
+         comment = strstr(content, "//");
+         if (comment != NULL)
+            *comment = 0;
+
+         n = tokenize(content, tokens, MAX_TOKENS);
+
+         if ((n == 5 || n == 6) && parse_int(tokens[0], NULL) &&
+             parse_int(tokens[1], NULL)) {
+            const char *fs_token = n == 5 ? tokens[4] : tokens[5];
+
+            if (parse_bool(fs_token, &b)) {
+               const char *vals[MAX_TOKENS];
+               int i;
+
+               for (i = 0; i < n; i++)
+                  vals[i] = tokens[i];
+
+               if (width != NULL)
+                  vals[0] = width;
+               if (height != NULL)
+                  vals[1] = height;
+               if (rw != NULL)
+                  vals[2] = rw;
+               if (rh != NULL)
+                  vals[3] = rh;
+               if (fullscreen != NULL)
+                  vals[n - 1] = fullscreen;
+
+               if (edit_line_at(text, len, offset, llen, line, vals, n, NULL)) {
+                  changed = true;
+                  free(content);
+                  free(line);
+                  break;
+               }
+            }
+         }
+
+         free(content);
+      }
+
+      offset = next;
+      free(line);
+   }
+
+   return changed;
+}
+
+static bool write_file(const char *path, const char *text, size_t len)
+{
+   char backup[512];
+   FILE *f;
+
+   if (strcmp(path, "-") == 0) {
+      fwrite(text, 1, len, stdout);
+      return true;
+   }
+
+   SetFileAttributesA(path, FILE_ATTRIBUTE_NORMAL);
+   snprintf(backup, sizeof(backup), "%s.nvargsorig", path);
+   if (GetFileAttributesA(backup) == INVALID_FILE_ATTRIBUTES) {
+      if (!CopyFileA(path, backup, TRUE)) {
+         fprintf(stderr, "cannot create backup %s: %lu\n", backup,
+                 (unsigned long) GetLastError());
+         return false;
+      }
+   }
+
+   f = fopen(path, "wb");
+   if (f == NULL) {
+      fprintf(stderr, "cannot write %s: %s\n", path, strerror(errno));
+      return false;
+   }
+
+   fwrite(text, 1, len, f);
+   fclose(f);
+   return true;
+}
+
+static bool set_cs(char **text, size_t *len,
+                   const char *width, const char *height,
+                   const char *samples, const char *fullscreen,
+                   const char *scene_w, const char *scene_h, const char *scene_samples,
+                   const char *refl_w, const char *refl_h, const char *refl_samples)
+{
+   size_t offset = 0;
+   int stage = 0;
+   bool found_any = false;
+
+   while (offset < *len) {
+      char *line;
+      size_t llen;
+      size_t next;
+      char *content;
+      char *comment;
+      char *tokens[MAX_TOKENS];
+      int n;
+      bool b;
+
+      if (!line_at(*text, *len, offset, &line, &llen, &next))
+         return false;
+
+      if (!is_line_comment(line)) {
+         content = dup_range(line, llen);
+         if (content == NULL) {
+            free(line);
+            return false;
+         }
+
+         comment = strstr(content, "//");
+         if (comment != NULL)
+            *comment = 0;
+
+         n = tokenize(content, tokens, MAX_TOKENS);
+
+         if (n >= 3 && parse_int(tokens[0], NULL) && parse_int(tokens[1], NULL) &&
+             parse_int(tokens[2], NULL)) {
+            if (stage == 0) {
+               const char *vals[3] = {
+                  width == NULL ? tokens[0] : width,
+                  height == NULL ? tokens[1] : height,
+                  samples == NULL ? tokens[2] : samples
+               };
+
+               if (edit_line_at(text, len, offset, llen, line, vals, 3, NULL)) {
+                  found_any = true;
+                  stage = 1;
+               }
+            } else if (stage == 3) {
+               const char *vals[3] = {
+                  scene_w == NULL ? tokens[0] : scene_w,
+                  scene_h == NULL ? tokens[1] : scene_h,
+                  scene_samples == NULL ? tokens[2] : scene_samples
+               };
+
+               if (edit_line_at(text, len, offset, llen, line, vals, 3, NULL)) {
+                  found_any = true;
+                  stage = 4;
+               }
+            } else if (stage == 4) {
+               const char *vals[3] = {
+                  refl_w == NULL ? tokens[0] : refl_w,
+                  refl_h == NULL ? tokens[1] : refl_h,
+                  refl_samples == NULL ? tokens[2] : refl_samples
+               };
+
+               if (edit_line_at(text, len, offset, llen, line, vals, 3, NULL)) {
+                  found_any = true;
+                  stage = 5;
+               }
+            }
+         } else if (stage == 1 && n >= 1 && parse_bool(tokens[0], &b)) {
+            const char *vals[1] = { fullscreen == NULL ? tokens[0] : fullscreen };
+
+            if (edit_line_at(text, len, offset, llen, line, vals, 1, NULL)) {
+               found_any = true;
+               stage = 2;
+            }
+         } else if (stage == 2 && n >= 1 && parse_bool(tokens[0], &b)) {
+            stage = 3;
+         }
+
+         free(content);
+      }
+
+      offset = next;
+      free(line);
+
+      if (stage >= 5)
+         break;
+   }
+
+   return found_any;
+}
+
+static bool set_file(const char *path, enum fmt fmt,
+                     const char *width, const char *height,
+                     const char *rw, const char *rh,
+                     const char *samples, const char *fullscreen,
+                     const char *scene_w, const char *scene_h, const char *scene_samples,
+                     const char *refl_w, const char *refl_h, const char *refl_samples)
+{
+   size_t len = 0;
+   char *text = read_file(path, &len);
+   bool ok;
+
+   if (text == NULL)
+      return false;
+
+   switch (fmt) {
+   case FMT_DISPLAYARGS:
+      ok = set_displayargs(&text, &len, width, height, rw, rh, samples,
+                           fullscreen);
+      break;
+   case FMT_CANDIDATE:
+      ok = set_candidate(&text, &len, width, height, rw, rh, fullscreen);
+      break;
+   case FMT_DEMOPARAMS:
+      ok = set_demoparams(&text, &len, rw, rh);
+      break;
+   case FMT_CS:
+      ok = set_cs(&text, &len, width, height, samples, fullscreen,
+                  scene_w, scene_h, scene_samples, refl_w, refl_h, refl_samples);
+      break;
+   case FMT_CASCADES:
+   case FMT_COMMON:
+   default:
+      ok = set_common(&text, &len, width, height, samples, fullscreen);
+      break;
+   }
+
+   if (ok)
+      ok = write_file(path, text, len);
+
+   free(text);
+   return ok;
+}
+
+static bool restore_file(const char *path)
+{
+   char backup[512];
+
+   snprintf(backup, sizeof(backup), "%s.nvargsorig", path);
+   if (GetFileAttributesA(backup) == INVALID_FILE_ATTRIBUTES)
+      return true;
+
+   SetFileAttributesA(backup, FILE_ATTRIBUTE_NORMAL);
+   SetFileAttributesA(path, FILE_ATTRIBUTE_NORMAL);
+   if (!CopyFileA(backup, path, FALSE)) {
+      fprintf(stderr, "cannot restore %s from %s: %lu\n", path, backup,
+              (unsigned long) GetLastError());
+      return false;
+   }
+
+   printf("restored=%s\n", path);
+   return true;
+}
+
+static enum fmt parse_format_name(const char *s)
+{
+   if (_stricmp(s, "auto") == 0)
+      return FMT_UNKNOWN;
+   if (_stricmp(s, "common") == 0)
+      return FMT_COMMON;
+   if (_stricmp(s, "displayargs") == 0)
+      return FMT_DISPLAYARGS;
+   if (_stricmp(s, "cascades") == 0)
+      return FMT_CASCADES;
+   if (_stricmp(s, "candidate") == 0)
+      return FMT_CANDIDATE;
+   if (_stricmp(s, "demoparams") == 0)
+      return FMT_DEMOPARAMS;
+   if (_stricmp(s, "cs") == 0)
+      return FMT_CS;
+   return FMT_UNKNOWN;
+}
+
+static int set_cmd(const char *path, enum fmt forced,
+                   const char *width, const char *height,
+                   const char *rw, const char *rh,
+                   const char *samples, const char *fullscreen,
+                   const char *scene_w, const char *scene_h, const char *scene_samples,
+                   const char *refl_w, const char *refl_h, const char *refl_samples)
+{
+   enum fmt fmt = forced;
+
+   if (fmt == FMT_UNKNOWN) {
+      size_t len = 0;
+      char *text = read_file(path, &len);
+
+      if (text == NULL)
+         return 1;
+
+      fmt = detect_format(text);
+      free(text);
+   }
+
+   return set_file(path, fmt, width, height, rw, rh, samples, fullscreen,
+                   scene_w, scene_h, scene_samples, refl_w, refl_h, refl_samples) ? 0 : 1;
+}
+
+static bool primary_device_name(char *name, size_t name_len)
+{
+   DISPLAY_DEVICEA dd;
+
+   memset(&dd, 0, sizeof(dd));
+   dd.cb = sizeof(dd);
+
+   if (!EnumDisplayDevicesA(NULL, 0, &dd, 0))
+      return false;
+
+   if (dd.DeviceName[0] == 0)
+      return false;
+
+   strncpy(name, dd.DeviceName, name_len - 1);
+   name[name_len - 1] = 0;
+   return true;
+}
+
+static int detect_cmd(void)
+{
+   DEVMODEA dm;
+   char device[32];
+   int attempt;
+   int w, h;
+
+   for (attempt = 0; attempt < 5; attempt++) {
+      memset(&dm, 0, sizeof(dm));
+      dm.dmSize = sizeof(dm);
+      if (EnumDisplaySettingsExA(NULL, ENUM_CURRENT_SETTINGS, &dm, 0) &&
+          dm.dmPelsWidth > 0 && dm.dmPelsHeight > 0) {
+         printf("%lu %lu\n", (unsigned long) dm.dmPelsWidth, (unsigned long) dm.dmPelsHeight);
+         return 0;
+      }
+
+      memset(&dm, 0, sizeof(dm));
+      dm.dmSize = sizeof(dm);
+      if (primary_device_name(device, sizeof(device)) &&
+          EnumDisplaySettingsExA(device, ENUM_CURRENT_SETTINGS, &dm, 0) &&
+          dm.dmPelsWidth > 0 && dm.dmPelsHeight > 0) {
+         printf("%lu %lu\n", (unsigned long) dm.dmPelsWidth, (unsigned long) dm.dmPelsHeight);
+         return 0;
+      }
+
+      Sleep(200);
+   }
+
+   w = GetSystemMetrics(SM_CXSCREEN);
+   h = GetSystemMetrics(SM_CYSCREEN);
+   if (w > 0 && h > 0) {
+      printf("%d %d\n", w, h);
+      return 0;
+   }
+
+   return 1;
+}
+
+static void list_modes(void)
+{
+   DEVMODEA dm;
+   char device[32];
+   int i = 0;
+
+   if (!primary_device_name(device, sizeof(device))) {
+      printf("current:\nnone\n");
+      return;
+   }
+
+   printf("device=%s\n", device);
+
+   memset(&dm, 0, sizeof(dm));
+   dm.dmSize = sizeof(dm);
+
+   printf("current:\n");
+   if (EnumDisplaySettingsExA(device, ENUM_CURRENT_SETTINGS, &dm, 0)) {
+      printf("W=%d H=%d bpp=%d freq=%d\n",
+             (int) dm.dmPelsWidth, (int) dm.dmPelsHeight,
+             (int) dm.dmBitsPerPel, (int) dm.dmDisplayFrequency);
+   } else {
+      printf("none\n");
+   }
+
+   printf("modes:\n");
+   memset(&dm, 0, sizeof(dm));
+   dm.dmSize = sizeof(dm);
+
+   while (EnumDisplaySettingsExA(device, i, &dm, 0)) {
+      printf("index=%d W=%d H=%d bpp=%d freq=%d\n",
+             i, (int) dm.dmPelsWidth, (int) dm.dmPelsHeight,
+             (int) dm.dmBitsPerPel, (int) dm.dmDisplayFrequency);
+      memset(&dm, 0, sizeof(dm));
+      dm.dmSize = sizeof(dm);
+      i++;
+   }
+}
+
+static bool parse_resolution(const char *s, int *w, int *h, int *freq)
+{
+   char *end;
+   int a, b, f = 0;
+
+   a = (int) strtol(s, &end, 10);
+   if (*end != 'x' && *end != 'X')
+      return false;
+
+   s = end + 1;
+   b = (int) strtol(s, &end, 10);
+
+   if (*end == '@') {
+      s = end + 1;
+      f = (int) strtol(s, &end, 10);
+   }
+
+   *w = a;
+   *h = b;
+   *freq = f;
+   return a > 0 && b > 0;
+}
+
+static int modes_cmd(bool list, const char *test_res, const char *set_res,
+                     bool restore)
+{
+   DEVMODEA dm;
+
+   if (restore) {
+      char device[32];
+      int r;
+
+      if (!primary_device_name(device, sizeof(device))) {
+         fprintf(stderr, "no primary display device\n");
+         return 1;
+      }
+
+      r = ChangeDisplaySettingsExA(device, NULL, NULL, 0, NULL);
+      printf("restore=%d\n", r);
+      return r == DISP_CHANGE_SUCCESSFUL ? 0 : 1;
+   }
+
+   if (list || (test_res == NULL && set_res == NULL))
+      list_modes();
+
+   if (test_res != NULL) {
+      int w, h, f;
+      int r;
+
+      if (!parse_resolution(test_res, &w, &h, &f)) {
+         fprintf(stderr, "bad resolution\n");
+         return 2;
+      }
+
+      char device[32];
+
+      if (!primary_device_name(device, sizeof(device))) {
+         fprintf(stderr, "no primary display device\n");
+         return 1;
+      }
+
+      memset(&dm, 0, sizeof(dm));
+      dm.dmSize = sizeof(dm);
+      dm.dmPelsWidth = (DWORD) w;
+      dm.dmPelsHeight = (DWORD) h;
+      dm.dmBitsPerPel = 32;
+      dm.dmDisplayFrequency = (DWORD) (f == 0 ? 60 : f);
+      dm.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL |
+                    DM_DISPLAYFREQUENCY;
+
+      r = ChangeDisplaySettingsExA(device, &dm, NULL, CDS_TEST, NULL);
+      printf("test=%d\n", r);
+      return r == DISP_CHANGE_SUCCESSFUL ? 0 : 1;
+   }
+
+   if (set_res != NULL) {
+      int w, h, f;
+      int r;
+
+      if (!parse_resolution(set_res, &w, &h, &f)) {
+         fprintf(stderr, "bad resolution\n");
+         return 2;
+      }
+
+      char device[32];
+
+      if (!primary_device_name(device, sizeof(device))) {
+         fprintf(stderr, "no primary display device\n");
+         return 1;
+      }
+
+      memset(&dm, 0, sizeof(dm));
+      dm.dmSize = sizeof(dm);
+      dm.dmPelsWidth = (DWORD) w;
+      dm.dmPelsHeight = (DWORD) h;
+      dm.dmBitsPerPel = 32;
+      dm.dmDisplayFrequency = (DWORD) (f == 0 ? 60 : f);
+      dm.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL |
+                    DM_DISPLAYFREQUENCY;
+
+      r = ChangeDisplaySettingsExA(device, &dm, NULL, CDS_FULLSCREEN, NULL);
+      printf("set=%d\n", r);
+      return r == DISP_CHANGE_SUCCESSFUL ? 0 : 1;
+   }
+
+   return 0;
+}
+
+static void usage(void)
+{
+   fprintf(stderr,
+      "nv_display_args - NVIDIA legacy demo args parser and display mode helper\n"
+      "commands:\n"
+      "  get <file>\n"
+      "  detect\n"
+      "  restore <file>\n"
+      "  set <file> [--width N] [--height N] [--render-width N]\n"
+      "             [--render-height N] [--render-target-primary WxH]\n"
+      "             [--samples N] [--scene-target WxH[@SAMPLES]]\n"
+      "             [--reflection-target WxH[@SAMPLES]]\n"
+      "             [--fullscreen true|false]\n"
+      "             [--format auto|common|displayargs|cascades|candidate|demoparams|cs]\n"
+      "  modes [--list] [--test WxH[@FREQ]] [--set WxH[@FREQ]] [--restore]\n");
+}
+
+int main(int argc, char **argv)
+{
+   enum fmt fmt = FMT_UNKNOWN;
+   const char *cmd = argc > 1 ? argv[1] : NULL;
+   const char *path = NULL;
+   const char *width = NULL, *height = NULL;
+   const char *rw = NULL, *rh = NULL;
+   char rw_buf[32], rh_buf[32];
+   const char *scw = NULL, *sch = NULL, *scs = NULL;
+   const char *rlw = NULL, *rlh = NULL, *rls = NULL;
+   char scw_buf[32], sch_buf[32], scs_buf[32];
+   char rlw_buf[32], rlh_buf[32], rls_buf[32];
+   const char *samples = NULL, *fullscreen = NULL;
+   const char *test_res = NULL, *set_res = NULL;
+   bool list = false, restore = false;
+   int i;
+
+   if (cmd == NULL) {
+      usage();
+      return 2;
+   }
+
+   for (i = 2; i < argc; i++) {
+      const char *a = argv[i];
+
+      if (path == NULL && a[0] != '-')
+         path = a;
+
+      if (_stricmp(a, "--width") == 0 && i + 1 < argc)
+         width = argv[++i];
+      else if (_stricmp(a, "--height") == 0 && i + 1 < argc)
+         height = argv[++i];
+      else if (_stricmp(a, "--render-width") == 0 && i + 1 < argc)
+         rw = argv[++i];
+      else if (_stricmp(a, "--render-height") == 0 && i + 1 < argc)
+         rh = argv[++i];
+      else if (_stricmp(a, "--render-target-primary") == 0 && i + 1 < argc) {
+         int rw_num = 0, rh_num = 0, freq = 0;
+         i++;
+
+         if (!parse_resolution(argv[i], &rw_num, &rh_num, &freq)) {
+            fprintf(stderr, "bad render target size\n");
+            return 2;
+         }
+
+         snprintf(rw_buf, sizeof(rw_buf), "%d", rw_num);
+         snprintf(rh_buf, sizeof(rh_buf), "%d", rh_num);
+         rw = rw_buf;
+         rh = rh_buf;
+      }
+      else if (_stricmp(a, "--scene-target") == 0 && i + 1 < argc) {
+         int w = 0, h = 0, s = 0;
+         i++;
+
+         if (!parse_resolution(argv[i], &w, &h, &s)) {
+            fprintf(stderr, "bad scene target\n");
+            return 2;
+         }
+
+         snprintf(scw_buf, sizeof(scw_buf), "%d", w);
+         snprintf(sch_buf, sizeof(sch_buf), "%d", h);
+         scw = scw_buf;
+         sch = sch_buf;
+
+         if (s > 0) {
+            snprintf(scs_buf, sizeof(scs_buf), "%d", s);
+            scs = scs_buf;
+         }
+      }
+      else if (_stricmp(a, "--reflection-target") == 0 && i + 1 < argc) {
+         int w = 0, h = 0, s = 0;
+         i++;
+
+         if (!parse_resolution(argv[i], &w, &h, &s)) {
+            fprintf(stderr, "bad reflection target\n");
+            return 2;
+         }
+
+         snprintf(rlw_buf, sizeof(rlw_buf), "%d", w);
+         snprintf(rlh_buf, sizeof(rlh_buf), "%d", h);
+         rlw = rlw_buf;
+         rlh = rlh_buf;
+
+         if (s > 0) {
+            snprintf(rls_buf, sizeof(rls_buf), "%d", s);
+            rls = rls_buf;
+         }
+      }
+      else if (_stricmp(a, "--samples") == 0 && i + 1 < argc)
+         samples = argv[++i];
+      else if (_stricmp(a, "--fullscreen") == 0 && i + 1 < argc)
+         fullscreen = argv[++i];
+      else if (_stricmp(a, "--format") == 0 && i + 1 < argc)
+         fmt = parse_format_name(argv[++i]);
+      else if (_stricmp(a, "--list") == 0)
+         list = true;
+      else if (_stricmp(a, "--restore") == 0)
+         restore = true;
+      else if (_stricmp(a, "--test") == 0 && i + 1 < argc)
+         test_res = argv[++i];
+      else if (_stricmp(a, "--set") == 0 && i + 1 < argc)
+         set_res = argv[++i];
+   }
+
+   if (_stricmp(cmd, "restore") == 0) {
+      if (path == NULL) {
+         usage();
+         return 2;
+      }
+      return restore_file(path) ? 0 : 1;
+   }
+
+   if (_stricmp(cmd, "detect") == 0)
+      return detect_cmd();
+
+   if (_stricmp(cmd, "get") == 0) {
+      if (path == NULL) {
+         usage();
+         return 2;
+      }
+      return get_cmd(path, fmt);
+   }
+
+   if (_stricmp(cmd, "set") == 0) {
+      if (path == NULL) {
+         usage();
+         return 2;
+      }
+      return set_cmd(path, fmt, width, height, rw, rh, samples, fullscreen,
+                     scw, sch, scs, rlw, rlh, rls);
+   }
+
+   if (_stricmp(cmd, "modes") == 0)
+      return modes_cmd(list, test_res, set_res, restore);
+
+   usage();
+   return 2;
+}
