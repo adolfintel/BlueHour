@@ -59,8 +59,8 @@ ORDER=(
     froggylite froggylite-config
     humanhead humanhead-config
     cascades cascades-config
-    medusa medusa-config
     smoke smoke-enhanced
+    medusa medusa-config
 )
 
 build_rows() {
