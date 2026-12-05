@@ -3,7 +3,7 @@
 # Blue Hour - Techdemo Restoration Project
 This project aims to bring **Vintage Nvidia Techdemos** to modern hardware, with a focus on correctness and future-proofing.
 
-[![Showcase Video](.github/showcase_thumb.jpg)](https://downloads.fdossena.com/Projects/BlueHour/bluehour_showcase_1080_20261202.mp4)
+[![Showcase Video](.github/showcase_thumb.jpg)](https://downloads.fdossena.com/Projects/BlueHour/bluehour_showcase_1080_20261205.mp4)
 
 ## Download
 **Blue Hour is currently only available for Linux.**
