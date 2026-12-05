@@ -1,0 +1,35 @@
+# What build.sh produces: the upstream trees it clones, and the build trees it fills.
+# The bare names (mesa, wine, dxvk) are the older layout build.sh still accepts.
+# Every tree pattern is anchored to the repository root with a leading slash: without it,
+# the dxvk line also matched patches/dxvk/ and hid the diagnostics patch file from
+# git status, which is exactly how a new patch series would have been left uncommitted.
+/mesa-src/
+/wine-src/
+/dxvk-src/
+/mesa/
+/wine/
+/dxvk/
+/build/
+/build-debug
+/build-release
+
+# What install_demos.sh produces: the Wine prefix it installs into, and the helper it
+# compiles with i686-w64-mingw32-gcc when a demo needs display arguments written for the
+# host instead of the ones the installer shipped.
+/wineprefix/
+tools/nv_display_args.exe
+
+# Scratch and capture output, so a debugging session cannot commit them by accident.
+# Deliberately no *.png or *.jpg here: .github/banner.png and future documentation images
+# are tracked on purpose. Capture runs write into a directory you name, so keeping tmp/
+# and the log/trace patterns is enough.
+/tmp/
+*.log
+*.trace
+*.apitrace
+dump*.spv
+__pycache__/
+
+# No binary wildcard above on purpose. The Microsoft DLLs under
+# tools/medusa_redist_dlls are committed content with pinned sha256 values that
+# install_demos.sh verifies, and a pattern like *.dll would hide them.
