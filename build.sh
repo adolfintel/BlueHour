@@ -29,6 +29,9 @@
 #   ./build.sh --debug             features + diagnostics, symbols kept,
 #                                  meson buildtype=debug
 #   ./build.sh --no-mesa-diag      exclude the Mesa diagnostics series (0002)
+#   ./build.sh --dxvk-diag         include the DXVK diagnostics series (0002)
+#   ./build.sh --no-dxvk-diag      exclude the DXVK diagnostics series (0002)
+#                                  (--release does this by itself)
 #   ./build.sh --wine-diag         include the Wine diagnostics series (the default)
 #   ./build.sh --clean-wine        delete work-wine and the installed Wine before
 #                                  building.  Needed when the work dir is stale and make
@@ -110,10 +113,18 @@ DXVK_SUBMODULE_DXBC_SPIRV_SPIRV_HEADERS=${DXVK_SUBMODULE_DXBC_SPIRV_SPIRV_HEADER
 #   0002-nv-legacy-diagnostics.patch tracing/dumping/experimental switches
 MESA_PATCH_DIR="$DIR/patches/mesa"
 WINE_PATCH_DIR="$DIR/patches/wine"
-# DXVK series: a single features patch, because Cascades needs D3D10/DXGI and
-# the 32-bit MinGW cross build.  It also touches subprojects/dxbc-spirv, so the
-# generated file uses top-level paths and must be applied from the DXVK root.
+# DXVK series: two patches, same split as Mesa and Wine.
+#   0001-nv-legacy-features.patch   what the D3D10/D3D9 demos need; it compiles
+#                                   and renders on its own (Cascades, GeoForms,
+#                                   Medusa), including the 32-bit MinGW cross build
+#   0002-nv-legacy-diagnostics.patch  the stream-output tracer, dumps, statistics,
+#                                   marker and the A/B experiments; applied only
+#                                   with --dxvk-diag (default in debug builds)
+# Both touch subprojects/dxbc-spirv, so the generated files use top-level paths
+# and must be applied from the DXVK root.  Regenerate them with
+# tools/make_nv_dxvk_patches.py.
 DXVK_PATCH_DIR="$DIR/patches/dxvk"
+DXVK_WITH_DIAG=${DXVK_WITH_DIAG:-1}
 # OPTIONAL series: probes and pure experiments, not needed to run the demos.
 # It is applied only when asked for (--wine-diag or WINE_WITH_DIAG=1), so the
 # default build stays minimal.  Note: the main series cannot be reduced further:
@@ -289,10 +300,13 @@ while [ $# -gt 0 ]; do
         --no-wine-diag)   WINE_WITH_DIAG=0 ;;
         --mesa-diag)      MESA_WITH_DIAG=1 ;;
         --no-mesa-diag)   MESA_WITH_DIAG=0 ;;
+        --dxvk-diag)      DXVK_WITH_DIAG=1 ;;
+        --no-dxvk-diag)   DXVK_WITH_DIAG=0 ;;
         --release)        BUILD_MODE=release; MESA_WITH_DIAG=0; WINE_WITH_DIAG=0
+                          DXVK_WITH_DIAG=0
                           MESA_BUILDTYPE=release; DXVK_BUILDTYPE=release ;;
         --debug)          BUILD_MODE=debug; MESA_WITH_DIAG=1; WINE_WITH_DIAG=1
-                          MESA_BUILDTYPE=debug; DXVK_BUILDTYPE=debug ;;
+                          DXVK_WITH_DIAG=1; DXVK_BUILDTYPE=debug ;;
         --no-patches)     NO_PATCHES=1 ;;
         --clean-wine|--pulisci-wine)   CLEAN_WINE=1 ;;
         --fresh)          FRESH=1 ;;
@@ -883,6 +897,33 @@ dxvk_is_dirty() {
     return 1
 }
 
+dxvk_clean_series_newfiles() {   # <tree> <patch>...
+    # The series creates files that are untracked in the annotated tree.  A
+    # plain `git reset --hard` leaves them on disk, and then `git apply`
+    # refuses the `new file` hunks, so drop exactly the paths the series
+    # would recreate (never a blanket `git clean`: the vendored headers under
+    # submodules/ are untracked and needed by the build).
+    local src=$1; shift
+    local p path
+    for p in "$@"; do
+        [ -f "$p" ] || continue
+        while read -r path; do
+            [ -n "$path" ] || continue
+            [ -e "$src/$path" ] || continue
+            # never touch submodule content: for the superproject those files
+            # look untracked, but they belong to another repository
+            case "$path" in
+              submodules/*|subprojects/*) continue ;;
+            esac
+            if ! (cd "$src" && git ls-files --error-unmatch "$path") >/dev/null 2>&1; then
+                say "  removing untracked file the series will recreate: $path"
+                rm -f "$src/$path"
+            fi
+        done < <(grep '^+++ b/' "$p" | sed 's|^+++ b/||' | sort -u)
+    done
+}
+
+
 dxvk_restore_pristine() {
     local src=$1
     [ -d "$src/.git" ] || return 0
@@ -1063,8 +1104,16 @@ build_dxvk() {
         dxvk_series=()
         for p in "$DXVK_PATCH_DIR"/*.patch; do
             [ -e "$p" ] || die "no patch in $DXVK_PATCH_DIR"
+            case "$(basename "$p")" in
+              *-diagnostics.patch)
+                if [ "$DXVK_WITH_DIAG" != "1" ]; then
+                    say "DXVK: skipping $(basename "$p") (diagnostics off: --dxvk-diag to ask for it)"
+                    continue
+                fi ;;
+            esac
             dxvk_series+=("$p")
         done
+        dxvk_clean_series_newfiles "$DXVK_SRC" "${dxvk_series[@]}"
         apply_series_strict "$DXVK_SRC" "${dxvk_series[@]}"
     fi
 
@@ -1260,6 +1309,7 @@ export WINE_USE_EGL=0
 export NV_BUILD_MODE="$BUILD_MODE"
 export NV_MESA_WITH_DIAG="$MESA_WITH_DIAG"
 export NV_WINE_WITH_DIAG="$WINE_WITH_DIAG"
+export NV_DXVK_WITH_DIAG="$DXVK_WITH_DIAG"
 export NV_DXVK_PREFIX="$DXVK_PREFIX"
 export PATH="$WINE_PREFIX/bin:\$PATH"
 export WINE="\$WINE_PREFIX/bin/wine"
@@ -1272,7 +1322,7 @@ EOF
 [ "$DO_DXVK" = "1" ] && build_dxvk
 build_product_tools
 write_env_file
-say "mode: $BUILD_MODE (Mesa diagnostics=$MESA_WITH_DIAG, Wine diagnostics=$WINE_WITH_DIAG)"
+say "mode: $BUILD_MODE (Mesa diagnostics=$MESA_WITH_DIAG, Wine diagnostics=$WINE_WITH_DIAG, DXVK diagnostics=$DXVK_WITH_DIAG)"
 say "Mesa: $MESA_PREFIX   Wine: $WINE_PREFIX"
 [ "$DO_DXVK" = "1" ] && say "DXVK: $DXVK_PREFIX/x32"
 say "to run a demo: $DIR/run.sh  (it picks the build tree of this repository on its own)"

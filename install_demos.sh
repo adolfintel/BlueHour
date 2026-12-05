@@ -31,6 +31,9 @@
 #   ./install_demos.sh --list          list installers and install state, install nothing
 #   ./install_demos.sh --only nalu     one demo (table key, or a substring of the filename)
 #   ./install_demos.sh --verify        only scan the prefix
+#   ./install_demos.sh --runtime-only  with --only: do not run any installer, only
+#                                      re-deploy the runtime files of a demo that is
+#                                      already installed (DXVK, redist DLLs, dxvk.conf)
 #   ./install_demos.sh --dry-run       recognise installers, show what WOULD run
 #   ./install_demos.sh --prefix DIR    different prefix (default ./wineprefix)
 #   ./install_demos.sh --installers D  installer directory (default ./techdemo_installers)
@@ -53,15 +56,19 @@ else
     fi
 fi
 # Where the installers are looked for, in order. The repo directory is what we tell
-# users about; the two others are what this development machine actually has, and a
-# tool that only works in one hand-made layout is a tool that will be blamed.
+# users about; the others are what this development machine actually has, and a
+# tool that only works in one hand-made layout is a tool that will be blamed.  Only
+# the first existing directory is used, so a machine that keeps its installers in
+# more than one folder selects the other one with --installers DIR (or with
+# NV_DEMO_INSTALLERS), which is also what the Medusa installer needs:
+#   ./install_demos.sh --only medusa --installers "$HOME/techdemo geforce 200"
 INSTALLERS_USER_SET=0
 if [ -n "${NV_DEMO_INSTALLERS:-}" ]; then
     INSTALLERS="$NV_DEMO_INSTALLERS"
     INSTALLERS_USER_SET=1
 else
     INSTALLERS=""
-    for cand in "$DIR/techdemo_installers" "$DIR/../techdemo_installers" "$HOME/techdemo_installers" "$HOME/techdemo gf8"; do
+    for cand in "$DIR/techdemo_installers" "$DIR/../techdemo_installers" "$HOME/techdemo_installers" "$HOME/techdemo gf8" "$HOME/techdemo geforce 200"; do
         if [ -d "$cand" ]; then INSTALLERS=$(cd "$cand" && pwd); break; fi
     done
     [ -n "$INSTALLERS" ] || INSTALLERS="$DIR/techdemo_installers"
@@ -126,6 +133,7 @@ DEMOS=(
   "humanhead|HumanHead.exe|GeForce 8800 Ultra - Human Head"
   "ogre|Spellcraft.exe|GeForce FX 5200 - Ogre"
   "geoforms|geoforms.exe|GeForce 7800 GTX - GeoForms"
+  "medusa|Medusa.exe|GeForce GTX 280 - Medusa"
 )
 
 # Installers are recognized by content (sha256 + size), not by filename.
@@ -155,6 +163,7 @@ SUPPORTED_INSTALLERS=(
   "e5532c43eb93dcd607c24445568b99b4575a8938ce6f7c4b0d13132531f4c054|250019329|ogre|Ogre (GeForce FX 5200)"
   "c223ba2953f8c3249d0aa0a52ea4d7c36a4ee2ea25afd7be9a12a20bead7f676|18437579|geoforms|GeoForms (GeForce 7800 GTX)"
   "bb28a30e9e79734c3ff0cea2e4fee77e0be3622d4139ac8e90e67b189c2cc3d8|106823847|humanhead|Human Head (GeForce 8800 Ultra)"
+  "632d51c7a79c573536b093d1fa5f5693328145c981bdeda6210d3a1fcafb4f39|244975325|medusa|Medusa (GeForce GTX 200)"
 )
 
 sha256_of() { sha256sum "$1" 2>/dev/null | cut -d' ' -f1; }
@@ -508,6 +517,7 @@ progress_stop() {
     fi
 }
 
+RUNTIME_ONLY=${RUNTIME_ONLY:-0}
 while [ $# -gt 0 ]; do
     case "$1" in
         --list)       ACTION=list ;;
@@ -515,6 +525,7 @@ while [ $# -gt 0 ]; do
         --dry-run)    ACTION=dry_run ;;
         --install)    ACTION=install ;;
         --selftest)   ACTION=selftest ;;
+        --runtime-only) RUNTIME_ONLY=1 ;;
         --only)       [ $# -ge 2 ] || die "--only needs a name"; ONLY=$2; shift ;;
         --prefix)     [ $# -ge 2 ] || die "--prefix needs a directory"; PREFIX=$2; shift ;;
         --installers) [ $# -ge 2 ] || die "--installers needs a directory"; INSTALLERS=$2; INSTALLERS_USER_SET=1; shift ;;
@@ -671,7 +682,7 @@ total_found=$(find "$INSTALLERS" -maxdepth 3 -type f -iname '*.exe' 2>/dev/null 
 scartati=$((total_found - ${#INSTALLER_FILES[@]}))
 [ "$scartati" -ge 0 ] || scartati=0
 
-if [ "$scelti" -eq 0 ]; then
+if [ "$scelti" -eq 0 ] && [ "$RUNTIME_ONLY" != 1 ]; then
     if [ "$GUI_PROGRESS" = 1 ]; then
         zenity --error --title='NVIDIA techdemos installer' --text="No supported installer was found in: $INSTALLERS" || true
     fi
@@ -681,6 +692,7 @@ fi
 trap progress_stop EXIT INT TERM
 progress_start
 
+if [ "$RUNTIME_ONLY" != 1 ]; then
 for i in "${!SELECTED_FILES[@]}"; do
     file=${SELECTED_FILES[$i]}
     dkey=${SELECTED_KEYS[$i]}
@@ -733,6 +745,7 @@ for i in "${!SELECTED_FILES[@]}"; do
 
     progress_update "Completed: $dlabel" "$done_pct"
 done
+fi
 
 progress_stop
 trap - EXIT INT TERM
@@ -896,6 +909,157 @@ if [ -n "$first_geoforms" ]; then
         say "  GeoForms DXVK installed next to geoforms.exe"
     else
         say "  FAILED: GeoForms runtime files were not completed; run.sh geoforms may not start"
+        falliti=$((falliti+1))
+    fi
+fi
+
+# Medusa needs three Microsoft redistributable DLLs that its installer does not
+# deliver under Wine, plus the patched 32-bit DXVK DLLs and a local dxvk.conf.
+# Who imports what was read out of the payloads with objdump -p:
+#   Medusa.exe, MedusaLoading.exe -> d3dx10_37.dll, which in turn loads d3dcompiler_37.dll
+#   NVDemoSetup.exe               -> MFC80.DLL and the Visual C++ 2005 CRT
+# Provenance and the pinned hashes live in tools/medusa_redist_dlls/doc.md.  The
+# demo owns bin/args.txt and bin/displayArgs.txt, and neither is touched here.
+MEDUSA_REDIST_HASHES=(
+  "mfc80.dll|ceef5aa7f9e6504bce15b72b29dbee6430370baa6a52f82cf4f2857568d11709"
+  "d3dx10_37.dll|61aaf973712f848b24c3e769e3252248ece96db63f206de0ca7ff43d9ed87a51"
+  "d3dcompiler_37.dll|715876d15b590936e4d32602a764d810650eec134922b32eea742e2fa71791c1"
+  "d3dcompiler_39.dll|b99b655abc4ec45851cc2acdb7a348e739687200a4fe3be9c35d6738dd61112f"
+  "d3dcompiler_43.dll|2f23182ec6f4889397ac4bf03d62536136c5bdba825c7d2c4ef08c827f3a8a1c"
+  "d3dx10_43.dll|56fcd13650fd1f075743154e8c48465dd68a236ab8960667d75373139d2631bf"
+)
+
+setup_medusa_runtime() {
+    local exe=$1 bin dll src entry h missing=0 crt_dir
+    bin=$(cd "$(dirname "$exe")" && pwd)
+    local redist="$DIR/tools/medusa_redist_dlls"
+    [ -d "$NV_DXVK_DIR" ] || {
+        echo "  ERROR: DXVK 32-bit directory not found: $NV_DXVK_DIR" >&2
+        return 1
+    }
+    [ -d "$redist" ] || {
+        echo "  ERROR: $redist is missing; see tools/medusa_redist_dlls/doc.md" >&2
+        return 1
+    }
+
+    # Copy a redist DLL only when the hash in bin is not the pinned one, so a
+    # second run changes nothing and a foreign build already sitting in bin is
+    # reported instead of being silently kept.  What was there before is kept.
+    for entry in "${MEDUSA_REDIST_HASHES[@]}"; do
+        IFS='|' read -r dll h <<<"$entry"
+        if [ ! -f "$redist/$dll" ]; then
+            echo "  ERROR: $redist/$dll is missing" >&2
+            missing=$((missing+1))
+            continue
+        fi
+        if [ "$(sha256_of "$redist/$dll")" != "$h" ]; then
+            # The shipped file changed: the table here and tools/medusa_redist_dlls/doc.md
+            # must be updated in the same change, never quietly.
+            echo "  ERROR: $redist/$dll does not match its pinned hash" >&2
+            missing=$((missing+1))
+            continue
+        fi
+        if [ -f "$bin/$dll" ] && [ "$(sha256_of "$bin/$dll")" = "$h" ]; then
+            say "  $dll already in place (hash matches)"
+            continue
+        fi
+        if [ -f "$bin/$dll" ] && [ ! -f "$bin/$dll.before_medusa_setup" ]; then
+            cp -f "$bin/$dll" "$bin/$dll.before_medusa_setup"
+        fi
+        cp -f "$redist/$dll" "$bin/$dll"
+        say "  installed $dll next to Medusa.exe"
+    done
+
+    # Medusa compiles its shaders at run time through D3DX10 plus D3DCompiler, and Wine
+    # registers d3dx10_* and d3dcompiler_* as BUILTIN module names.  Without the native
+    # override in confs/medusa.conf the compilation goes through Wine's proxy and
+    # vkd3d's HLSL compiler, which miscompiles this demo: the characters come out with
+    # deformed geometry and both executables fault.  Measured on a from-scratch prefix
+    # with the demo's shader caches purged between runs (vkd3d compile lines / page
+    # faults): Wine's proxies with no override 508/2, the same proxies with the override
+    # 508/2, the five DLLs below next to the exe with the override 0/0, and only two of
+    # them (d3dx10_37 + d3dcompiler_39) 0/2.  So the five belong together, and they are
+    # what makes a system-wide DirectX install unnecessary.
+    #
+    # The check is a post-condition on the hashes just installed rather than a search
+    # for a vendor string: Wine ships proxies under the same file names whose version
+    # resource also reads "Microsoft Corporation", so a string test passes on the broken
+    # files.  The version numbers of the real ones (9.19 / 9.22 / 9.24 / 9.29.952.x) are
+    # recorded in tools/medusa_redist_dlls/doc.md, and the hash is what this compares.
+    local bad=0 f2
+    for entry in "${MEDUSA_REDIST_HASHES[@]}"; do
+        IFS='|' read -r dll h <<<"$entry"
+        [ "$dll" = mfc80.dll ] && continue
+        f2="$bin/$dll"
+        if [ ! -f "$f2" ] || [ "$(sha256_of "$f2")" != "$h" ]; then
+            say "  WARNING: $dll in the demo folder is not the pinned Microsoft build"
+            bad=$((bad+1))
+        fi
+    done
+    if [ "$bad" = 0 ]; then
+        say "  shader compiler chain in place (five Microsoft D3DX10/D3DCompiler DLLs next to the exe)"
+    else
+        say "  WARNING: the shader compiler chain is incomplete; Medusa will run with deformed geometry."
+        say "           Re-run this installer step, or see tools/medusa_redist_dlls/doc.md."
+    fi
+
+    # NVDemoSetup.exe needs the VC80 CRT.  The official redistributor installs it
+    # side by side under winsxs; when the prefix already has it, a copy next to the
+    # demo keeps the configuration panel independent of the manifest lookup.  When
+    # it is not there, say so: a missing CRT only breaks medusa-config, not the demo.
+    crt_dir=$(find "$PREFIX/drive_c/windows/winsxs" -maxdepth 1 -type d \
+        -iname 'x86_microsoft.vc80.crt_*' 2>/dev/null | sort | tail -1)
+    for dll in msvcr80.dll msvcp80.dll msvcm80.dll; do
+        [ -f "$bin/$dll" ] && continue
+        if [ -n "$crt_dir" ] && [ -f "$crt_dir/$dll" ]; then
+            cp -f "$crt_dir/$dll" "$bin/$dll"
+            say "  copied $dll from $crt_dir (needed by NVDemoSetup.exe)"
+        else
+            say "  WARNING: $dll not found in the prefix; ./run.sh medusa-config may not start"
+        fi
+    done
+
+    for dll in d3d10core.dll d3d11.dll dxgi.dll; do
+        src="$NV_DXVK_DIR/$dll"
+        [ -f "$src" ] || {
+            echo "  ERROR: missing DXVK DLL: $src" >&2
+            missing=$((missing+1))
+            continue
+        }
+        if [ -f "$bin/$dll" ] && [ ! -f "$bin/$dll.before_medusa_setup" ]; then
+            cp -f "$bin/$dll" "$bin/$dll.before_medusa_setup"
+        fi
+        cp -f "$src" "$bin/$dll"
+    done
+
+    # The demo was made for a GeForce GTX 2xx, so it is told it runs on a GTX 280.
+    # No frame rate limit here: Medusa is fine above 60 and its own
+    # bin/displayArgs.txt decides about vsync.  Validated on this machine on two
+    # different displays, measured with xrandr: HDMI at 1920x1080 60 Hz and
+    # DisplayPort at 3840x2160 239.99 Hz.  The demo presents correctly on both, and
+    # on the 60 Hz panel it reaches 60.0 frames per second with no limiter in
+    # dxvk.conf, which is its own vsync and not the panel.
+    # Caveat kept on purpose: the film timeline follows the frame counter, so scene
+    # durations in wall clock terms change with the frame rate.  That is the demo
+    # owning its pacing, not something this launcher should override.
+    if [ ! -f "$bin/dxvk.conf" ]; then
+        cat > "$bin/dxvk.conf" <<'NV_MEDUSA_DXVKCONF'
+dxgi.customVendorId = 10de
+dxgi.customDeviceId = 05e1
+dxgi.customDeviceDesc = "NVIDIA GeForce GTX 280"
+NV_MEDUSA_DXVKCONF
+        say "  wrote dxvk.conf (GTX 280 identification)"
+    fi
+
+    [ "$missing" -eq 0 ]
+}
+
+first_medusa=$(find_exe Medusa.exe | head -1)
+if [ -n "$first_medusa" ]; then
+    if setup_medusa_runtime "$first_medusa"; then
+        say "  Medusa redist DLLs, DXVK and dxvk.conf are in place next to Medusa.exe"
+    else
+        say "  FAILED: Medusa runtime files were not completed; run.sh medusa may miss DXVK or a redist DLL"
         falliti=$((falliti+1))
     fi
 fi

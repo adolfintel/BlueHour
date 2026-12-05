@@ -19,7 +19,7 @@ Here's a prebuilt binary package that should work on almost all distros: [Downlo
 If you prefer, you can also [build it yourself](docs/quickstart.md).
 
 ## Currently supported demos
-Blue Hour currently supports 18 techdemos. All demos run faithfully with their original graphics, for some demos (marked with a ⭐) we were also able to provide an "Enhanced" version with features such as widescreen, native resolution, unlocked framerates, antialiasing and anisotropic filtering; these features are fully optional.
+Blue Hour currently supports 19 techdemos. All demos run faithfully with their original graphics, for some demos (marked with a ⭐) we were also able to provide an "Enhanced" version with features such as widescreen, native resolution, unlocked framerates, antialiasing and anisotropic filtering; these features are fully optional.
 
 ### GeForce FX era (~2003)
 * Dusk, Dusk Ultra ⭐
@@ -46,6 +46,9 @@ Blue Hour currently supports 18 techdemos. All demos run faithfully with their o
 * Box of Smoke ⭐
 * Cascades
 * Human Head
+
+### GeForce GTX 200 era (~2008)
+* Medusa
 
 More demos will be added in the upcoming weeks.
 
