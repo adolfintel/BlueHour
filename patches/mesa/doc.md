@@ -189,6 +189,17 @@ comparing with our output. The long archaeology lives in `docs/`; the invariant 
  hardware of that era the bound program stayed effective, so the trail-copy pass was
  painted as a flat dark fill and erased the bokeh trails.
 
+* **Relative addressing uses the full NV parameter file** (`nv_to_arb.c`).
+ A vertex program that contains `c[A0.x + N]` can address any of the NV register range
+ `c[0]` to `c[95]`, not only the constants that happen to appear as absolute `c[k]`
+ references. Grace's 4-bone skinning programs use static rows `c[8]` to `c[10]`, but
+ the address register moves the base through matrices written above the static text;
+ limiting the addressed array to the highest absolute constant made those higher
+ matrices read as zero, so some body parts only translated or rotated. The translator
+ now allocates the vertex-program `c[]` view for `c[0]` to `c[95]` whenever relative
+ addressing is used, while keeping the spec's zero result for true out-of-range
+ addresses.
+
 **Negative result kept on purpose** (so it does not have to be rediscovered)
 
 * **Replaying `glVertexAttribPointerNV` requests when `GL_ARRAY_BUFFER` is bound**
@@ -310,6 +321,13 @@ comparing with our output. The long archaeology lives in `docs/`; the invariant 
  program object whose member is null belongs to one of the 24 that still do not parse. The
  ten demos that do run were re-checked in the presentation sweep after this change, because
  they share this parser: 10 su 10 conformi, `SWEEP_PRESENTA=PASSO`.
+* ARB assembly texture instructions now set `sampler_index` to the same texture unit they
+ sample. The generated register-combiner programs name `texture[N]`, but the ARB-to-NIR
+ translator left all sampler references at the default index 0. A fixed-function
+ `GL_CLAMP` saturate mask intended for one unit then applied to a different sampler in the
+ same program, clamping cube directions into [0,1] and choosing the wrong cube face. The
+ lab probes `body_fixed_cube_only` and `cube_diag_two_units` show the failure against the
+ 9800 reference; they pass after this mapping.
 
 ### 2.4 Behaviour knobs
 
@@ -334,6 +352,10 @@ Programs and the translator
 | `MESA_NV_FP_PATCH_INSTR=<gate:old:new>` | off | patch one exact instruction inside a matching ARB or NV fragment program. The gate needle identifies the program, while the old instruction is the real condition: if a user-edited shader no longer contains it, the rule does nothing and the edited program is parsed normally. Box uses this for the stock `advectBFECC_f.cg` BFECC tail, replacing `CMP R0, -R1.x, R0, R2;` with `MOV R0, R2;` |
 | `MESA_NV_FP_FENCE_PROGRAM=<needle[\|needle...]>` | off | mark matching ARB fragment programs so every draw that uses them ends with a flush/fence; used for Box of Smoke's legacy render-to-texture dependencies without replacing the program source |
 | `MESA_NV_TEX1D_FRACT=1` | off | during legacy ARB assembly translation, apply `fract()` to the coordinate of every 1D texture lookup. Box's water normal uses a 1D spline table indexed by the fractional part of volume-unit coordinates; without this step the table lookup locks onto integer blocks and creates the regular square water grid |
+| `MESA_NV_TEXSHADER_LOWER=1` | off | lower `GL_TEXTURE_SHADER_NV` conventional and dependent stages inside generated register-combiner fragment programs: simple 1D/2D/rectangle samples, dot products, dependent 2D samples, cube directions, and cube reflection samples. Conventional 1D/2D/rectangle accesses use the projective coordinate: 1D uses `s/q`, 2D and rectangles use `(s/q,t/q)`, matching the NV_texture_shader program list and the 9800 `tc_2d_q` oracle. Grace uses it; without it `GL_SHADER_CONSISTENT_NV` stays false for chains Mesa cannot reproduce |
+| `MESA_NV_TEXSHADER_LOWER_OPS=<list\|all>` | `all` when lowering is enabled | limits the lowering allow-list to selected operations, for A/B isolation of `DOT_PRODUCT_NV`, `DOT_PRODUCT_TEXTURE_2D_NV`, `DOT_PRODUCT_REFLECT_CUBE_MAP_NV`, cube sampling, or other dependent stages |
+| `MESA_NV_POINT_SIZE_TARGET_SCALE=<W>x<H>:<sx>:<sy>[,...]` | off | scales point sprites for exact declared viewport sizes. NV vertex programs that write `o[PSIZ]` are lowered through a temporary and a hidden env parameter, multiplied by `max(sx,sy)`; zink also rescales point-sprite coordinates by `max/sx` and `max/sy` so the visible shape follows the declared axis factors. Grace enhanced uses it for the main viewport, 512x512 floor reflection, and 256x256 reflection targets |
+| `MESA_NV_TEXSHADER_DOT_DEBUG=1`, `_SWAPXY=1`, `_COORD=<mode>` | off | diagnostic A/B paths inside the dependent texture-shader lowering: print the computed dependent coordinate instead of sampling it, swap `s` and `t`, or apply a fixed coordinate transform |
 | `MESA_NV_PATCH_BITE_FP`, `_TH`, `_FIND` | off | targeted patches of one translated program (the "bite" pass) |
 | `MESA_NV_KILL_FP=<ids>`, `MESA_NV_KILL_VP=<ids>` | off | make the given programs a no-op. `MESA_NV_KILL_FP` now covers programs uploaded through `glProgramStringARB` as well as `glLoadProgramNV`; Box of Smoke was diagnosed through that ARB path |
 | `MESA_NV_SHOW_TEX=<ids>`, `MESA_NV_SHOW_VAR=<ids>` | off | report texture / variable use of the given programs |
@@ -625,7 +647,7 @@ chiama GL, perche avviene a mutex del framebuffer tenuto.
  `grep -a 'MESA-NV'` isolates it; the label name is the knob name in capitals, so
  changing a label means changing the tools that grep it (that has already bitten once).
 
-### 3.2 What can be traced (152 `MESA_NV_TRACE_*` switches)
+### 3.2 What can be traced (154 `MESA_NV_TRACE_*` switches)
 
 Grouped by area; the prefix `MESA_NV_TRACE_` is omitted:
 
@@ -1365,3 +1387,52 @@ fp= cells=`. Dopo la correzione, a parita di sonde, il censimento della stessa c
 `v5=[0 0 0 0]` in 240 righe su 240, e nel braccio di controllo senza la variabile il
  testimone `OVERRIDE-AT-DRAW` non spara per niente. Misura a confronto: 8 testimoni
 `OVERRIDE-AT-DRAW` nella corsa con la variabile, 0 in quella senza.
+
+## Texture shader lowering and the target actually sampled (2026-12-08)
+
+The Grace work found two separate problems in the generated register-combiner
+programs.
+
+1. A generated program can use texture unit 0 for a cube or 2D fetch while the
+   application has several texture targets bound on the same unit.  The old
+   target-priority code preferred the 2D object, then rectangle and other
+   targets, and only looked at the cube object later.  For a texture-shader
+   operation whose result is a cube sample, that was wrong: the program text
+   could be a 2D fetch even when the application enabled `GL_TEXTURE_CUBE_MAP`
+   for that unit.  Grace is the visible case: a cube reflection pass bound a
+   1024 by 1024 DXT3 sky cube to `GL_TEXTURE_CUBE_MAP` and a 256 by 128 Havok
+   logo to `GL_TEXTURE_2D`; the program followed the wrong object and the
+   floor received the logo.
+
+   The generated fetch now has an expected target:
+
+   - texture-shader operations that produce a cube sample request
+     `GL_TEXTURE_CUBE_MAP`;
+   - plain `TEXTUREn` register-combiner inputs first follow the fixed-function
+     enable bits in `ctx->Texture.FixedFuncUnit[unit].Enabled`;
+   - if no enable bit selects a target, the historical bound-target fallback
+     remains.
+
+   The state signature now includes both the expected target and the FF
+   enable bits, so the same register-combiner configuration used once with
+   cube enabled and once with 2D enabled gets different generated programs.
+   Without that, Grace kept reusing the logo program for the cube-enabled
+   pass.
+
+2. The ARB program path was measured as a separate bug: an ARB instruction with
+   `TexSrcUnit` was lowered into a NIR texture instruction with a mismatched
+   sampler index.  Mesa normally has one sampler per texture unit for legacy
+   programs, so this was invisible in most demos.  Grace's generated cube fetch
+   plus register-combiner stage saturate masks exposed it: the wrong sampler
+   object, and therefore the wrong cube face selection and wrong body detail.
+   The fix binds `texture_index` and `sampler_index` to the program instance's
+   texture unit.  Lab probes `body_fixed_cube_only`, `body_arbvp_cube_only`,
+   `cube_diag_face`, `cube_diag_face_unit3`, and `cube_diag_two_units` cover
+   this path.
+
+The lab mode `draw_cube_direct_bound_2d` was also added: on one texture unit a
+cube map is bound to `GL_TEXTURE_CUBE_MAP` and a 2D texture is bound to
+`GL_TEXTURE_2D`, the fixed-function unit is enabled for the cube target, and a
+direct cube texture-shader sample must take the cube object.  Native Mesa and
+Wine pass; the probe is kept in the texture-shader lab so a future target
+priority change cannot silently reintroduce the Grace logo-on-floor result.

@@ -34,6 +34,7 @@ zen_escape() {
 # Chronological GPU families: GeForce FX, GeForce 6800, GeForce 7800, GeForce 8800.
 # The rows are not installed-filtered here; build_rows skips missing executables.
 ORDER=(
+    grace grace-enhanced
     blobby blobby-enhanced
     ogre ogre-enhanced
 

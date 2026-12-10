@@ -11,7 +11,7 @@
      get <file>
      set <file> [--width N] [--height N] [--render-width N] [--render-height N]
                  [--samples N] [--fullscreen true|false]
-                 [--format auto|common|displayargs|cascades|candidate]
+                 [--format auto|common|displayargs|cascades|candidate|grace]
      modes [--list] [--test WxH[@FREQ]] [--set WxH[@FREQ]] [--restore]
 */
 
@@ -33,8 +33,18 @@ enum fmt {
    FMT_CASCADES,
    FMT_CANDIDATE,
    FMT_DEMOPARAMS,
-   FMT_CS
+   FMT_CS,
+   FMT_GRACE
 };
+
+static bool parse_bool(const char *s, bool *out);
+static bool parse_int(const char *s, int *out);
+static bool grace_find_line(const char *text, size_t *offset, size_t *llen,
+                            int *token_count);
+static bool get_grace(const char *path);
+static bool set_grace(char **text, size_t *len,
+                      const char *width, const char *height,
+                      const char *samples, const char *fullscreen);
 
 static bool parse_bool(const char *s, bool *out)
 {
@@ -177,6 +187,13 @@ static enum fmt detect_format(const char *text)
       return FMT_CANDIDATE;
    }
 
+   {
+      size_t grace_offset = 0, grace_len = 0;
+      int grace_tokens = 0;
+      if (grace_find_line(text, &grace_offset, &grace_len, &grace_tokens))
+         return FMT_GRACE;
+   }
+
    p = text;
    while (*p != 0) {
       const char *eol = strchr(p, '\n');
@@ -229,6 +246,7 @@ static const char *fmt_name(enum fmt f)
    case FMT_CANDIDATE: return "candidate";
    case FMT_DEMOPARAMS: return "demoparams";
    case FMT_CS: return "cs";
+   case FMT_GRACE: return "grace";
    case FMT_COMMON: return "common";
    default: return "unknown";
    }
@@ -650,6 +668,8 @@ static int get_cmd(const char *path, enum fmt forced)
       return get_demoparams(path) ? 0 : 1;
    case FMT_CS:
       return get_cs(path) ? 0 : 1;
+   case FMT_GRACE:
+      return get_grace(path) ? 0 : 1;
    case FMT_CANDIDATE:
       return parse_candidate(path) ? 0 : 1;
    case FMT_COMMON:
@@ -805,6 +825,262 @@ static bool edit_line_at(char **text, size_t *len, size_t offset, size_t llen,
       *new_len = strlen(replacement);
 
    free(replacement);
+   return true;
+}
+
+static bool grace_point_scale_string(int width, int height, char *out, size_t out_len)
+{
+   float scale;
+   float scale_512_x, scale_512_y;
+   float scale_256_x, scale_256_y;
+
+   if (out == NULL || out_len == 0 || width <= 0 || height <= 0)
+      return false;
+
+   /* Grace writes bubble point sizes as if the main viewport were the demo's
+    * own 1024x768 mode.  For larger viewports we keep the same physical size
+    * along the smaller axis, then split the main scale back into the square
+    * 512 and 256 reflection targets using the real aspect ratio. */
+   scale = (float) width / 1024.0f;
+   if ((float) height / 768.0f < scale)
+      scale = (float) height / 768.0f;
+
+   scale_512_x = scale * (512.0f / (float) width);
+   scale_512_y = scale * (512.0f / (float) height);
+   scale_256_x = scale * (256.0f / (float) width);
+   scale_256_y = scale * (256.0f / (float) height);
+
+   snprintf(out, out_len,
+            "%dx%d:%.6f:%.6f,"
+            "512x512:%.6f:%.6f,256x256:%.6f:%.6f",
+            width, height, scale, scale,
+            scale_512_x, scale_512_y,
+            scale_256_x, scale_256_y);
+   return true;
+}
+
+static int grace_parse_line_tokens(char *line, char *tokens[], int max,
+                                   bool *fullscreen, int *width, int *height,
+                                   int *samples)
+{
+   char *comment;
+   int n;
+   int w = 0, h = 0, s = 0;
+   bool fs = false;
+
+   if (line == NULL || tokens == NULL || max < 4)
+      return 0;
+
+   comment = strstr(line, "//");
+   if (comment != NULL)
+      *comment = 0;
+
+   n = tokenize(line, tokens, max);
+   if (n < 4)
+      return 0;
+
+   if (!parse_bool(tokens[0], &fs) || !parse_int(tokens[1], &w) ||
+       !parse_int(tokens[2], &h) || !parse_int(tokens[3], &s) ||
+       w <= 0 || h <= 0 || s < 0) {
+      return 0;
+   }
+
+   if (fullscreen != NULL)
+      *fullscreen = fs;
+   if (width != NULL)
+      *width = w;
+   if (height != NULL)
+      *height = h;
+   if (samples != NULL)
+      *samples = s;
+
+   return n;
+}
+
+static bool grace_find_line(const char *text, size_t *offset, size_t *llen,
+                            int *token_count)
+{
+   size_t pos = 0;
+
+   if (text == NULL || offset == NULL || llen == NULL ||
+       token_count == NULL)
+      return false;
+
+   while (*text != 0) {
+      const char *eol = strchr(text, '\n');
+      size_t len = eol == NULL ? strlen(text) : (size_t) (eol - text);
+      char *line;
+      char *tokens[MAX_TOKENS];
+      bool fs;
+      int w, h, s;
+      int n;
+
+      if (len == 0) {
+         if (eol == NULL)
+            break;
+         text = eol + 1;
+         pos += len + 1;
+         continue;
+      }
+
+      line = dup_range(text, len);
+      if (line == NULL)
+         return false;
+
+      n = grace_parse_line_tokens(line, tokens, MAX_TOKENS, &fs, &w, &h, &s);
+      if (n >= 4) {
+         free(line);
+         *offset = pos;
+         *llen = len;
+         *token_count = n;
+         return true;
+      }
+
+      free(line);
+
+      if (eol == NULL)
+         break;
+      text = eol + 1;
+      pos += len + 1;
+   }
+
+   return false;
+}
+
+static bool get_grace(const char *path)
+{
+   char *text = read_file(path, NULL);
+   size_t offset = 0, llen = 0;
+   char *line;
+   char *tokens[MAX_TOKENS];
+   int token_count = 0;
+   bool fullscreen;
+   int width = 0, height = 0, samples = 0;
+   char scale[160];
+
+   if (text == NULL)
+      return false;
+
+   if (!grace_find_line(text, &offset, &llen, &token_count)) {
+      free(text);
+      return false;
+   }
+
+   line = dup_range(text + offset, llen);
+   if (line == NULL) {
+      free(text);
+      return false;
+   }
+
+   if (grace_parse_line_tokens(line, tokens, MAX_TOKENS, &fullscreen, &width,
+                               &height, &samples) < 4) {
+      free(line);
+      free(text);
+      return false;
+   }
+
+   print_pair("fullscreen", fullscreen ? "true" : "false");
+   {
+      char buf[32];
+      snprintf(buf, sizeof(buf), "%d", width);
+      print_pair("width", buf);
+      snprintf(buf, sizeof(buf), "%d", height);
+      print_pair("height", buf);
+      snprintf(buf, sizeof(buf), "%d", samples);
+      print_pair("samples", buf);
+   }
+
+   if (grace_point_scale_string(width, height, scale, sizeof(scale)))
+      print_pair("point_scale", scale);
+
+   free(line);
+   free(text);
+   return true;
+}
+
+static bool set_grace(char **text, size_t *len,
+                      const char *width, const char *height,
+                      const char *samples, const char *fullscreen)
+{
+   size_t offset = 0, llen = 0;
+   char *old_line;
+   char *tokens[MAX_TOKENS];
+   int token_count = 0;
+   bool current_fullscreen;
+   int current_width = 0, current_height = 0, current_samples = 0;
+   char new_width[32], new_height[32], new_samples[32];
+   char replacement[512];
+   int out_width, out_height;
+   const char *out_samples;
+   const char *out_fullscreen;
+   char scale[160];
+
+   if (!grace_find_line(*text, &offset, &llen, &token_count))
+      return false;
+
+   old_line = dup_range(*text + offset, llen);
+   if (old_line == NULL)
+      return false;
+
+   if (grace_parse_line_tokens(old_line, tokens, MAX_TOKENS, &current_fullscreen,
+                               &current_width, &current_height,
+                               &current_samples) < 4) {
+      free(old_line);
+      return false;
+   }
+
+   out_width = width != NULL ? atoi(width) : current_width;
+   out_height = height != NULL ? atoi(height) : current_height;
+   if (out_width <= 0 || out_height <= 0) {
+      free(old_line);
+      return false;
+   }
+
+   if (fullscreen != NULL) {
+      bool b;
+      if (!parse_bool(fullscreen, &b)) {
+         free(old_line);
+         return false;
+      }
+      out_fullscreen = b ? "true" : "false";
+   } else {
+      out_fullscreen = current_fullscreen ? "true" : "false";
+   }
+
+   if (samples != NULL) {
+      int s;
+      if (!parse_int(samples, &s) || s < 0) {
+         free(old_line);
+         return false;
+      }
+      snprintf(new_samples, sizeof(new_samples), "%d", s);
+      out_samples = new_samples;
+   } else {
+      snprintf(new_samples, sizeof(new_samples), "%d", current_samples);
+      out_samples = new_samples;
+   }
+
+   snprintf(new_width, sizeof(new_width), "%d", out_width);
+   snprintf(new_height, sizeof(new_height), "%d", out_height);
+
+   snprintf(replacement, sizeof(replacement), "%s %s %s %s %s",
+            out_fullscreen, new_width, new_height, out_samples,
+            token_count >= 5 ? tokens[4] : "false");
+
+   if (!replace_at(text, len, offset, llen, replacement)) {
+      free(old_line);
+      return false;
+   }
+
+   print_pair("fullscreen", out_fullscreen);
+   print_pair("width", new_width);
+   print_pair("height", new_height);
+   print_pair("samples", out_samples);
+
+   if (grace_point_scale_string(out_width, out_height, scale, sizeof(scale)))
+      print_pair("point_scale", scale);
+
+   free(old_line);
    return true;
 }
 
@@ -1247,6 +1523,9 @@ static bool set_file(const char *path, enum fmt fmt,
       ok = set_cs(&text, &len, width, height, samples, fullscreen,
                   scene_w, scene_h, scene_samples, refl_w, refl_h, refl_samples);
       break;
+   case FMT_GRACE:
+      ok = set_grace(&text, &len, width, height, samples, fullscreen);
+      break;
    case FMT_CASCADES:
    case FMT_COMMON:
    default:
@@ -1297,6 +1576,8 @@ static enum fmt parse_format_name(const char *s)
       return FMT_DEMOPARAMS;
    if (_stricmp(s, "cs") == 0)
       return FMT_CS;
+   if (_stricmp(s, "grace") == 0)
+      return FMT_GRACE;
    return FMT_UNKNOWN;
 }
 
@@ -1540,7 +1821,7 @@ static void usage(void)
       "             [--samples N] [--scene-target WxH[@SAMPLES]]\n"
       "             [--reflection-target WxH[@SAMPLES]]\n"
       "             [--fullscreen true|false]\n"
-      "             [--format auto|common|displayargs|cascades|candidate|demoparams|cs]\n"
+      "             [--format auto|common|displayargs|cascades|candidate|demoparams|cs|grace]\n"
       "  modes [--list] [--test WxH[@FREQ]] [--set WxH[@FREQ]] [--restore]\n");
 }
 
