@@ -112,6 +112,9 @@ die() { echo "ERROR: $*" >&2; exit 1; }
 # The first column is the run.sh key; the third column uses the same GPU and
 # title shown by run_gui.sh.
 DEMOS=(
+  # Wolfman is the GeForce4 Ti techdemo 25. The installer labels it Wolfman, but
+  # the installed folder is Werewolf and the executable is FurViewerGL.exe.
+  "wolfman|FurViewerGL.exe|GeForce4 Ti - Wolfman"
   # Grace is the oldest demo supported here (GeForce4 Ti, 2002): OpenGL plus GLUT and
   # .vxp vertex-program files, no Cg runtime. Its executable is GraceGL.exe, not Grace.exe.
   "grace|GraceGL.exe|GeForce4 Ti - Grace"
@@ -167,6 +170,7 @@ SUPPORTED_INSTALLERS=(
   "c223ba2953f8c3249d0aa0a52ea4d7c36a4ee2ea25afd7be9a12a20bead7f676|18437579|geoforms|GeoForms (GeForce 7800 GTX)"
   "bb28a30e9e79734c3ff0cea2e4fee77e0be3622d4139ac8e90e67b189c2cc3d8|106823847|humanhead|Human Head (GeForce 8800 Ultra)"
   "632d51c7a79c573536b093d1fa5f5693328145c981bdeda6210d3a1fcafb4f39|244975325|medusa|Medusa (GeForce GTX 200)"
+  "9dc66690ff589815c05fd73d3a839dc88a9ad801428a902d4bfa50f6bbf2c035|31026533|wolfman|Wolfman (GeForce4 Ti)"
   "28299164e452a41e2d9e2b5c3e6968bd62955c3750c61628d1de4d333f831983|22458833|grace|Grace (GeForce4 Ti)"
 )
 

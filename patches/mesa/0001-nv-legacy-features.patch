@@ -7871,10 +7871,10 @@ index 5822d53..587ccc1 100644
     struct gl_perf_monitor_state PerfMonitor;
 diff --git a/src/mesa/main/nv_combiners.c b/src/mesa/main/nv_combiners.c
 new file mode 100644
-index 0000000..62026f0
+index 0000000..2bd012f
 --- /dev/null
 +++ b/src/mesa/main/nv_combiners.c
-@@ -0,0 +1,2918 @@
+@@ -0,0 +1,3119 @@
 +/*
 + * GL_NV_register_combiners: implementation by generating a fragment program.
 + *
@@ -7929,6 +7929,7 @@ index 0000000..62026f0
 +#include "util/format/u_format.h"
 +
 +#include <limits.h>
++#include <math.h>
 +#include <stdarg.h>
 +#include <stdio.h>
 +#include <stdlib.h>
@@ -7953,7 +7954,18 @@ index 0000000..62026f0
 +  * CONSTANT_COLOR0/1, 2+2*stage and 3+2*stage = the stage's CONSTANT_COLOR0/1
 +  * (NV_register_combiners2).
 +  */
-+#define NV_COMB_MAX_PARAMS (2 + 2 * NV_MAX_GENERAL_COMBINERS)
++/* Combiner constants travel in slots 0..17.  When the program reads the FOG
++ * register it also needs the fog state as parameters, because the register must
++ * contain the fog FACTOR (NV_register_combiners), not the fog coordinate that the
++ * fixed-function fog lowering would consume.  Those values live after the
++ * per-stage constants so that existing combiner programs keep the same slots.
++ */
++#define NV_COMB_FOG_BASE (2 + 2 * NV_MAX_GENERAL_COMBINERS)
++#define NV_COMB_FOG_COLOR_SLOT NV_COMB_FOG_BASE
++#define NV_COMB_FOG_SCALE_SLOT (NV_COMB_FOG_BASE + 1)
++#define NV_COMB_FOG_BIAS_SLOT (NV_COMB_FOG_BASE + 2)
++#define NV_COMB_MAX_PARAMS (NV_COMB_FOG_BASE + 3)
++#define NV_COMB_LOG2E 1.4426950408889634f
 +
 + /** The constant colours travel in the fragment programs environment
 +  * parameters (program.env[]): that is the mechanism by which Mesa really reloads
@@ -7995,6 +8007,7 @@ index 0000000..62026f0
 +   bool param_used[NV_COMB_MAX_PARAMS];
 +
 +   bool need_fog;
++   bool shadow_used;
 +   uint64_t sig;
 +};
 +
@@ -8072,12 +8085,63 @@ index 0000000..62026f0
 +
 +/** Current value of the constant colour of a slot. */
 +static const GLfloat *
-+comb_param_value(const struct gl_nv_combiner *c, int stages, unsigned slot)
++comb_fog_value(struct gl_context *ctx, unsigned slot)
++{
++   static GLfloat value[3][4];
++   const int i = (int) slot - NV_COMB_FOG_COLOR_SLOT;
++   const struct gl_fog_attrib *f = &ctx->Fog;
++   const GLfloat end = f->End;
++   const GLfloat start = f->Start;
++   const GLfloat denom = end - start;
++
++   if (i < 0 || i >= 3)
++      return value[0];
++
++   if (i == 0) {
++      for (int k = 0; k < 4; k++)
++         value[i][k] = f->Color[k];
++      return value[i];
++   }
++
++   if (f->Mode == GL_LINEAR) {
++      if (i == 1) {
++         value[i][0] = value[i][1] = value[i][2] = value[i][3] =
++            fabsf(denom) > 1e-6f ? -1.0f / denom : 0.0f;
++      } else {
++         value[i][0] = value[i][1] = value[i][2] = value[i][3] =
++            fabsf(denom) > 1e-6f ? end / denom : 1.0f;
++      }
++      return value[i];
++   }
++
++   if (i == 1) {
++      GLfloat scale = 0.0f;
++
++      if (f->Mode == GL_EXP) {
++         scale = -f->Density * NV_COMB_LOG2E;
++      } else if (f->Mode == GL_EXP2) {
++         scale = -f->Density * f->Density * NV_COMB_LOG2E;
++      }
++      value[i][0] = value[i][1] = value[i][2] = value[i][3] = scale;
++   } else {
++      value[i][0] = value[i][1] = value[i][2] = value[i][3] = 0.0f;
++   }
++
++   return value[i];
++}
++
++
++static const GLfloat *
++comb_param_value(struct gl_context *ctx, const struct gl_nv_combiner *c,
++                 int stages, unsigned slot)
 +{
 +   /* Only diagnostics: MESA_NV_COMB_FORCEWHITE=1 forces (1,1,1,1). */
 +   static GLfloat forced[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
 +   if (getenv("MESA_NV_COMB_FORCEWHITE"))
 +      return forced;
++
++   if (slot >= NV_COMB_FOG_BASE)
++      return comb_fog_value(ctx, slot);
 +
 +   if (slot < 2)
 +      return c->ConstantColor[slot];
@@ -8130,36 +8194,60 @@ index 0000000..62026f0
 +      return false;   /* diagnostics only: does not write the values */
 +
 +   for (unsigned j = 0; j < plist->NumParameters; j++) {
-+      unsigned slot;
++      unsigned slot = 0;
++      unsigned idx = 0;
++      bool env_bind = false;
++      const struct gl_program_parameter *par = &plist->Parameters[j];
 +
-+      /* The ARB parser names a state variable after the state it references:
-+       * "state.env[E]" for program.env[E] (and "state.local[N]" for
-+       * program.local[N], a form that stays accepted).
++      /* The generated combiner programs use PARAM ... = program.env[E].  Mesa's
++       * ARB parser does not always give such parameters a readable state name:
++       * what identifies them reliably is the state reference itself.  Read the
++       * state token first, and keep the old string form as a fallback.
 +       */
-+      if (!plist->Parameters[j].Name)
-+         continue;
++      if (par->Type == PROGRAM_STATE_VAR) {
++         const gl_state_index16 *st = par->StateIndexes;
 +
-+      unsigned idx;
-+
-+      if (sscanf(plist->Parameters[j].Name, "state.env[%u]", &idx) == 1) {
-+         if (idx < NV_COMB_ENV_BASE || idx >= NV_COMB_ENV_BASE + NV_COMB_MAX_PARAMS)
++         if (st && (st[0] == STATE_FRAGMENT_PROGRAM_ENV ||
++                    st[0] == STATE_VERTEX_PROGRAM_ENV)) {
++            idx = st[1];
++            if (idx != st[2] ||
++                idx < NV_COMB_ENV_BASE ||
++                idx >= NV_COMB_ENV_BASE + NV_COMB_MAX_PARAMS)
++               continue;
++            slot = idx - NV_COMB_ENV_BASE;
++            env_bind = true;
++         } else if (st[0] == STATE_FRAGMENT_PROGRAM_LOCAL ||
++                    st[0] == STATE_VERTEX_PROGRAM_LOCAL) {
++            idx = st[1];
++            if (idx != st[2] || idx >= NV_COMB_MAX_PARAMS)
++               continue;
++            slot = idx;
++         } else {
 +            continue;
-+         slot = idx - NV_COMB_ENV_BASE;
-+      } else if (sscanf(plist->Parameters[j].Name, "state.local[%u]", &idx) == 1 ||
-+                 sscanf(plist->Parameters[j].Name, "program.local[%u]", &idx) == 1) {
-+         slot = idx;
-+         if (slot >= NV_COMB_MAX_PARAMS)
++         }
++      } else if (par->Name) {
++         if (sscanf(par->Name, "state.env[%u]", &idx) == 1) {
++            if (idx < NV_COMB_ENV_BASE || idx >= NV_COMB_ENV_BASE + NV_COMB_MAX_PARAMS)
++               continue;
++            slot = idx - NV_COMB_ENV_BASE;
++            env_bind = true;
++         } else if (sscanf(par->Name, "state.local[%u]", &idx) == 1 ||
++                    sscanf(par->Name, "program.local[%u]", &idx) == 1) {
++            if (idx >= NV_COMB_MAX_PARAMS)
++               continue;
++            slot = idx;
++         } else {
 +            continue;
++         }
 +      } else {
 +         continue;
 +      }
 +
-+      const GLfloat *v = comb_param_value(c, stages, slot);
++      const GLfloat *v = comb_param_value(ctx, c, stages, slot);
 +      gl_constant_value *dst =
-+         plist->ParameterValues + plist->Parameters[j].ValueOffset;
-+      GLfloat *env = idx >= NV_COMB_ENV_BASE &&
-+                     plist->Parameters[j].Name &&
-+                     !strncmp(plist->Parameters[j].Name, "state.env", 9)
++         plist->ParameterValues + par->ValueOffset;
++      GLfloat *env = env_bind && idx >= NV_COMB_ENV_BASE &&
++                     idx < NV_COMB_ENV_BASE + NV_COMB_MAX_PARAMS
 +                     ? ctx->FragmentProgram.Parameters[idx] : NULL;
 +      bool this_changed = false;
 +
@@ -8716,19 +8804,38 @@ index 0000000..62026f0
 +   return comb_tex_object(g, unit) != NULL;
 +}
 +
++static bool
++comb_tex_shadow_sampler(struct gl_texture_object *t)
++{
++   if (!t)
++      return false;
++   if (t->Sampler.Attrib.CompareMode != GL_COMPARE_REF_TO_TEXTURE)
++      return false;
++
++   const struct gl_texture_image *img = _mesa_base_tex_image(t);
++   if (!img)
++      return false;
++   const GLenum base = img->_BaseFormat;
++   return base == GL_DEPTH_COMPONENT ||
++          base == GL_DEPTH_STENCIL ||
++          base == GL_DEPTH_STENCIL_EXT;
++}
++
 +static const char *
 +comb_tex_target_object(struct gl_texture_object *t)
 +{
 +   if (t) {
++      const bool shadow = comb_tex_shadow_sampler(t);
++
 +      switch (t->Target) {
 +      case GL_TEXTURE_1D:
 +         return "1D";
 +      case GL_TEXTURE_2D:
-+         return "2D";
++         return shadow ? "SHADOW2D" : "2D";
 +      case GL_TEXTURE_3D:
 +         return "3D";
 +      case GL_TEXTURE_CUBE_MAP:
-+         return "CUBE";
++         return shadow ? "SHADOWCUBE" : "CUBE";
 +      case GL_TEXTURE_RECTANGLE:
 +         return "RECT";
 +      case GL_TEXTURE_2D_ARRAY:
@@ -8766,7 +8873,14 @@ index 0000000..62026f0
 +      comb_emit(g, "MOV %s.xyz, { 0, 0, 0, 0 };\n", g->tex[unit].name);
 +      break;
 +   case GL_DEPTH_COMPONENT:
-+      if (t->Sampler.Attrib.CompareMode != GL_COMPARE_REF_TO_TEXTURE) {
++      if (t->Sampler.Attrib.CompareMode == GL_COMPARE_REF_TO_TEXTURE) {
++         /* SGIX_shadow/ARB depth-compare returns the test result in the red
++          * component (LUMINANCE-style: (Lt,0,0,1) for a shadow sampler).
++          * NV_register_combiners reads the depth texture as a grey value, so
++          * broadcast the comparison to all four components.
++          */
++         comb_emit(g, "MOV %s, %s.xxxx;\n", g->tex[unit].name, g->tex[unit].name);
++      } else {
 +         comb_emit(g, "MOV %s.w, %s.x;\n", g->tex[unit].name, g->tex[unit].name);
 +         comb_emit(g, "MOV %s.xyz, { 0, 0, 0, 0 };\n", g->tex[unit].name);
 +      }
@@ -8908,12 +9022,20 @@ index 0000000..62026f0
 +            if (divide_components > 1)
 +               comb_emit(g, "MUL %s.y, %s.y, %s;\n", g->tex[unit].name,
 +                         g->tex[unit].name, recip.name);
++            if (divide_components > 2)
++               comb_emit(g, "MUL %s.z, %s.z, %s;\n", g->tex[unit].name,
++                         g->tex[unit].name, recip.name);
 +            comb_temp_free(g, &recip);
 +         }
 +      }
 +
-+      comb_emit(g, "TEX %s, %s, texture[%u], %s;\n", g->tex[unit].name,
-+                g->tex[unit].name, unit, comb_tex_target_object(t));
++      {
++         const char *tgt = comb_tex_target_object(t);
++         if (strncmp(tgt, "SHADOW", 6) == 0)
++            g->shadow_used = true;
++         comb_emit(g, "TEX %s, %s, texture[%u], %s;\n", g->tex[unit].name,
++                   g->tex[unit].name, unit, tgt);
++      }
 +      comb_tex_fixup_object(g, unit, t);
 +   } else {
 +      comb_emit(g, "MOV %s, fragment.color;\n", g->tex[unit].name);
@@ -8957,6 +9079,9 @@ index 0000000..62026f0
 +      case GL_TEXTURE_CUBE_MAP:
 +      case GL_TEXTURE_RECTANGLE_NV:
 +         expected = g->ctx->NV.TexShader[unit].Operation;
++         break;
++      case GL_DOT_PRODUCT_TEXTURE_1D_NV:
++         expected = GL_TEXTURE_1D;
 +         break;
 +      case GL_DOT_PRODUCT_TEXTURE_2D_NV:
 +         expected = GL_TEXTURE_2D;
@@ -9176,7 +9301,7 @@ index 0000000..62026f0
 +      return;
 +
 +   case GL_TEXTURE_2D:
-+      comb_fetch_tex_unit_target_q(g, unit, GL_TEXTURE_2D, 2);
++      comb_fetch_tex_unit_target_q(g, unit, GL_TEXTURE_2D, 3);
 +      return;
 +
 +   case GL_TEXTURE_CUBE_MAP:
@@ -9198,6 +9323,22 @@ index 0000000..62026f0
 +      else
 +         comb_fetch_tex_unit(g, unit);
 +      return;
++
++   case GL_DOT_PRODUCT_TEXTURE_1D_NV: {
++      if (!comb_texshader_dot(g, unit)) {
++         comb_fetch_tex_unit(g, unit);
++         return;
++      }
++      struct comb_reg coord;
++      if (!comb_temp_alloc(g, &coord)) {
++         comb_fetch_tex_unit(g, unit);
++         return;
++      }
++      comb_emit(g, "MOV %s, { 0, 0, 0, 1 };\n", coord.name);
++      comb_emit(g, "MOV %s.x, %s.x;\n", coord.name, g->tsdot[unit].name);
++      comb_texshader_sample_coords(g, unit, coord.name, "1D");
++      return;
++   }
 +
 +   case GL_DOT_PRODUCT_TEXTURE_2D_NV: {
 +      if (unit == 0 || !comb_texshader_dot(g, unit) ||
@@ -9470,12 +9611,58 @@ index 0000000..62026f0
 +   }
 +
 +   if (g->fog.name[0]) {
-+      const GLfloat *fz = g->ctx->Fog.Color;
++      struct comb_reg tmp;
 +
-+      comb_emit(g, "MOV %s, { %g, %g, %g, 1 };\n", g->fog.name,
-+                (double) fz[0], (double) fz[1], (double) fz[2]);
-+      if (g->ctx->Fog.Enabled)
-+         comb_emit(g, "MOV %s.w, fragment.fogcoord.x;\n", g->fog.name);
++      comb_emit(g, "MOV %s, state.fog.color;\n", g->fog.name);
++
++      if (g->ctx->Fog.Enabled &&
++                 (g->ctx->Fog.Mode == GL_LINEAR || g->ctx->Fog.Mode == GL_EXP ||
++                  g->ctx->Fog.Mode == GL_EXP2)) {
++         struct comb_reg bias;
++         bool have_bias = false;
++
++         if (comb_temp_alloc(g, &tmp)) {
++            if (g->ctx->Fog.Mode == GL_LINEAR) {
++               if (comb_temp_alloc(g, &bias)) {
++                  have_bias = true;
++                  comb_emit(g, "MUL %s, state.fog.params.zzzz, state.fog.params.wwww;\n", bias.name);
++               } else {
++                  bias = tmp;
++               }
++               if (have_bias) {
++                  comb_emit(g, "MAD %s, fragment.fogcoord.x, -state.fog.params.w, %s.x;\n",
++                            tmp.name, bias.name);
++               } else {
++                  comb_emit(g, "MAD %s, fragment.fogcoord.x, state.fog.params.wwww, { 0, 0, 0, 0 };\n",
++                            tmp.name);
++               }
++            } else if (g->ctx->Fog.Mode == GL_EXP) {
++               comb_emit(g, "MUL %s, fragment.fogcoord.x, state.fog.params.xxxx;\n", tmp.name);
++               comb_emit(g, "MUL %s, %s, { 1.4426950408889634, 1.4426950408889634, 1.4426950408889634, 1.4426950408889634 };\n",
++                         tmp.name, tmp.name);
++               comb_emit(g, "EX2_SAT %s, -%s.x;\n", tmp.name, tmp.name);
++               comb_emit(g, "MOV %s, %s.zzzz;\n", tmp.name, tmp.name);
++            } else {
++               comb_emit(g, "MUL %s, fragment.fogcoord.x, fragment.fogcoord.x;\n",
++                         tmp.name);
++               comb_emit(g, "MUL %s, %s, state.fog.params.xxxx;\n", tmp.name, tmp.name);
++               comb_emit(g, "MUL %s, %s, { 1.4426950408889634, 1.4426950408889634, 1.4426950408889634, 1.4426950408889634 };\n",
++                         tmp.name, tmp.name);
++               comb_emit(g, "EX2_SAT %s, -%s.x;\n", tmp.name, tmp.name);
++               comb_emit(g, "MOV %s, %s.zzzz;\n", tmp.name, tmp.name);
++            }
++
++            if (have_bias)
++               comb_temp_free(g, &bias);
++
++            comb_emit(g, "MAX %s, %s, { 0, 0, 0, 0 };\n", tmp.name, tmp.name);
++            comb_emit(g, "MIN %s, %s, { 1, 1, 1, 1 };\n", tmp.name, tmp.name);
++            comb_emit(g, "MOV %s.w, %s.x;\n", g->fog.name, tmp.name);
++            comb_temp_free(g, &tmp);
++         }
++      } else {
++         comb_emit(g, "MOV %s.w, { 1, 1, 1, 1 };\n", g->fog.name);
++      }
 +   }
 +
 +   /* Register set of COMBINER0_NV: table NV_register_combiners.1. */
@@ -9855,8 +10042,8 @@ index 0000000..62026f0
 +
 +   if (in->Source == GL_FOG) {
 +      h = comb_sig_mix(h, (unsigned) g->ctx->Fog.Enabled);
-+      for (int i = 0; i < 4; i++)
-+         h = comb_sig_mix(h, (uint64_t) (g->ctx->Fog.Color[i] * 65536.0f));
++      h = comb_sig_mix(h, (unsigned) g->ctx->Fog.Mode);
++      h = comb_sig_mix(h, (unsigned) g->ctx->Fog.FogCoordinateSource);
 +   }
 +
 +   if (in->Source >= GL_TEXTURE0 && in->Source < GL_TEXTURE0 + MAX_TEXTURE_UNITS) {
@@ -9880,6 +10067,7 @@ index 0000000..62026f0
 +      }
 +
 +      h = comb_sig_mix(h, (unsigned) t->Sampler.Attrib.CompareMode);
++      h = comb_sig_mix(h, (unsigned) t->Sampler.Attrib.CompareFunc);
 +   }
 +
 +   return h;
@@ -9997,6 +10185,9 @@ index 0000000..62026f0
 +      return NULL;
 +
 +   off += snprintf(text + off, cap - off, "!!ARBfp1.0\n");
++   if (g->shadow_used)
++      off += snprintf(text + off, cap - off,
++                      "OPTION ARB_fragment_program_shadow;\n");
 +
 +   for (unsigned i = 0; i < NV_COMB_MAX_PARAMS; i++) {
 +      if (g->param_used[i])
@@ -10084,15 +10275,25 @@ index 0000000..62026f0
 +           (double) c->ConstantColor[0][2], (double) c->ConstantColor[0][3],
 +           (double) c->ConstantColor[1][0], (double) c->ConstantColor[1][1],
 +           (double) c->ConstantColor[1][2], (double) c->ConstantColor[1][3]);
++   fprintf(stderr, "  fog en=%d mode=%#x dist=%#x src=%#x start=%g end=%g color=(%g %g %g %g)\n",
++           (int) ctx->Fog.Enabled, (unsigned) ctx->Fog.Mode,
++           (unsigned) ctx->Fog.FogDistanceMode,
++           (unsigned) ctx->Fog.FogCoordinateSource,
++           (double) ctx->Fog.Start, (double) ctx->Fog.End,
++           (double) ctx->Fog.Color[0], (double) ctx->Fog.Color[1],
++           (double) ctx->Fog.Color[2], (double) ctx->Fog.Color[3]);
 +
 +   for (unsigned u = 0; u < MAX_TEXTURE_IMAGE_UNITS; u++) {
 +      const struct gl_texture_object *t = ctx->Texture.Unit[u]._Current;
 +
 +      if (!t) {
-+         t = ctx->Texture.Unit[u].CurrentTex[GL_TEXTURE_2D];
-+         if ((!t || !t->Name) &&
++         int idx2d = _mesa_tex_target_to_index(ctx, GL_TEXTURE_2D);
++         int idxcube = _mesa_tex_target_to_index(ctx, GL_TEXTURE_CUBE_MAP);
++         if (idx2d >= 0)
++            t = ctx->Texture.Unit[u].CurrentTex[idx2d];
++         if ((!t || !t->Name) && idxcube >= 0 &&
 +             ctx->NV.TexShader[u].Operation == GL_TEXTURE_CUBE_MAP)
-+            t = ctx->Texture.Unit[u].CurrentTex[GL_TEXTURE_CUBE_MAP];
++            t = ctx->Texture.Unit[u].CurrentTex[idxcube];
 +      }
 +
 +      fprintf(stderr, "  ts%u op=%#x prev=%#x map=%#x tex=%u fmt=%#x internal=%#x\n",
@@ -19094,10 +19295,10 @@ index 0000000..2d87890
 +#endif /* NV_SCALAR_SAMPLER_H */
 diff --git a/src/mesa/main/nv_texture_shader.c b/src/mesa/main/nv_texture_shader.c
 new file mode 100644
-index 0000000..983c049
+index 0000000..56e29c5
 --- /dev/null
 +++ b/src/mesa/main/nv_texture_shader.c
-@@ -0,0 +1,437 @@
+@@ -0,0 +1,440 @@
 +/*
 + * GL_NV_texture_shader application state.
 + *
@@ -19156,6 +19357,7 @@ index 0000000..983c049
 +{
 +   switch (op) {
 +   case GL_DOT_PRODUCT_NV:
++   case GL_DOT_PRODUCT_TEXTURE_1D_NV:
 +   case GL_DOT_PRODUCT_TEXTURE_2D_NV:
 +   case GL_DOT_PRODUCT_TEXTURE_RECTANGLE_NV:
 +   case GL_DOT_PRODUCT_TEXTURE_CUBE_MAP_NV:
@@ -19268,6 +19470,7 @@ index 0000000..983c049
 +   /* Target dependencies from table 3.B. */
 +   switch (op) {
 +   case GL_TEXTURE_1D:
++   case GL_DOT_PRODUCT_TEXTURE_1D_NV:
 +      if (!nv_texshader_target_consistent(ctx, unit, GL_TEXTURE_1D))
 +         return GL_FALSE;
 +      break;
@@ -19427,6 +19630,7 @@ index 0000000..983c049
 +      { GL_TEXTURE_RECTANGLE_NV, "TEXTURE_RECTANGLE_NV" },
 +      { GL_ZERO, "ZERO" },
 +      { GL_DOT_PRODUCT_NV, "DOT_PRODUCT_NV" },
++      { GL_DOT_PRODUCT_TEXTURE_1D_NV, "DOT_PRODUCT_TEXTURE_1D_NV" },
 +      { GL_DOT_PRODUCT_TEXTURE_2D_NV, "DOT_PRODUCT_TEXTURE_2D_NV" },
 +      { GL_DOT_PRODUCT_TEXTURE_RECTANGLE_NV, "DOT_PRODUCT_TEXTURE_RECTANGLE_NV" },
 +      { GL_DOT_PRODUCT_TEXTURE_CUBE_MAP_NV, "DOT_PRODUCT_TEXTURE_CUBE_MAP_NV" },
@@ -21116,7 +21320,7 @@ index 598b543..19b0550 100644
        const struct gl_texture_unit *texUnit = _mesa_get_tex_unit(ctx, texunit);
  
 diff --git a/src/mesa/main/teximage.c b/src/mesa/main/teximage.c
-index 79f5998..5820e61 100644
+index 79f5998..e2f9218 100644
 --- a/src/mesa/main/teximage.c
 +++ b/src/mesa/main/teximage.c
 @@ -30,6 +30,8 @@
@@ -21895,7 +22099,13 @@ index 79f5998..5820e61 100644
     copyteximage_err(ctx, 2, target, level, internalFormat,
                      x, y, width, height, border);
  }
-@@ -4817,13 +5433,17 @@ _mesa_CopyTexSubImage2D(GLenum target, GLint level,
+@@ -4811,19 +5427,22 @@ _mesa_CopyTexSubImage1D(GLenum target, GLint level,
+                               x, y, width, 1, self);
+ }
+ 
+-
+ void GLAPIENTRY
+ _mesa_CopyTexSubImage2D(GLenum target, GLint level,
                          GLint xoffset, GLint yoffset,
                          GLint x, GLint y, GLsizei width, GLsizei height)
  {
@@ -21916,7 +22126,7 @@ index 79f5998..5820e61 100644
     if (!legal_texsubimage_target(ctx, 2, target, false)) {
        _mesa_error(ctx, GL_INVALID_ENUM, "%s(invalid target %s)", self,
                    _mesa_enum_to_string(target));
-@@ -5765,6 +6385,49 @@ _mesa_CompressedTexImage2D(GLenum target, GLint level,
+@@ -5765,6 +6384,49 @@ _mesa_CompressedTexImage2D(GLenum target, GLint level,
     GET_CURRENT_CONTEXT(ctx);
     teximage_err(ctx, GL_TRUE, 2, target, level, internalFormat,
                  width, height, 1, border, GL_NONE, GL_NONE, imageSize, data);
@@ -21966,7 +22176,7 @@ index 79f5998..5820e61 100644
  }
  
  
-@@ -5806,6 +6469,522 @@ _mesa_CompressedMultiTexImage2DEXT(GLenum texunit, GLenum target, GLint level,
+@@ -5806,6 +6468,522 @@ _mesa_CompressedMultiTexImage2DEXT(GLenum texunit, GLenum target, GLint level,
  }
  
  
@@ -22489,7 +22699,7 @@ index 79f5998..5820e61 100644
  void GLAPIENTRY
  _mesa_CompressedTexImage3D(GLenum target, GLint level,
                                GLenum internalFormat, GLsizei width,
-@@ -5813,8 +6992,14 @@ _mesa_CompressedTexImage3D(GLenum target, GLint level,
+@@ -5813,8 +6991,14 @@ _mesa_CompressedTexImage3D(GLenum target, GLint level,
                                GLsizei imageSize, const GLvoid *data)
  {
     GET_CURRENT_CONTEXT(ctx);
@@ -22505,7 +22715,7 @@ index 79f5998..5820e61 100644
  }
  
  
-@@ -5910,10 +7095,21 @@ compressed_texture_sub_image(struct gl_context *ctx, GLuint dims,
+@@ -5910,10 +7094,21 @@ compressed_texture_sub_image(struct gl_context *ctx, GLuint dims,
     _mesa_lock_texture(ctx, texObj);
     {
        if (width > 0 && height > 0 && depth > 0) {
@@ -22528,7 +22738,7 @@ index 79f5998..5820e61 100644
  
           check_gen_mipmap(ctx, target, texObj, level);
  
-@@ -6681,7 +7877,6 @@ _mesa_TexBuffer(GLenum target, GLenum internalFormat, GLuint buffer)
+@@ -6681,7 +7876,6 @@ _mesa_TexBuffer(GLenum target, GLenum internalFormat, GLuint buffer)
     struct gl_buffer_object *bufObj;
  
     GET_CURRENT_CONTEXT(ctx);
@@ -22748,7 +22958,7 @@ index e3d6931..867c407 100644
  
  
 diff --git a/src/mesa/main/texparam.c b/src/mesa/main/texparam.c
-index f87fd5e..e99ddb3 100644
+index f87fd5e..ce2f37c 100644
 --- a/src/mesa/main/texparam.c
 +++ b/src/mesa/main/texparam.c
 @@ -30,6 +30,7 @@
@@ -22767,10 +22977,30 @@ index f87fd5e..e99ddb3 100644
  #include "main/state.h"
  #include "main/texcompress.h"
  #include "main/texobj.h"
-@@ -260,10 +262,44 @@ is_valid_texture_tiling(struct gl_context *ctx, GLenum tiling)
+@@ -260,10 +262,64 @@ is_valid_texture_tiling(struct gl_context *ctx, GLenum tiling)
     }
  }
  
++
++/**
++ * MESA_NV_TEX_SGIX_SHADOW: accept the old GL_SGIX_shadow pname spelling and map
++ * it onto the ARB depth-compare state that the sampler backend already uses.
++ * Wolfman calls these pnames on its depth shadow texture; without the mapping,
++ * the call raises GL_INVALID_ENUM and the shadow compare mode never reaches the
++ * sampler.
++ */
++static bool
++nv_sgix_shadow_active(void)
++{
++   static int cached = -1;
++
++   if (cached < 0) {
++      const char *e = getenv("MESA_NV_TEX_SGIX_SHADOW");
++      cached = (e == NULL || (e[0] != '0' && e[0] != 'o' && e[0] != 'O')) ? 1 : 0;
++   }
++   return cached;
++}
++
 +
  /**
   * Set an integer-valued texture parameter
@@ -22812,7 +23042,7 @@ index f87fd5e..e99ddb3 100644
  static GLboolean
  set_tex_parameteri(struct gl_context *ctx,
                     struct gl_texture_object *texObj,
-@@ -285,19 +321,20 @@ set_tex_parameteri(struct gl_context *ctx,
+@@ -285,19 +341,20 @@ set_tex_parameteri(struct gl_context *ctx,
     }
  
     switch (pname) {
@@ -22839,7 +23069,7 @@ index f87fd5e..e99ddb3 100644
           _mesa_lower_gl_clamp(ctx, &texObj->Sampler);
           return GL_TRUE;
        case GL_NEAREST_MIPMAP_NEAREST:
-@@ -307,9 +344,9 @@ set_tex_parameteri(struct gl_context *ctx,
+@@ -307,9 +364,9 @@ set_tex_parameteri(struct gl_context *ctx,
           if (texObj->Target != GL_TEXTURE_RECTANGLE_NV &&
               texObj->Target != GL_TEXTURE_EXTERNAL_OES) {
              flush(ctx);
@@ -22852,7 +23082,7 @@ index f87fd5e..e99ddb3 100644
              _mesa_lower_gl_clamp(ctx, &texObj->Sampler);
              return GL_TRUE;
           }
-@@ -318,6 +355,7 @@ set_tex_parameteri(struct gl_context *ctx,
+@@ -318,6 +375,7 @@ set_tex_parameteri(struct gl_context *ctx,
           goto invalid_param;
        }
        return GL_FALSE;
@@ -22860,7 +23090,7 @@ index f87fd5e..e99ddb3 100644
  
     case GL_TEXTURE_MAG_FILTER:
        if (!_mesa_target_allows_setting_sampler_parameters(texObj->Target))
-@@ -469,6 +507,24 @@ set_tex_parameteri(struct gl_context *ctx,
+@@ -469,6 +527,24 @@ set_tex_parameteri(struct gl_context *ctx,
        if (texObj->Attrib.GenerateMipmap != params[0]) {
           /* no flush() */
           texObj->Attrib.GenerateMipmap = params[0] ? GL_TRUE : GL_FALSE;
@@ -22885,7 +23115,54 @@ index f87fd5e..e99ddb3 100644
           return GL_TRUE;
        }
        return GL_FALSE;
-@@ -1045,12 +1101,74 @@ _mesa_texture_parameterf(struct gl_context *ctx,
+@@ -524,6 +600,46 @@ set_tex_parameteri(struct gl_context *ctx,
+       }
+       goto invalid_pname;
+ 
++   case GL_TEXTURE_COMPARE_SGIX:
++      if (nv_sgix_shadow_active()) {
++         GLenum mode = params[0] ? GL_COMPARE_R_TO_TEXTURE_ARB : GL_NONE;
++
++         if (!_mesa_target_allows_setting_sampler_parameters(texObj->Target))
++            goto invalid_dsa;
++
++         if (texObj->Sampler.Attrib.CompareMode == mode)
++            return GL_FALSE;
++
++         flush(ctx);
++         texObj->Sampler.Attrib.CompareMode = mode;
++         return GL_TRUE;
++      }
++      goto invalid_pname;
++
++   case GL_TEXTURE_COMPARE_OPERATOR_SGIX:
++      if (nv_sgix_shadow_active()) {
++         GLenum func;
++
++         if (params[0] == GL_TEXTURE_LEQUAL_R_SGIX)
++            func = GL_LEQUAL;
++         else if (params[0] == GL_TEXTURE_GEQUAL_R_SGIX)
++            func = GL_GEQUAL;
++         else
++            goto invalid_param;
++
++         if (!_mesa_target_allows_setting_sampler_parameters(texObj->Target))
++            goto invalid_dsa;
++
++         if (texObj->Sampler.Attrib.CompareFunc == func)
++            return GL_FALSE;
++
++         flush(ctx);
++         texObj->Sampler.Attrib.CompareFunc = func;
++         texObj->Sampler.Attrib.state.compare_func = func_to_gallium(func);
++         return GL_TRUE;
++      }
++      goto invalid_pname;
++
+    case GL_DEPTH_TEXTURE_MODE_ARB:
+       /* GL_DEPTH_TEXTURE_MODE_ARB is removed in core-profile and it has never
+        * existed in OpenGL ES.
+@@ -1045,12 +1161,74 @@ _mesa_texture_parameterf(struct gl_context *ctx,
  }
  
  
@@ -22960,7 +23237,7 @@ index f87fd5e..e99ddb3 100644
     switch (pname) {
     case GL_TEXTURE_MIN_FILTER:
     case GL_TEXTURE_MAG_FILTER:
-@@ -1121,6 +1239,157 @@ _mesa_texture_parameteri(struct gl_context *ctx,
+@@ -1121,6 +1299,157 @@ _mesa_texture_parameteri(struct gl_context *ctx,
                           GLenum pname, GLint param, bool dsa)
  {
     GLboolean need_update;
@@ -23118,7 +23395,7 @@ index f87fd5e..e99ddb3 100644
     switch (pname) {
     case GL_TEXTURE_MIN_LOD:
     case GL_TEXTURE_MAX_LOD:
-@@ -1166,6 +1435,9 @@ _mesa_texture_parameteriv(struct gl_context *ctx,
+@@ -1166,6 +1495,9 @@ _mesa_texture_parameteriv(struct gl_context *ctx,
  {
     GLboolean need_update;
  
@@ -23128,7 +23405,7 @@ index f87fd5e..e99ddb3 100644
     switch (pname) {
     case GL_TEXTURE_BORDER_COLOR:
        {
-@@ -1321,6 +1593,28 @@ _mesa_TexParameteriv(GLenum target, GLenum pname, const GLint *params)
+@@ -1321,6 +1653,28 @@ _mesa_TexParameteriv(GLenum target, GLenum pname, const GLint *params)
     if (!texObj)
        return;
  
@@ -23157,7 +23434,43 @@ index f87fd5e..e99ddb3 100644
     _mesa_texture_parameteriv(ctx, texObj, pname, params, false);
  }
  
-@@ -2959,6 +3253,23 @@ _mesa_GetTexParameteriv(GLenum target, GLenum pname, GLint *params)
+@@ -2446,6 +2800,17 @@ get_tex_parameterfv(struct gl_context *ctx,
+             goto invalid_pname;
+          *params = (GLfloat) obj->Sampler.Attrib.CompareFunc;
+          break;
++      case GL_TEXTURE_COMPARE_SGIX:
++         if (!nv_sgix_shadow_active())
++            goto invalid_pname;
++         *params = (GLfloat) (obj->Sampler.Attrib.CompareMode != GL_NONE);
++         break;
++      case GL_TEXTURE_COMPARE_OPERATOR_SGIX:
++         if (!nv_sgix_shadow_active())
++            goto invalid_pname;
++         *params = (GLfloat) (obj->Sampler.Attrib.CompareFunc == GL_GEQUAL ?
++                              GL_TEXTURE_GEQUAL_R_SGIX : GL_TEXTURE_LEQUAL_R_SGIX);
++         break;
+       case GL_DEPTH_TEXTURE_MODE_ARB:
+          /* GL_DEPTH_TEXTURE_MODE_ARB is removed in core-profile and it has
+           * never existed in OpenGL ES.
+@@ -2736,6 +3101,17 @@ get_tex_parameteriv(struct gl_context *ctx,
+             goto invalid_pname;
+          *params = (GLint) obj->Sampler.Attrib.CompareFunc;
+          break;
++      case GL_TEXTURE_COMPARE_SGIX:
++         if (!nv_sgix_shadow_active())
++            goto invalid_pname;
++         *params = (GLint) (obj->Sampler.Attrib.CompareMode != GL_NONE);
++         break;
++      case GL_TEXTURE_COMPARE_OPERATOR_SGIX:
++         if (!nv_sgix_shadow_active())
++            goto invalid_pname;
++         *params = (GLint) (obj->Sampler.Attrib.CompareFunc == GL_GEQUAL ?
++                            GL_TEXTURE_GEQUAL_R_SGIX : GL_TEXTURE_LEQUAL_R_SGIX);
++         break;
+       case GL_DEPTH_TEXTURE_MODE_ARB:
+          if (!_mesa_is_desktop_gl_compat(ctx))
+             goto invalid_pname;
+@@ -2959,6 +3335,23 @@ _mesa_GetTexParameteriv(GLenum target, GLenum pname, GLint *params)
     if (!obj)
        return;
  
@@ -31167,7 +31480,7 @@ index 086a914..1eafc6b 100644
     cso_set_rasterizer(st->cso_context, raster);
  }
 diff --git a/src/mesa/state_tracker/st_atom_sampler.c b/src/mesa/state_tracker/st_atom_sampler.c
-index 4302b9e..61f1804 100644
+index 4302b9e..e6dc719 100644
 --- a/src/mesa/state_tracker/st_atom_sampler.c
 +++ b/src/mesa/state_tracker/st_atom_sampler.c
 @@ -96,6 +96,58 @@ st_convert_sampler(const struct st_context *st,
@@ -31229,7 +31542,26 @@ index 4302b9e..61f1804 100644
     /* Check that only wrap modes using the border color have the first bit
      * set.
      */
-@@ -241,15 +293,41 @@ update_shader_samplers(struct st_context *st,
+@@ -179,8 +231,17 @@ st_convert_sampler(const struct st_context *st,
+       GLenum texBaseFormat = _mesa_base_tex_image(texobj)->_BaseFormat;
+ 
+       if (texBaseFormat == GL_DEPTH_COMPONENT ||
+-          (texBaseFormat == GL_DEPTH_STENCIL && !texobj->StencilSampling))
++          (texBaseFormat == GL_DEPTH_STENCIL && !texobj->StencilSampling)) {
+          sampler->compare_mode = PIPE_TEX_COMPARE_R_TO_TEXTURE;
++         /* The compare operator is part of the sampler state, not only of the
++          * texture lookup: GL_SGIX_shadow selects LEQUAL_R or GEQUAL_R, and
++          * ARB_shadow exposes the same rule through
++          * GL_TEXTURE_COMPARE_FUNC_ARB.  Without copying this field, the
++          * Gallium sampler defaults to the first enum and both legacy
++          * operators collapse to the same result.
++          */
++         sampler->compare_func = msamp->Attrib.state.compare_func;
++      }
+    }
+ }
+ 
+@@ -241,15 +302,41 @@ update_shader_samplers(struct st_context *st,
     for (unit = 0; samplers_used; unit++, samplers_used >>= 1) {
        struct pipe_sampler_state *sampler = samplers + unit;
        unsigned tex_unit = prog->SamplerUnits[unit];

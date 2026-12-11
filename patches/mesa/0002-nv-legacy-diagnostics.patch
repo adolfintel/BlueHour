@@ -3977,10 +3977,10 @@ index c877629..e456b98 100644
     if (_mesa_is_format_compressed(srcImage->TexFormat)) {
        generate_mipmap_compressed(ctx, target, texObj, srcImage, maxLevel);
 diff --git a/src/mesa/main/nv_combiners.c b/src/mesa/main/nv_combiners.c
-index 62026f0..ff91e15 100644
+index 2bd012f..696a8cf 100644
 --- a/src/mesa/main/nv_combiners.c
 +++ b/src/mesa/main/nv_combiners.c
-@@ -2312,6 +2312,10 @@ comb_program_build(struct gl_context *ctx)
+@@ -2513,6 +2513,10 @@ comb_program_build(struct gl_context *ctx)
     sig = comb_state_signature(&g);
     g.sig = sig;
  
@@ -3991,7 +3991,7 @@ index 62026f0..ff91e15 100644
  
     if (c->Program && c->StateSignature == sig && !comb_old_path()) {
        if (comb_set_param_values(ctx, c->Program, c, stages) ||
-@@ -2379,6 +2383,10 @@ comb_program_build(struct gl_context *ctx)
+@@ -2580,6 +2584,10 @@ comb_program_build(struct gl_context *ctx)
  
     comb_dump_text(ctx, c->Version, text, (unsigned long long) g.sig);
  
@@ -16445,7 +16445,7 @@ index 19b0550..545dd5b 100644
     }
     else {
 diff --git a/src/mesa/main/teximage.c b/src/mesa/main/teximage.c
-index 5820e61..03e25b5 100644
+index e2f9218..5632ca9 100644
 --- a/src/mesa/main/teximage.c
 +++ b/src/mesa/main/teximage.c
 @@ -74,6 +74,124 @@
@@ -17091,7 +17091,7 @@ index 5820e61..03e25b5 100644
     /* nv_shot_copybuffer(ctx, "CopyTexImage2D", x, y, width, height); */
     copyteximage_err(ctx, 2, target, level, internalFormat,
                      x, y, width, height, border);
-@@ -5441,9 +5943,70 @@ _mesa_CopyTexSubImage2D(GLenum target, GLint level,
+@@ -5440,9 +5942,70 @@ _mesa_CopyTexSubImage2D(GLenum target, GLint level,
         * RGBA8 drawable we would only get values already truncated. */
     _mesa_nv_shadow_read_enable(ctx);
  
@@ -17164,7 +17164,7 @@ index 5820e61..03e25b5 100644
     if (!legal_texsubimage_target(ctx, 2, target, false)) {
        _mesa_error(ctx, GL_INVALID_ENUM, "%s(invalid target %s)", self,
                    _mesa_enum_to_string(target));
-@@ -6382,6 +6945,16 @@ _mesa_CompressedTexImage2D(GLenum target, GLint level,
+@@ -6381,6 +6944,16 @@ _mesa_CompressedTexImage2D(GLenum target, GLint level,
                                GLsizei height, GLint border, GLsizei imageSize,
                                const GLvoid *data)
  {
@@ -17181,7 +17181,7 @@ index 5820e61..03e25b5 100644
     GET_CURRENT_CONTEXT(ctx);
     teximage_err(ctx, GL_TRUE, 2, target, level, internalFormat,
                  width, height, 1, border, GL_NONE, GL_NONE, imageSize, data);
-@@ -6843,6 +7416,18 @@ nv_legacy_tex3d_fixup(struct gl_context *ctx, GLenum target, GLint level,
+@@ -6842,6 +7415,18 @@ nv_legacy_tex3d_fixup(struct gl_context *ctx, GLenum target, GLint level,
  
     *tmp = NULL;
  
@@ -17200,7 +17200,7 @@ index 5820e61..03e25b5 100644
  
     if (target != GL_TEXTURE_3D || level != 0 || depth < 2 || data == NULL)
        return data;
-@@ -6863,6 +7448,12 @@ nv_legacy_tex3d_fixup(struct gl_context *ctx, GLenum target, GLint level,
+@@ -6862,6 +7447,12 @@ nv_legacy_tex3d_fixup(struct gl_context *ctx, GLenum target, GLint level,
     nbz = (unsigned) ((depth + bd - 1) / bd);
     nblk = nbx * nby * nbz;
     if ((uint64_t) nblk * bs != (uint64_t) imageSize) {
@@ -17213,7 +17213,7 @@ index 5820e61..03e25b5 100644
        return data;
     }
  
-@@ -6897,6 +7488,10 @@ nv_legacy_tex3d_fixup(struct gl_context *ctx, GLenum target, GLint level,
+@@ -6896,6 +7487,10 @@ nv_legacy_tex3d_fixup(struct gl_context *ctx, GLenum target, GLint level,
        if (!nv_tex3d_layout_fits(L, nbx, nby, nbz))
           continue;
        const double sc = nv_tex3d_layout_score(L, pv, nbx, nby, nbz);
@@ -17224,7 +17224,7 @@ index 5820e61..03e25b5 100644
        if (strcmp(L->name, "identity") == 0)
           nat = sc;
        if (want != NULL && strcmp(want, L->name) == 0) {
-@@ -6915,6 +7510,12 @@ nv_legacy_tex3d_fixup(struct gl_context *ctx, GLenum target, GLint level,
+@@ -6914,6 +7509,12 @@ nv_legacy_tex3d_fixup(struct gl_context *ctx, GLenum target, GLint level,
                           best * 1.25 < nat);
  
     if (chosen != NULL && strcmp(chosen->name, "identity") != 0 && !reorder) {
@@ -17237,7 +17237,7 @@ index 5820e61..03e25b5 100644
     }
  
     if (reorder) {
-@@ -6938,6 +7539,17 @@ nv_legacy_tex3d_fixup(struct gl_context *ctx, GLenum target, GLint level,
+@@ -6937,6 +7538,17 @@ nv_legacy_tex3d_fixup(struct gl_context *ctx, GLenum target, GLint level,
        }
     }
  
@@ -17255,7 +17255,7 @@ index 5820e61..03e25b5 100644
     }
  
     /* Second step: texel order inside the 4x4 block, decided by MEASUREMENT. It also applies when
-@@ -6954,6 +7566,11 @@ nv_legacy_tex3d_fixup(struct gl_context *ctx, GLenum target, GLint level,
+@@ -6953,6 +7565,11 @@ nv_legacy_tex3d_fixup(struct gl_context *ctx, GLenum target, GLint level,
        const int inb = nv_tex3d_inblock_mode();
  
        if (inb != -1 && !a5 && !dxt1) {
@@ -17267,7 +17267,7 @@ index 5820e61..03e25b5 100644
        }
        if (inb != -1 && (a5 || dxt1)) {
           const unsigned char *srcp = out != NULL ? out
-@@ -6963,6 +7580,14 @@ nv_legacy_tex3d_fixup(struct gl_context *ctx, GLenum target, GLint level,
+@@ -6962,6 +7579,14 @@ nv_legacy_tex3d_fixup(struct gl_context *ctx, GLenum target, GLint level,
           const double s_tr = nv_tex3d_inblock_score(srcp, nbx, nby, nbz, bs, a5,
                                                      true, !reorder);
           const bool tr = (inb == 1) || (inb == 0 && s_tr < s_std * 0.85);
@@ -17282,7 +17282,7 @@ index 5820e61..03e25b5 100644
           if (tr) {
              if (out == NULL) {
                 out = malloc(imageSize);
-@@ -6991,12 +7616,62 @@ _mesa_CompressedTexImage3D(GLenum target, GLint level,
+@@ -6990,12 +7615,62 @@ _mesa_CompressedTexImage3D(GLenum target, GLint level,
                                GLsizei height, GLsizei depth, GLint border,
                                GLsizei imageSize, const GLvoid *data)
  {
@@ -17345,7 +17345,7 @@ index 5820e61..03e25b5 100644
     teximage_err(ctx, GL_TRUE, 3, target, level, internalFormat, width, height,
                  depth, border, GL_NONE, GL_NONE, imageSize, fixed);
     free(tmp);
-@@ -7355,6 +8030,16 @@ _mesa_CompressedTexSubImage2D(GLenum target, GLint level, GLint xoffset,
+@@ -7354,6 +8029,16 @@ _mesa_CompressedTexSubImage2D(GLenum target, GLint level, GLint xoffset,
                                GLenum format, GLsizei imageSize,
                                const GLvoid *data)
  {
@@ -17362,7 +17362,7 @@ index 5820e61..03e25b5 100644
     compressed_tex_sub_image(2, target, 0, level,
                              xoffset, yoffset, 0,
                              width, height, 1, format, imageSize, data,
-@@ -7440,6 +8125,18 @@ _mesa_CompressedTexSubImage3D(GLenum target, GLint level, GLint xoffset,
+@@ -7439,6 +8124,18 @@ _mesa_CompressedTexSubImage3D(GLenum target, GLint level, GLint xoffset,
                                GLsizei height, GLsizei depth, GLenum format,
                                GLsizei imageSize, const GLvoid *data)
  {
@@ -17633,7 +17633,7 @@ index 55bc5e0..9b43c70 100644
                                      "glInvalidateTexImage");
  
 diff --git a/src/mesa/main/texparam.c b/src/mesa/main/texparam.c
-index e99ddb3..cf0b8b3 100644
+index ce2f37c..a514e1b 100644
 --- a/src/mesa/main/texparam.c
 +++ b/src/mesa/main/texparam.c
 @@ -262,6 +262,36 @@ is_valid_texture_tiling(struct gl_context *ctx, GLenum tiling)
@@ -17672,8 +17672,8 @@ index e99ddb3..cf0b8b3 100644
 +/* nvdbg:end */
  
  /**
-  * Set an integer-valued texture parameter
-@@ -299,12 +329,70 @@ nv_legacy_min_filter(const struct gl_texture_object *t, GLint f)
+  * MESA_NV_TEX_SGIX_SHADOW: accept the old GL_SGIX_shadow pname spelling and map
+@@ -319,12 +349,70 @@ nv_legacy_min_filter(const struct gl_texture_object *t, GLint f)
  }
  
  
@@ -17744,7 +17744,7 @@ index e99ddb3..cf0b8b3 100644
     const char *suffix = dsa ? "ture" : "";
  
     if (texObj->HandleAllocated) {
-@@ -544,6 +632,10 @@ set_tex_parameteri(struct gl_context *ctx,
+@@ -564,6 +652,10 @@ set_tex_parameteri(struct gl_context *ctx,
               params[0] == GL_COMPARE_R_TO_TEXTURE_ARB) {
              flush(ctx);
              texObj->Sampler.Attrib.CompareMode = params[0];
@@ -17755,7 +17755,7 @@ index e99ddb3..cf0b8b3 100644
              return GL_TRUE;
           }
           goto invalid_param;
-@@ -573,6 +665,10 @@ set_tex_parameteri(struct gl_context *ctx,
+@@ -593,6 +685,10 @@ set_tex_parameteri(struct gl_context *ctx,
              flush(ctx);
              texObj->Sampler.Attrib.CompareFunc = params[0];
              texObj->Sampler.Attrib.state.compare_func = func_to_gallium(params[0]);
@@ -17766,7 +17766,29 @@ index e99ddb3..cf0b8b3 100644
              return GL_TRUE;
           default:
              goto invalid_param;
-@@ -595,6 +691,10 @@ set_tex_parameteri(struct gl_context *ctx,
+@@ -612,6 +708,10 @@ set_tex_parameteri(struct gl_context *ctx,
+ 
+          flush(ctx);
+          texObj->Sampler.Attrib.CompareMode = mode;
++         /* nvdbg:begin */
++         if (getenv("MESA_NV_TRACE_TEXPARAM"))
++            nv_trace_shadow_param(texObj, pname, mode);
++            /* nvdbg:end */
+          return GL_TRUE;
+       }
+       goto invalid_pname;
+@@ -636,6 +736,10 @@ set_tex_parameteri(struct gl_context *ctx,
+          flush(ctx);
+          texObj->Sampler.Attrib.CompareFunc = func;
+          texObj->Sampler.Attrib.state.compare_func = func_to_gallium(func);
++         /* nvdbg:begin */
++         if (getenv("MESA_NV_TRACE_TEXPARAM"))
++            nv_trace_shadow_param(texObj, pname, func);
++            /* nvdbg:end */
+          return GL_TRUE;
+       }
+       goto invalid_pname;
+@@ -655,6 +759,10 @@ set_tex_parameteri(struct gl_context *ctx,
              texObj->Attrib.DepthMode = params[0];
              _mesa_update_teximage_format_swizzle(ctx, _mesa_base_tex_image(texObj), texObj->Attrib.DepthMode);
              _mesa_update_texture_object_swizzle(ctx, texObj);
@@ -17777,7 +17799,7 @@ index e99ddb3..cf0b8b3 100644
              return GL_TRUE;
           }
           goto invalid_param;
-@@ -837,6 +937,9 @@ set_tex_parameterf(struct gl_context *ctx,
+@@ -897,6 +1005,9 @@ set_tex_parameterf(struct gl_context *ctx,
                     struct gl_texture_object *texObj,
                     GLenum pname, const GLfloat *params, bool dsa)
  {
@@ -17787,7 +17809,7 @@ index e99ddb3..cf0b8b3 100644
     const char *suffix = dsa ? "ture" : "";
  
     if (texObj->HandleAllocated) {
-@@ -1254,6 +1357,10 @@ _mesa_texture_parameteri(struct gl_context *ctx,
+@@ -1314,6 +1425,10 @@ _mesa_texture_parameteri(struct gl_context *ctx,
        texObj->nv_rt_depth_alias = param ? true : false;
        if (seen_optin < 24) {
           seen_optin++;
@@ -17798,7 +17820,7 @@ index e99ddb3..cf0b8b3 100644
        }
        return;
     }
-@@ -1532,6 +1639,47 @@ _mesa_texture_parameterIuiv(struct gl_context *ctx,
+@@ -1592,6 +1707,47 @@ _mesa_texture_parameterIuiv(struct gl_context *ctx,
     /* XXX no driver hook for TexParameterIuiv() yet */
  }
  
@@ -17846,7 +17868,7 @@ index e99ddb3..cf0b8b3 100644
  void GLAPIENTRY
  _mesa_TexParameterf(GLenum target, GLenum pname, GLfloat param)
  {
-@@ -1544,6 +1692,9 @@ _mesa_TexParameterf(GLenum target, GLenum pname, GLfloat param)
+@@ -1604,6 +1760,9 @@ _mesa_TexParameterf(GLenum target, GLenum pname, GLfloat param)
                                                     "glTexParameterf");
     if (!texObj)
        return;
@@ -17856,7 +17878,7 @@ index e99ddb3..cf0b8b3 100644
  
     _mesa_texture_parameterf(ctx, texObj, pname, param, false);
  }
-@@ -1560,6 +1711,10 @@ _mesa_TexParameterfv(GLenum target, GLenum pname, const GLfloat *params)
+@@ -1620,6 +1779,10 @@ _mesa_TexParameterfv(GLenum target, GLenum pname, const GLfloat *params)
                                                     "glTexParameterfv");
     if (!texObj)
        return;
@@ -17867,7 +17889,7 @@ index e99ddb3..cf0b8b3 100644
  
     _mesa_texture_parameterfv(ctx, texObj, pname, params, false);
  }
-@@ -1576,6 +1731,9 @@ _mesa_TexParameteri(GLenum target, GLenum pname, GLint param)
+@@ -1636,6 +1799,9 @@ _mesa_TexParameteri(GLenum target, GLenum pname, GLint param)
                                                     "glTexParameteri");
     if (!texObj)
        return;
@@ -17877,7 +17899,7 @@ index e99ddb3..cf0b8b3 100644
  
     _mesa_texture_parameteri(ctx, texObj, pname, param, false);
  }
-@@ -1598,6 +1756,11 @@ _mesa_TexParameteriv(GLenum target, GLenum pname, const GLint *params)
+@@ -1658,6 +1824,11 @@ _mesa_TexParameteriv(GLenum target, GLenum pname, const GLint *params)
         * the only way to tell Mesa "this texture is the depth store of a drawable". */
     if (pname == 0x8FFF0001) {
        texObj->nv_rt_depth_alias = params[0] ? true : false;
@@ -17889,7 +17911,7 @@ index e99ddb3..cf0b8b3 100644
        return;
     }
  
-@@ -1614,6 +1777,10 @@ _mesa_TexParameteriv(GLenum target, GLenum pname, const GLint *params)
+@@ -1674,6 +1845,10 @@ _mesa_TexParameteriv(GLenum target, GLenum pname, const GLint *params)
        _mesa_nv_rt_color_copy_copied(ctx, texObj);
        return;
     }
@@ -18632,7 +18654,7 @@ index 1eafc6b..47d1ea6 100644
     cso_set_rasterizer(st->cso_context, raster);
  }
 diff --git a/src/mesa/state_tracker/st_atom_sampler.c b/src/mesa/state_tracker/st_atom_sampler.c
-index 61f1804..6b7ded1 100644
+index e6dc719..dbf89b9 100644
 --- a/src/mesa/state_tracker/st_atom_sampler.c
 +++ b/src/mesa/state_tracker/st_atom_sampler.c
 @@ -42,6 +42,12 @@
@@ -18648,7 +18670,7 @@ index 61f1804..6b7ded1 100644
  #include "st_sampler_view.h"
  #include "st_texture.h"
  #include "pipe/p_context.h"
-@@ -329,6 +335,96 @@ update_shader_samplers(struct st_context *st,
+@@ -338,6 +344,96 @@ update_shader_samplers(struct st_context *st,
                              prog->shader_program &&
                              prog->shader_program->GLSL_Version >= 130);
           states[unit] = sampler;

@@ -151,8 +151,16 @@ start() {   # start <path-relative-to-DEMO_ROOT> [args for the executable...]
        Expected the prefix to contain it. Check: $WINEPREFIX
        (install or reinstall with: ./install_demos.sh)"
     # The demos resolve their models as ../models/..., so the working directory
-    # has to be the one that contains the executable.
-    cd "$(dirname "$exe")"
+    # has to be the one that contains the executable.  Wolfman is the opposite
+    # shape: its shipped runme.bat changes directory into models/ before calling
+    # the executable in the parent.  DEMO_WORKDIR lets a config state that
+    # working directory without inventing a fake executable path.
+    if [ -n "${DEMO_WORKDIR:-}" ]; then
+        [ -d "$DEMO_ROOT/$DEMO_WORKDIR" ] || die "work directory not found: $DEMO_ROOT/$DEMO_WORKDIR"
+        cd "$DEMO_ROOT/$DEMO_WORKDIR"
+    else
+        cd "$(dirname "$exe")"
+    fi
     echo "=== wine   : $WINE ($("$WINE" --version 2>/dev/null | head -1))"
     echo "=== mesa   : $MESA_DIR ($(ls "$MESA_DIR"/lib64/libgallium-*.so 2>/dev/null | head -1 | xargs -r basename))"
     echo "=== prefix : $WINEPREFIX"
@@ -162,7 +170,16 @@ start() {   # start <path-relative-to-DEMO_ROOT> [args for the executable...]
     # tools/nv_record_trace.sh uses it to run the Windows apitrace under our stack.
     # The rewritten run.sh had dropped this and silently broke that tool: the parity
     # gate compares environment variables, it cannot see an invocation contract.
-    exec "$WINE" ${NV_WINEOPTS:-} "./$(basename "$exe")" "$@"
+    # With DEMO_WORKDIR the executable is not necessarily in the current directory
+    # (Wolfman's runme.bat starts from models/), so the Windows-visible argv[0]
+    # must be made relative to the chosen working directory.
+    local rel winexe
+    rel=$(realpath --relative-to="$PWD" "$exe" 2>/dev/null || basename "$exe")
+    case "$rel" in
+        /*) winexe="$rel" ;;
+        *)  winexe="./$rel" ;;
+    esac
+    exec "$WINE" ${NV_WINEOPTS:-} "$winexe" "$@"
 }
 
 # ---------------------------------------------------------------------------
@@ -174,6 +191,7 @@ load_config() {
     DEMO_LABEL=''
     DEMO_EXEC=''
     DEMO_ARGS=()
+    DEMO_WORKDIR=''
     DEMO_DISPLAY_ARGS=''
     DEMO_DISPLAY_ARGS_CONTENT=''
     DEMO_MODE_FILE=''
