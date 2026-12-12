@@ -35,6 +35,7 @@ zen_escape() {
 # The rows are not installed-filtered here; build_rows skips missing executables.
 ORDER=(
     grace grace-enhanced
+    squid squid-enhanced
     wolfman wolfman-enhanced
     blobby blobby-enhanced
     ogre ogre-enhanced

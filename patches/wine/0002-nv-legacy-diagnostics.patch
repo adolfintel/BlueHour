@@ -1,5 +1,5 @@
 diff --git a/dlls/ntdll/exception.c b/dlls/ntdll/exception.c
-index 4af1cb23c96..115b9fded2f 100644
+index 4af1cb2..115b9fd 100644
 --- a/dlls/ntdll/exception.c
 +++ b/dlls/ntdll/exception.c
 @@ -233,6 +233,180 @@ static LONG call_vectored_handlers( EXCEPTION_RECORD *rec, CONTEXT *context )
@@ -194,7 +194,7 @@ index 4af1cb23c96..115b9fded2f 100644
      switch (rec->ExceptionCode)
      {
 diff --git a/dlls/opengl32/thunks.c b/dlls/opengl32/thunks.c
-index 2461d442482..2b3a07add5e 100644
+index 2461d44..2b3a07a 100644
 --- a/dlls/opengl32/thunks.c
 +++ b/dlls/opengl32/thunks.c
 @@ -195,6 +195,28 @@ static void WINAPI nv_prog_param_store( GLenum target, GLuint index, const GLdou
@@ -227,7 +227,7 @@ index 2461d442482..2b3a07add5e 100644
  static GLboolean const_false;
  static GLboolean const_true = 1;
 diff --git a/dlls/opengl32/unix_wgl.c b/dlls/opengl32/unix_wgl.c
-index f50e7ec3354..cbe81c16d09 100644
+index f50e7ec..cbe81c1 100644
 --- a/dlls/opengl32/unix_wgl.c
 +++ b/dlls/opengl32/unix_wgl.c
 @@ -722,12 +722,38 @@ HGLRC wrap_wglCreateContextAttribsARB( TEB *teb, HDC hdc, HGLRC client_shared, c
@@ -270,7 +270,7 @@ index f50e7ec3354..cbe81c16d09 100644
      if (HandleToULong( client_context ) == (UINT)-1)
      {
 diff --git a/dlls/opengl32/wgl.c b/dlls/opengl32/wgl.c
-index a5437a7c6df..50bfd202d9e 100644
+index a5437a7..50bfd20 100644
 --- a/dlls/opengl32/wgl.c
 +++ b/dlls/opengl32/wgl.c
 @@ -38,6 +38,29 @@
@@ -448,7 +448,7 @@ index a5437a7c6df..50bfd202d9e 100644
      return wgl_extensions;
  }
 diff --git a/dlls/win32u/opengl.c b/dlls/win32u/opengl.c
-index 514e30593b6..f7fdd0407ff 100644
+index 514e305..f7fdd04 100644
 --- a/dlls/win32u/opengl.c
 +++ b/dlls/win32u/opengl.c
 @@ -99,6 +99,25 @@ static BOOL nv_wgl_srgb_formats( void )
@@ -3376,7 +3376,7 @@ index 514e30593b6..f7fdd0407ff 100644
          {
              GLenum image_target = nv_pbuffer_image_target( pbuffer );
 diff --git a/dlls/win32u/sysparams.c b/dlls/win32u/sysparams.c
-index 0b86e8e7e7a..2c74691c877 100644
+index 0b86e8e..2c74691 100644
 --- a/dlls/win32u/sysparams.c
 +++ b/dlls/win32u/sysparams.c
 @@ -655,10 +655,17 @@ static void nv_fshack_init( void )
@@ -3470,7 +3470,7 @@ index 0b86e8e7e7a..2c74691c877 100644
      dpi_from = monitor_get_dpi( monitor, type, &x, &y );
      return map_dpi_rect( rect, dpi_from, dpi );
 diff --git a/dlls/win32u/vulkan.c b/dlls/win32u/vulkan.c
-index 92900dbca15..b84ff394bf5 100644
+index 92900db..b84ff39 100644
 --- a/dlls/win32u/vulkan.c
 +++ b/dlls/win32u/vulkan.c
 @@ -1663,6 +1663,11 @@ static void adjust_surface_capabilities( struct vulkan_instance *instance, struc
@@ -3486,7 +3486,7 @@ index 92900dbca15..b84ff394bf5 100644
  }
  
 diff --git a/dlls/win32u/window.c b/dlls/win32u/window.c
-index 42f489866a3..8023e72a42c 100644
+index 42f4898..8023e72 100644
 --- a/dlls/win32u/window.c
 +++ b/dlls/win32u/window.c
 @@ -360,6 +360,13 @@ static BOOL nv_fshack_win_enabled_win32u( HWND hwnd, LONG cw, LONG ch )
@@ -3532,7 +3532,7 @@ index 42f489866a3..8023e72a42c 100644
      /* use toplevel visible rect relative position, so drivers can then assume it */
      OffsetRect( monitor_rect, monitor_rects.client.left - monitor_rects.visible.left,
 diff --git a/dlls/winex11.drv/display.c b/dlls/winex11.drv/display.c
-index 3ed8498baa0..d1c4d7234e0 100644
+index 3ed8498..d1c4d72 100644
 --- a/dlls/winex11.drv/display.c
 +++ b/dlls/winex11.drv/display.c
 @@ -321,6 +321,22 @@ RECT get_host_primary_monitor_rect(void)
@@ -3573,7 +3573,7 @@ index 3ed8498baa0..d1c4d7234e0 100644
              if (force && !strcmp( force, "primary" ))
              {
 diff --git a/dlls/winex11.drv/event.c b/dlls/winex11.drv/event.c
-index 23e535a0480..e463aae8a34 100644
+index 23e535a..e463aae 100644
 --- a/dlls/winex11.drv/event.c
 +++ b/dlls/winex11.drv/event.c
 @@ -966,6 +966,26 @@ static BOOL X11DRV_ReparentNotify( HWND hwnd, XEvent *xev )
@@ -3625,7 +3625,7 @@ index 23e535a0480..e463aae8a34 100644
      /* update our view of the window tree for mouse event coordinate mapping */
      if (data->whole_window && data->parent && !data->parent_invalid)
 diff --git a/dlls/winex11.drv/init.c b/dlls/winex11.drv/init.c
-index cf11eba61b2..254124e4274 100644
+index cf11eba..254124e 100644
 --- a/dlls/winex11.drv/init.c
 +++ b/dlls/winex11.drv/init.c
 @@ -310,6 +310,10 @@ static void client_surface_update_geometry( HWND hwnd, struct x11drv_client_surf
@@ -3663,7 +3663,7 @@ index cf11eba61b2..254124e4274 100644
              }
          }
 diff --git a/dlls/winex11.drv/mouse.c b/dlls/winex11.drv/mouse.c
-index 12f2d68eb08..221eb74d416 100644
+index 12f2d68..221eb74 100644
 --- a/dlls/winex11.drv/mouse.c
 +++ b/dlls/winex11.drv/mouse.c
 @@ -633,6 +633,9 @@ static BOOL grab_clipping_window( const RECT *clip )
@@ -3905,7 +3905,7 @@ index 12f2d68eb08..221eb74d416 100644
      }
  
 diff --git a/dlls/winex11.drv/opengl.c b/dlls/winex11.drv/opengl.c
-index a33eb6f916b..a08cd3d1a2c 100644
+index a33eb6f..a08cd3d 100644
 --- a/dlls/winex11.drv/opengl.c
 +++ b/dlls/winex11.drv/opengl.c
 @@ -114,6 +114,25 @@ static BOOL nvlegacy_pbuffer_float_look( void )
@@ -4197,7 +4197,7 @@ index a33eb6f916b..a08cd3d1a2c 100644
      nvlegacy_maxfps_wait();
  
 diff --git a/dlls/winex11.drv/window.c b/dlls/winex11.drv/window.c
-index a375fb68409..2fd4694aca8 100644
+index a375fb6..2fd4694 100644
 --- a/dlls/winex11.drv/window.c
 +++ b/dlls/winex11.drv/window.c
 @@ -1528,6 +1528,9 @@ static void nv_fshack_window_auto_mode( struct x11drv_win_data *data )
@@ -4233,7 +4233,7 @@ index a375fb68409..2fd4694aca8 100644
              }
          }
 diff --git a/dlls/wow64cpu/cpu.c b/dlls/wow64cpu/cpu.c
-index 3d73ff3b3c2..328518b184f 100644
+index 3d73ff3..328518b 100644
 --- a/dlls/wow64cpu/cpu.c
 +++ b/dlls/wow64cpu/cpu.c
 @@ -405,6 +405,161 @@ NTSTATUS WINAPI BTCpuSetContext( HANDLE thread, HANDLE process, void *unknown, I

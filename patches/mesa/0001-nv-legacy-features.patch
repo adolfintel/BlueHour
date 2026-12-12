@@ -37,22 +37,35 @@ index c2beee2..1a47355 100644
  #include "util/u_threaded_context.h"
  #include "util/u_cpu_detect.h"
  #include "util/format/u_format.h"
+diff --git a/src/gallium/auxiliary/util/u_upload_mgr.c b/src/gallium/auxiliary/util/u_upload_mgr.c
+index bd2afdd..e1c6a10 100644
+--- a/src/gallium/auxiliary/util/u_upload_mgr.c
++++ b/src/gallium/auxiliary/util/u_upload_mgr.c
+@@ -30,6 +30,7 @@
+  */
+ 
+ #include "pipe/p_defines.h"
++const char *nv_getenv_cached(const char *name);
+ #include "util/u_inlines.h"
+ #include "pipe/p_context.h"
+ #include "util/u_memory.h"
 diff --git a/src/gallium/auxiliary/util/u_vbuf.c b/src/gallium/auxiliary/util/u_vbuf.c
-index 882f683..3267987 100644
+index 882f683..b3f7b7a 100644
 --- a/src/gallium/auxiliary/util/u_vbuf.c
 +++ b/src/gallium/auxiliary/util/u_vbuf.c
-@@ -87,6 +87,10 @@
+@@ -86,6 +86,11 @@
+  */
  
  #include "util/u_vbuf.h"
- 
++const char *nv_getenv_cached(const char *name);
++
 +#include <stdio.h>
 +#include <stdlib.h>
 +#include <string.h>
-+
+ 
  #include "util/u_dump.h"
  #include "util/format/u_format.h"
- #include "util/u_helpers.h"
-@@ -157,8 +161,27 @@ enum {
+@@ -157,8 +162,27 @@ enum {
     VB_NUM = 3
  };
  
@@ -80,7 +93,7 @@ index 882f683..3267987 100644
     bool has_signed_vb_offset;
  
     struct pipe_context *pipe;
-@@ -203,6 +226,221 @@ struct u_vbuf {
+@@ -203,6 +227,221 @@ struct u_vbuf {
     uint32_t allowed_vb_mask;
  };
  
@@ -139,7 +152,7 @@ index 882f683..3267987 100644
 +   static int cached = -1;
 +
 +   if (cached < 0) {
-+      const char *v = getenv("MESA_NV_ARRAY_ONCE");
++      const char *v = nv_getenv_cached("MESA_NV_ARRAY_ONCE");
 +
 +      /* Nothing automatic: correctness leans on a sampling check (128 bytes every 4 hits) plus the
 +             * self-disable, so this is enabled ONLY by explicit choice - MESA_NV_ARRAY_ONCE=1. */
@@ -302,7 +315,7 @@ index 882f683..3267987 100644
  static void *
  u_vbuf_create_vertex_elements(struct u_vbuf *mgr, unsigned count,
                                const struct pipe_vertex_element *attribs);
-@@ -440,6 +678,11 @@ void u_vbuf_unset_vertex_elements(struct u_vbuf *mgr)
+@@ -440,6 +679,11 @@ void u_vbuf_unset_vertex_elements(struct u_vbuf *mgr)
  
  void u_vbuf_destroy(struct u_vbuf *mgr)
  {
@@ -314,7 +327,7 @@ index 882f683..3267987 100644
     mgr->pipe->set_vertex_buffers(mgr->pipe, 0, NULL);
  
     if (mgr->pc)
-@@ -1133,7 +1376,9 @@ get_upload_offset_size(struct u_vbuf *mgr,
+@@ -1133,7 +1377,9 @@ get_upload_offset_size(struct u_vbuf *mgr,
  }
  
  
@@ -324,7 +337,7 @@ index 882f683..3267987 100644
  u_vbuf_upload_buffers(struct u_vbuf *mgr,
                        int start_vertex, unsigned num_vertices,
                        int start_instance, unsigned num_instances,
-@@ -1162,6 +1407,10 @@ u_vbuf_upload_buffers(struct u_vbuf *mgr,
+@@ -1162,6 +1408,10 @@ u_vbuf_upload_buffers(struct u_vbuf *mgr,
           struct pipe_vertex_buffer *real_vb = &mgr->real_vertex_buffer[index];
           const uint8_t *ptr = mgr->vertex_buffer[index].buffer.user;
  
@@ -335,7 +348,7 @@ index 882f683..3267987 100644
           u_upload_data(mgr->pipe->stream_uploader,
                         mgr->has_signed_vb_offset ? 0 : offset,
                         size, 4, ptr + offset, &real_vb->buffer_offset,
-@@ -1173,6 +1422,7 @@ u_vbuf_upload_buffers(struct u_vbuf *mgr,
+@@ -1173,6 +1423,7 @@ u_vbuf_upload_buffers(struct u_vbuf *mgr,
              rcount++;
  
           real_vb->buffer_offset -= offset;
@@ -343,7 +356,7 @@ index 882f683..3267987 100644
        }
        *release_count = rcount;
        return PIPE_OK;
-@@ -1226,6 +1476,9 @@ u_vbuf_upload_buffers(struct u_vbuf *mgr,
+@@ -1226,6 +1477,9 @@ u_vbuf_upload_buffers(struct u_vbuf *mgr,
        real_vb = &mgr->real_vertex_buffer[i];
        ptr = mgr->vertex_buffer[i].buffer.user;
  
@@ -353,7 +366,7 @@ index 882f683..3267987 100644
        u_upload_data(mgr->pipe->stream_uploader,
                      mgr->has_signed_vb_offset ? 0 : start,
                      end - start, 4,
-@@ -1237,6 +1490,7 @@ u_vbuf_upload_buffers(struct u_vbuf *mgr,
+@@ -1237,6 +1491,7 @@ u_vbuf_upload_buffers(struct u_vbuf *mgr,
           rcount++;
  
        real_vb->buffer_offset -= start;
@@ -361,7 +374,7 @@ index 882f683..3267987 100644
     }
  
     *release_count = rcount;
-@@ -1445,6 +1699,7 @@ void u_vbuf_draw_vbo(struct pipe_context *pipe, const struct pipe_draw_info *inf
+@@ -1445,6 +1700,7 @@ void u_vbuf_draw_vbo(struct pipe_context *pipe, const struct pipe_draw_info *inf
     struct pipe_resource *releasebufs[PIPE_MAX_ATTRIBS];
     unsigned release_count = 0;
  
@@ -691,10 +704,18 @@ index 5cdb36e..e72e8ca 100644
              if (!ctx->unordered_blitting)
                 zink_resource_disable_unordered(res, true);
 diff --git a/src/gallium/drivers/zink/zink_pipeline.c b/src/gallium/drivers/zink/zink_pipeline.c
-index 376f236..8700c44 100644
+index 376f236..d302e20 100644
 --- a/src/gallium/drivers/zink/zink_pipeline.c
 +++ b/src/gallium/drivers/zink/zink_pipeline.c
-@@ -116,6 +116,9 @@ zink_create_gfx_pipeline(struct zink_screen *screen,
+@@ -22,6 +22,7 @@
+  */
+ 
+ #include "compiler/spirv/spirv.h"
++const char *nv_getenv_cached(const char *name);
+ 
+ #include "zink_pipeline.h"
+ 
+@@ -116,6 +117,9 @@ zink_create_gfx_pipeline(struct zink_screen *screen,
     VkPipelineMultisampleStateCreateInfo ms_state = {0};
     ms_state.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
     ms_state.rasterizationSamples = state->rast_samples + 1;
@@ -704,7 +725,7 @@ index 376f236..8700c44 100644
     if (state->blend_state) {
        ms_state.alphaToCoverageEnable = state->blend_state->alpha_to_coverage;
        if (state->blend_state->alpha_to_one && !screen->info.feats.features.alphaToOne) {
-@@ -578,6 +581,7 @@ zink_create_gfx_pipeline_output(struct zink_screen *screen, struct zink_gfx_pipe
+@@ -578,6 +582,7 @@ zink_create_gfx_pipeline_output(struct zink_screen *screen, struct zink_gfx_pipe
           ms_state.alphaToOneEnable = state->blend_state->alpha_to_one;
        }
        ms_state.rasterizationSamples = state->rast_samples + 1;
@@ -807,14 +828,22 @@ index ea88300..8a164d3 100644
  };
  
 diff --git a/src/gallium/drivers/zink/zink_state.c b/src/gallium/drivers/zink/zink_state.c
-index 2ab41b0..456ac26 100644
+index 2ab41b0..528de31 100644
 --- a/src/gallium/drivers/zink/zink_state.c
 +++ b/src/gallium/drivers/zink/zink_state.c
-@@ -376,6 +376,18 @@ zink_bind_blend_state(struct pipe_context *pctx, void *cso)
+@@ -22,6 +22,7 @@
+  */
+ 
+ #include "zink_state.h"
++const char *nv_getenv_cached(const char *name);
+ 
+ #include "zink_context.h"
+ #include "zink_format.h"
+@@ -376,6 +377,18 @@ zink_bind_blend_state(struct pipe_context *pctx, void *cso)
        ctx->ds3_states |= BITFIELD_BIT(ZINK_DS3_BLEND_##FLAG)
  
           STATE_CHECK(alpha_to_coverage, A2C);
-+           if (getenv("MESA_NV_TRACE_A2C") != NULL) {
++           if (nv_getenv_cached("MESA_NV_TRACE_A2C") != NULL) {
 +              static unsigned nv_a2c_dyn = 0, nv_a2c_shown = 0;
 +              const unsigned old_val = (unsigned) (old_blend ? old_blend->alpha_to_coverage : 0xffu);
 +              const unsigned new_val = (unsigned) blend->alpha_to_coverage;
@@ -850,18 +879,19 @@ index 9c461cf..8711a05 100644
  };
  
 diff --git a/src/gallium/frontends/dri/dri2.c b/src/gallium/frontends/dri/dri2.c
-index 292757a..5b7e891 100644
+index 292757a..66325e3 100644
 --- a/src/gallium/frontends/dri/dri2.c
 +++ b/src/gallium/frontends/dri/dri2.c
-@@ -28,6 +28,7 @@
+@@ -28,6 +28,8 @@
   *    <wallbraker@gmail.com> Chia-I Wu <olv@lunarg.com>
   */
  
 +#include <stdio.h>
++#include "main/nv_extensions.h"
  #include "util/libdrm.h"
  #include "git_sha1.h"
  #include "GL/mesa_glinterop.h"
-@@ -408,6 +409,10 @@ dri2_flush_frontbuffer(struct dri_context *ctx,
+@@ -408,6 +410,10 @@ dri2_flush_frontbuffer(struct dri_context *ctx,
                         struct dri_drawable *drawable,
                         enum st_attachment_type statt)
  {
@@ -873,19 +903,20 @@ index 292757a..5b7e891 100644
     const __DRImutableRenderBufferLoaderExtension *shared_buffer_loader =
        drawable->screen->mutableRenderBuffer.loader;
 diff --git a/src/gallium/frontends/dri/dri_drawable.c b/src/gallium/frontends/dri/dri_drawable.c
-index cb027a2..e0a4d5e 100644
+index cb027a2..0fea149 100644
 --- a/src/gallium/frontends/dri/dri_drawable.c
 +++ b/src/gallium/frontends/dri/dri_drawable.c
-@@ -29,6 +29,8 @@
+@@ -29,6 +29,9 @@
   * Author: Jakob Bornecrantz <wallbraker@gmail.com>
   */
  
 +#include <stdio.h>
++const char *nv_getenv_cached(const char *name);
 +#include <stdint.h>
  #include "dri_screen.h"
  #include "dri_context.h"
  #include "dri_drawable.h"
-@@ -39,6 +41,537 @@
+@@ -39,6 +42,536 @@
  #include "util/u_inlines.h"
  
  #include "state_tracker/st_context.h"
@@ -923,7 +954,7 @@ index cb027a2..e0a4d5e 100644
 +   static int cached = -1;
 +
 +   if (cached < 0) {
-+      const char *v = getenv("MESA_NV_RT_COPY_ON_SAMPLE");
++      const char *v = nv_getenv_cached("MESA_NV_RT_COPY_ON_SAMPLE");
 +      cached = (v && atoi(v)) ? 1 : 0;   /* MEASURED: harmful for the answer to the toggle -> OFF */
 +   }
 +   return cached;
@@ -935,7 +966,7 @@ index cb027a2..e0a4d5e 100644
 +   static int cached = -1;
 +
 +   if (cached < 0) {
-+      const char *v = getenv("MESA_NV_RT_COPY_GATE");
++      const char *v = nv_getenv_cached("MESA_NV_RT_COPY_GATE");
 +      cached = (v && !atoi(v)) ? 0 : 1;   /* default: copy only if the draws changed */
 +   }
 +   return cached;
@@ -1014,7 +1045,7 @@ index cb027a2..e0a4d5e 100644
 +   static int cached = -1;
 +
 +   if (cached < 0) {
-+      const char *v = getenv("MESA_NV_RT_COLOR_TRACE");
++      const char *v = nv_getenv_cached("MESA_NV_RT_COLOR_TRACE");
 +      cached = (v && atoi(v)) ? 1 : 0;
 +   }
 +   return cached;
@@ -1158,7 +1189,7 @@ index cb027a2..e0a4d5e 100644
 +   static int cached = -1;
 +
 +   if (cached < 0) {
-+      const char *v = getenv("MESA_NV_RT_SNAP");
++      const char *v = nv_getenv_cached("MESA_NV_RT_SNAP");
 +      cached = (v && atoi(v)) ? 1 : 0;   /* by default: the flush_front snapshot is INACTIVE  */
 +   }
 +   return cached;
@@ -1170,7 +1201,7 @@ index cb027a2..e0a4d5e 100644
 +   static int cached = -1;
 +
 +   if (cached < 0) {
-+      const char *v = getenv("MESA_NV_RT_FLIP");
++      const char *v = nv_getenv_cached("MESA_NV_RT_FLIP");
 +      cached = (v && atoi(v)) ? 1 : 0;   /* default: no flip  */
 +   }
 +   return cached;
@@ -1182,7 +1213,7 @@ index cb027a2..e0a4d5e 100644
 +   static int cached = -1;
 +
 +   if (cached < 0)
-+      cached = getenv("MESA_NV_RT_ALIAS_SHARE") ? 1 : 0;   /* default: do NOT share */
++      cached = nv_getenv_cached("MESA_NV_RT_ALIAS_SHARE") ? 1 : 0;   /* default: do NOT share */
 +   return cached;
 +}
 +
@@ -1192,7 +1223,7 @@ index cb027a2..e0a4d5e 100644
 +   static int cached = -1;
 +
 +   if (cached < 0)
-+      cached = getenv("MESA_NV_RT_ALIAS_TRACE") ? 1 : 0;
++      cached = nv_getenv_cached("MESA_NV_RT_ALIAS_TRACE") ? 1 : 0;
 +   return cached;
 +}
 +
@@ -1419,7 +1450,6 @@ index cb027a2..e0a4d5e 100644
 +   }
 +}
 +
-+#include "main/nv_extensions.h"
  
  static uint32_t drifb_ID = 0;
  
@@ -1635,10 +1665,16 @@ index 4605c8a..bab874b 100644
  
  /* vim: set sw=3 ts=8 sts=3 expandtab: */
 diff --git a/src/gallium/frontends/dri/dri_screen.c b/src/gallium/frontends/dri/dri_screen.c
-index 7855f4b..11ac105 100644
+index 7855f4b..46193f0 100644
 --- a/src/gallium/frontends/dri/dri_screen.c
 +++ b/src/gallium/frontends/dri/dri_screen.c
-@@ -35,6 +35,7 @@
+@@ -30,11 +30,13 @@
+  */
+ 
+ #include "dri_screen.h"
++#include "main/nv_extensions.h"
+ #include "dri_context.h"
+ #include "dri_helpers.h"
  
  #include "util/u_inlines.h"
  #include "pipe/p_screen.h"
@@ -1646,7 +1682,7 @@ index 7855f4b..11ac105 100644
  #include "util/format/u_formats.h"
  #include "pipe-loader/pipe_loader.h"
  #include "frontend/drm_driver.h"
-@@ -155,6 +156,8 @@ driCreateConfigs(enum pipe_format format,
+@@ -155,6 +157,8 @@ driCreateConfigs(enum pipe_format format,
     bool is_float;
     bool is_unorm16;
  
@@ -1682,17 +1718,17 @@ index 584ab9a..bb9a231 100644
  }
  
 diff --git a/src/gallium/frontends/dri/kopper.c b/src/gallium/frontends/dri/kopper.c
-index c565d77..ce40c45 100644
+index c565d77..fe1adc0 100644
 --- a/src/gallium/frontends/dri/kopper.c
 +++ b/src/gallium/frontends/dri/kopper.c
-@@ -31,6 +31,7 @@
- #include "pipe/p_context.h"
- #include "pipe-loader/pipe_loader.h"
- #include "state_tracker/st_context.h"
-+#include "main/nv_extensions.h"
- #include "zink/zink_public.h"
- #include "zink/zink_kopper.h"
+@@ -22,6 +22,7 @@
+  */
  
+ #include "mesa_interface.h"
++#include "main/nv_extensions.h"
+ #include "git_sha1.h"
+ #include "util/format/u_format.h"
+ #include "util/u_memory.h"
 @@ -553,6 +554,7 @@ kopperSwapBuffersWithDamage(struct dri_drawable *drawable, uint32_t flush_flags,
        }
     }
@@ -1710,18 +1746,20 @@ index c565d77..ce40c45 100644
  }
  
 diff --git a/src/gallium/frontends/dri/loader_dri3_helper.c b/src/gallium/frontends/dri/loader_dri3_helper.c
-index 6b80ead..d9efce1 100644
+index 6b80ead..cfdf8e1 100644
 --- a/src/gallium/frontends/dri/loader_dri3_helper.c
 +++ b/src/gallium/frontends/dri/loader_dri3_helper.c
-@@ -23,6 +23,7 @@
+@@ -22,7 +22,9 @@
+  */
  
  #include <fcntl.h>
++#include "main/nv_extensions.h"
  #include <stdlib.h>
 +#include <stdio.h>
  #include <unistd.h>
  #include <string.h>
  
-@@ -278,6 +279,19 @@ dri3_fence_await(xcb_connection_t *c, struct loader_dri3_drawable *draw,
+@@ -278,6 +280,19 @@ dri3_fence_await(xcb_connection_t *c, struct loader_dri3_drawable *draw,
  static void
  dri3_update_max_num_back(struct loader_dri3_drawable *draw)
  {
@@ -1734,14 +1772,14 @@ index 6b80ead..d9efce1 100644
 +   const char *v;
 +
 +   if (nv_max_back < 0) {
-+      v = getenv("MESA_NV_MAX_BACK");
++      v = nv_getenv_cached("MESA_NV_MAX_BACK");
 +      nv_max_back = (v != NULL && *v != '\0') ? atoi(v) : 0;
 +   }
 +
     switch (draw->last_present_mode) {
     case XCB_PRESENT_COMPLETE_MODE_FLIP: {
        if (draw->swap_interval == 0)
-@@ -295,6 +309,10 @@ dri3_update_max_num_back(struct loader_dri3_drawable *draw)
+@@ -295,6 +310,10 @@ dri3_update_max_num_back(struct loader_dri3_drawable *draw)
     default:
        draw->max_num_back = 2;
     }
@@ -1752,7 +1790,7 @@ index 6b80ead..d9efce1 100644
  }
  
  void
-@@ -1010,6 +1028,11 @@ loader_dri3_swap_buffers_msc(struct loader_dri3_drawable *draw,
+@@ -1010,6 +1029,11 @@ loader_dri3_swap_buffers_msc(struct loader_dri3_drawable *draw,
     int64_t ret = 0;
     bool wait_for_next_buffer = false;
  
@@ -2218,10 +2256,10 @@ index 6ac1a0b..94bf688 100644
    'packrender.h',
 diff --git a/src/glx/nv_array_range.c b/src/glx/nv_array_range.c
 new file mode 100644
-index 0000000..a038b50
+index 0000000..c2154f0
 --- /dev/null
 +++ b/src/glx/nv_array_range.c
-@@ -0,0 +1,178 @@
+@@ -0,0 +1,159 @@
 +/*
 + * Copyright © 2024
 + *
@@ -2378,25 +2416,6 @@ index 0000000..a038b50
 +
 +_GLX_PUBLIC void
 +glFreeMemoryNV(void *pointer)
-+{
-+   glXFreeMemoryNV(pointer);
-+}
-+
-+/*
-+ * Aliases with the wgl prefix: see above. They serve clients that ask for
-+ * wglGetProcAddress("wglAllocateMemoryNV"), which Wine's WGL layer does not know, but that then look the
-+ * name up in the GL library with dlsym().
-+ */
-+
-+_GLX_PUBLIC void *
-+wglAllocateMemoryNV(GLsizei size, GLfloat readfreq, GLfloat writefreq,
-+                    GLfloat priority)
-+{
-+   return glXAllocateMemoryNV(size, readfreq, writefreq, priority);
-+}
-+
-+_GLX_PUBLIC void
-+wglFreeMemoryNV(void *pointer)
 +{
 +   glXFreeMemoryNV(pointer);
 +}
@@ -3370,7 +3389,7 @@ index 87702d1..e7e27c5 100644
    build_by_default : false,
  )
 diff --git a/src/mesa/main/arbprogram.c b/src/mesa/main/arbprogram.c
-index 2016b5d..c145f38 100644
+index 2016b5d..eebdd13 100644
 --- a/src/mesa/main/arbprogram.c
 +++ b/src/mesa/main/arbprogram.c
 @@ -30,6 +30,11 @@
@@ -3435,7 +3454,7 @@ index 2016b5d..c145f38 100644
 +static unsigned
 +nv4_scalar_tex_mode(void)
 +{
-+   const char *e = getenv("MESA_NV_TEX_SCALAR_MODE");
++   const char *e = nv_getenv_cached("MESA_NV_TEX_SCALAR_MODE");
 +
 +   if (e == NULL || *e == 0)
 +      return 0;
@@ -3451,7 +3470,7 @@ index 2016b5d..c145f38 100644
 +static bool
 +nv4_scalar_tex_force_one(void)
 +{
-+   const char *e = getenv("MESA_NV_TEX_SCALAR_FORCE_ONE");
++   const char *e = nv_getenv_cached("MESA_NV_TEX_SCALAR_FORCE_ONE");
 +   return e != NULL && *e != 0 && strcmp(e, "off") != 0 &&
 +          strcmp(e, "none") != 0 && strcmp(e, "0") != 0;
 +}
@@ -3459,7 +3478,7 @@ index 2016b5d..c145f38 100644
 +static bool
 +nv4_scalar_tex_force_zero(void)
 +{
-+   const char *e = getenv("MESA_NV_TEX_SCALAR_FORCE_ZERO");
++   const char *e = nv_getenv_cached("MESA_NV_TEX_SCALAR_FORCE_ZERO");
 +   return e != NULL && *e != 0 && strcmp(e, "off") != 0 &&
 +          strcmp(e, "none") != 0 && strcmp(e, "0") != 0;
 +}
@@ -3888,7 +3907,7 @@ index 2016b5d..c145f38 100644
 +nv4_apply_legacy_sampler_targets(struct gl_program *prog,
 +                                 const char *src, size_t len)
 +{
-+   const char *e = getenv("MESA_NV_PROGRAM_SAMPLER_TARGET");
++   const char *e = nv_getenv_cached("MESA_NV_PROGRAM_SAMPLER_TARGET");
 +
 +   if (prog == NULL || e == NULL || *e == 0 ||
 +       strcmp(e, "off") == 0 || strcmp(e, "0") == 0)
@@ -3939,7 +3958,7 @@ index 2016b5d..c145f38 100644
 +nv4_scalar_sampler_filter(const char *src, size_t len, GLbitfield *out_mask)
 +{
 +   static char names_buf[512];
-+   const char *e = getenv("MESA_NV_TEX_SCALAR_SAMPLERS");
++   const char *e = nv_getenv_cached("MESA_NV_TEX_SCALAR_SAMPLERS");
 +
 +   if (out_mask != NULL)
 +      *out_mask = 0;
@@ -3973,7 +3992,7 @@ index 2016b5d..c145f38 100644
 +nv4_scalar_program_filter(const char *src, size_t len)
 +{
 +   static char names_buf[512];
-+   const char *e = getenv("MESA_NV_TEX_SCALAR_PROGRAMS");
++   const char *e = nv_getenv_cached("MESA_NV_TEX_SCALAR_PROGRAMS");
 +
 +   if (e == NULL || *e == 0 || !strcmp(e, "all"))
 +      return true;
@@ -4061,7 +4080,7 @@ index 2016b5d..c145f38 100644
 +      nv_global_env_row_active = false;
 +      nv_global_env_row = 0;
 +
-+      if (getenv("MESA_NV_TRACE_ENV_ROUTE") != NULL) {
++      if (nv_getenv_cached("MESA_NV_TRACE_ENV_ROUTE") != NULL) {
 +         static int pushed;
 +         if (pushed++ < 200 || program_id != 0)
 +            fprintf(stderr, "NV ENVROUTE-PUSH program=%u count=%u val=%.6g %.6g %.6g %.6g\n",
@@ -4193,7 +4212,7 @@ index 2016b5d..c145f38 100644
 +{
 +   static int cached = -1;
 +   if (cached < 0)
-+      cached = getenv("MESA_NV_DEBUG") != NULL;
++      cached = nv_getenv_cached("MESA_NV_DEBUG") != NULL;
 +   return cached;
 +}
 +
@@ -4737,7 +4756,7 @@ index 2016b5d..c145f38 100644
 +            }
 +         }
 +
-+         if (scalar_mode == 3 && getenv("MESA_NV_TEX_SCALAR_CPU_TRACE") != NULL) {
++         if (scalar_mode == 3 && nv_getenv_cached("MESA_NV_TEX_SCALAR_CPU_TRACE") != NULL) {
 +            fprintf(stderr,
 +                    "nvlegacy SCALAR-LOAD prog=%u target=%#x filter=%d unit=%#x has=%d aux=%u coord=%u applied=%d\n",
 +                    (unsigned) prog->Id, (unsigned) target,
@@ -4999,10 +5018,18 @@ index 2016b5d..c145f38 100644
           default:
              _mesa_error(ctx, GL_INVALID_ENUM, "glGetProgramivARB(pname)");
 diff --git a/src/mesa/main/arrayobj.c b/src/mesa/main/arrayobj.c
-index e96aaab..f9432ba 100644
+index e96aaab..bc598ea 100644
 --- a/src/mesa/main/arrayobj.c
 +++ b/src/mesa/main/arrayobj.c
-@@ -335,6 +335,8 @@ _mesa_new_vao(struct gl_context *ctx, GLuint name)
+@@ -41,6 +41,7 @@
+ 
+ 
+ #include "util/glheader.h"
++#include "main/nv_extensions.h"
+ #include "hash.h"
+ #include "image.h"
+ 
+@@ -335,6 +336,8 @@ _mesa_new_vao(struct gl_context *ctx, GLuint name)
  void
  _mesa_delete_vao(struct gl_context *ctx, struct gl_vertex_array_object *obj)
  {
@@ -5040,10 +5067,18 @@ index b2d49c4..7da0915 100644
  
     if (ctx->AttribStackDepth == 0) {
 diff --git a/src/mesa/main/blend.c b/src/mesa/main/blend.c
-index a1804d2..cf4f234 100644
+index a1804d2..9110f50 100644
 --- a/src/mesa/main/blend.c
 +++ b/src/mesa/main/blend.c
-@@ -266,6 +266,7 @@ blend_func_separate(struct gl_context *ctx,
+@@ -30,6 +30,7 @@
+ 
+ 
+ #include "util/glheader.h"
++#include "main/nv_extensions.h"
+ #include "blend.h"
+ #include "context.h"
+ #include "draw_validate.h"
+@@ -266,6 +267,7 @@ blend_func_separate(struct gl_context *ctx,
  }
  
  
@@ -5052,10 +5087,18 @@ index a1804d2..cf4f234 100644
   * Specify the blending operation.
   *
 diff --git a/src/mesa/main/blit.c b/src/mesa/main/blit.c
-index 018c118..8370f59 100644
+index 018c118..aacaa96 100644
 --- a/src/mesa/main/blit.c
 +++ b/src/mesa/main/blit.c
-@@ -39,7 +39,37 @@
+@@ -28,6 +28,7 @@
+  */
+ 
+ #include <stdbool.h>
++#include "main/nv_extensions.h"
+ #include <stdio.h>
+ 
+ #include "context.h"
+@@ -39,7 +40,37 @@
  #include "image.h"
  #include "mtypes.h"
  #include "macros.h"
@@ -5074,7 +5117,7 @@ index 018c118..8370f59 100644
 +   static int cached = -1;
 +
 +   if (cached < 0) {
-+      const char *v = getenv("MESA_NV_RT_ALIAS_SHARE");
++      const char *v = nv_getenv_cached("MESA_NV_RT_ALIAS_SHARE");
 +      cached = (v && atoi(v)) ? 1 : 0;
 +   }
 +   return cached;
@@ -5086,14 +5129,14 @@ index 018c118..8370f59 100644
 +   static int cached = -1;
 +
 +   if (cached < 0)
-+      cached = getenv("MESA_NV_RT_ALIAS_TRACE") ? 1 : 0;
++      cached = nv_getenv_cached("MESA_NV_RT_ALIAS_TRACE") ? 1 : 0;
 +   return cached;
 +}
 +#include "formats.h"
  #include "renderbuffer.h"
  #include "state.h"
  #include "api_exec_decl.h"
-@@ -323,6 +353,8 @@ validate_stencil_buffer(struct gl_context *ctx, struct gl_framebuffer *readFb,
+@@ -323,6 +354,8 @@ validate_stencil_buffer(struct gl_context *ctx, struct gl_framebuffer *readFb,
  }
  
  
@@ -5102,7 +5145,7 @@ index 018c118..8370f59 100644
  static bool
  validate_depth_buffer(struct gl_context *ctx, struct gl_framebuffer *readFb,
                        struct gl_framebuffer *drawFb, const char *func)
-@@ -344,6 +376,23 @@ validate_depth_buffer(struct gl_context *ctx, struct gl_framebuffer *readFb,
+@@ -344,6 +377,23 @@ validate_depth_buffer(struct gl_context *ctx, struct gl_framebuffer *readFb,
          _mesa_get_format_bits(drawRb->Format, GL_DEPTH_BITS)) ||
         (_mesa_get_format_datatype(readRb->Format) !=
          _mesa_get_format_datatype(drawRb->Format))) {
@@ -5120,13 +5163,13 @@ index 018c118..8370f59 100644
 +       * the diagnostics patch, but dropping the depth part of the blit is a feature,
 +       * not a diagnostic.
 +       */
-+      if (!getenv("MESA_NV_STRICT_BLIT")) {
++      if (!nv_getenv_cached("MESA_NV_STRICT_BLIT")) {
 +         return false;
 +      }
        _mesa_error(ctx, GL_INVALID_OPERATION,
                    "%s(depth attachment format mismatch)", func);
        return false;
-@@ -643,6 +692,37 @@ blit_framebuffer(struct gl_context *ctx,
+@@ -643,6 +693,37 @@ blit_framebuffer(struct gl_context *ctx,
        return;
     }
  
@@ -5164,14 +5207,14 @@ index 018c118..8370f59 100644
     /* Update completeness status of readFb and drawFb. */
     _mesa_update_framebuffer(ctx, readFb, drawFb);
  
-@@ -798,8 +878,12 @@ blit_framebuffer(struct gl_context *ctx,
+@@ -798,8 +879,12 @@ blit_framebuffer(struct gl_context *ctx,
        if ((readRb == NULL) || (drawRb == NULL)) {
           mask &= ~GL_DEPTH_BUFFER_BIT;
        } else if (!no_error) {
 -         if (!validate_depth_buffer(ctx, readFb, drawFb, func))
 -            return;
 +         if (!validate_depth_buffer(ctx, readFb, drawFb, func)) {
-+            if (getenv("MESA_NV_STRICT_BLIT"))
++            if (nv_getenv_cached("MESA_NV_STRICT_BLIT"))
 +               return;
 +            /* Legacy behaviour: keep the colour copy, drop the depth part. */
 +            mask &= ~GL_DEPTH_BUFFER_BIT;
@@ -5179,7 +5222,7 @@ index 018c118..8370f59 100644
        }
     }
  
-@@ -859,10 +943,40 @@ blit_framebuffer(struct gl_context *ctx,
+@@ -859,10 +944,40 @@ blit_framebuffer(struct gl_context *ctx,
        return;
     }
  
@@ -5237,19 +5280,20 @@ index 24f46c5..2392fcf 100644
 +
  #endif /* BLIT_H */
 diff --git a/src/mesa/main/bufferobj.c b/src/mesa/main/bufferobj.c
-index 3c60ed8..c30f9a6 100644
+index 3c60ed8..5cf5ffd 100644
 --- a/src/mesa/main/bufferobj.c
 +++ b/src/mesa/main/bufferobj.c
-@@ -31,6 +31,8 @@
+@@ -31,6 +31,9 @@
   */
  
  #include <stdbool.h>
++#include "main/nv_extensions.h"
 +#include <stdio.h>
 +#include <stdlib.h>
  #include <inttypes.h>  /* for PRId64 macro */
  #include "util/u_debug.h"
  #include "util/glheader.h"
-@@ -41,6 +43,13 @@
+@@ -41,6 +44,13 @@
  #include "externalobjects.h"
  #include "mtypes.h"
  #include "shared.h"
@@ -5263,31 +5307,31 @@ index 3c60ed8..c30f9a6 100644
  #include "teximage.h"
  #include "glformats.h"
  #include "texstore.h"
-@@ -320,7 +329,11 @@ bufferobj_data(struct gl_context *ctx,
+@@ -320,7 +330,11 @@ bufferobj_data(struct gl_context *ctx,
     obj->Usage = usage;
     obj->StorageFlags = storageFlags;
  
-+   if (getenv("MESA_NV_TRACE_BUFFER_DATA"))
++   if (nv_getenv_cached("MESA_NV_TRACE_BUFFER_DATA"))
 +      fprintf(stderr, "MESA-NV BUF-DATA before-release name=%u size=%lld mapped=%d\n", obj->Name, (long long) size, is_mapped);
     _mesa_bufferobj_release_buffer(ctx, obj);
-+   if (getenv("MESA_NV_TRACE_BUFFER_DATA"))
++   if (nv_getenv_cached("MESA_NV_TRACE_BUFFER_DATA"))
 +      fprintf(stderr, "MESA-NV BUF-DATA after-release name=%u\n", obj->Name);
  
     unsigned bindings = buffer_target_to_bind_flags(target);
  
-@@ -357,7 +370,11 @@ bufferobj_data(struct gl_context *ctx,
+@@ -357,7 +371,11 @@ bufferobj_data(struct gl_context *ctx,
              screen->resource_from_user_memory(screen, &buffer, (void*)data);
        }
        else {
-+         if (getenv("MESA_NV_TRACE_BUFFER_DATA"))
++         if (nv_getenv_cached("MESA_NV_TRACE_BUFFER_DATA"))
 +            fprintf(stderr, "MESA-NV BUF-DATA before-create name=%u size=%lld bind=%#x usage=%#x\n", obj->Name, (long long) size, bindings, buffer.usage);
           obj->buffer = screen->resource_create(screen, &buffer);
-+         if (getenv("MESA_NV_TRACE_BUFFER_DATA"))
++         if (nv_getenv_cached("MESA_NV_TRACE_BUFFER_DATA"))
 +            fprintf(stderr, "MESA-NV BUF-DATA after-create name=%u res=%p\n", obj->Name, (void*) obj->buffer);
  
           if (obj->buffer && data)
              pipe->buffer_subdata(pipe, obj->buffer,
-@@ -568,6 +585,7 @@ _mesa_bufferobj_unmap(struct gl_context *ctx, struct gl_buffer_object *obj,
+@@ -568,6 +586,7 @@ _mesa_bufferobj_unmap(struct gl_context *ctx, struct gl_buffer_object *obj,
  {
     struct pipe_context *pipe = ctx->pipe;
  
@@ -5295,7 +5339,7 @@ index 3c60ed8..c30f9a6 100644
     if (obj->Mappings[index].Length)
        pipe_buffer_unmap(pipe, obj->transfer[index]);
  
-@@ -1537,9 +1555,10 @@ _mesa_BindBuffer_no_error(GLenum target, GLuint buffer)
+@@ -1537,9 +1556,10 @@ _mesa_BindBuffer_no_error(GLenum target, GLuint buffer)
  void GLAPIENTRY
  _mesa_BindBuffer(GLenum target, GLuint buffer)
  {
@@ -5307,7 +5351,7 @@ index 3c60ed8..c30f9a6 100644
     if (!bindTarget) {
        _mesa_error(ctx, GL_INVALID_ENUM, "glBindBufferARB(target %s)",
                    _mesa_enum_to_string(target));
-@@ -1547,6 +1566,13 @@ _mesa_BindBuffer(GLenum target, GLuint buffer)
+@@ -1547,6 +1567,13 @@ _mesa_BindBuffer(GLenum target, GLuint buffer)
     }
  
     bind_buffer_object(ctx, bindTarget, buffer, false);
@@ -5321,7 +5365,7 @@ index 3c60ed8..c30f9a6 100644
  }
  
  /**
-@@ -1935,7 +1961,7 @@ _mesa_DeleteBuffers_no_error(GLsizei n, const GLuint *ids)
+@@ -1935,7 +1962,7 @@ _mesa_DeleteBuffers_no_error(GLsizei n, const GLuint *ids)
  void GLAPIENTRY
  _mesa_DeleteBuffers(GLsizei n, const GLuint *ids)
  {
@@ -5330,7 +5374,7 @@ index 3c60ed8..c30f9a6 100644
  
     if (n < 0) {
        _mesa_error(ctx, GL_INVALID_VALUE, "glDeleteBuffersARB(n)");
-@@ -2028,7 +2054,7 @@ _mesa_GenBuffers_no_error(GLsizei n, GLuint *buffers)
+@@ -2028,7 +2055,7 @@ _mesa_GenBuffers_no_error(GLsizei n, GLuint *buffers)
  void GLAPIENTRY
  _mesa_GenBuffers(GLsizei n, GLuint *buffers)
  {
@@ -5339,7 +5383,7 @@ index 3c60ed8..c30f9a6 100644
     create_buffers_err(ctx, n, buffers, false);
  }
  
-@@ -2144,6 +2170,7 @@ buffer_storage(struct gl_context *ctx, struct gl_buffer_object *bufObj,
+@@ -2144,6 +2171,7 @@ buffer_storage(struct gl_context *ctx, struct gl_buffer_object *bufObj,
     /* Unmap the existing buffer.  We'll replace it now.  Not an error. */
     _mesa_buffer_unmap_all_mappings(ctx, bufObj);
  
@@ -5347,7 +5391,7 @@ index 3c60ed8..c30f9a6 100644
     FLUSH_VERTICES(ctx, 0, 0);
  
     bufObj->Immutable = GL_TRUE;
-@@ -2254,7 +2281,7 @@ void GLAPIENTRY
+@@ -2254,7 +2282,7 @@ void GLAPIENTRY
  _mesa_BufferStorage(GLenum target, GLsizeiptr size, const GLvoid *data,
                      GLbitfield flags)
  {
@@ -5356,7 +5400,7 @@ index 3c60ed8..c30f9a6 100644
                            false, false, false, "glBufferStorage");
  }
  
-@@ -2340,6 +2367,7 @@ buffer_data(struct gl_context *ctx, struct gl_buffer_object *bufObj,
+@@ -2340,6 +2368,7 @@ buffer_data(struct gl_context *ctx, struct gl_buffer_object *bufObj,
  {
     bool valid_usage;
  
@@ -5364,44 +5408,44 @@ index 3c60ed8..c30f9a6 100644
     if (!no_error) {
        if (size < 0) {
           _mesa_error(ctx, GL_INVALID_VALUE, "%s(size < 0)", func);
-@@ -2382,7 +2410,11 @@ buffer_data(struct gl_context *ctx, struct gl_buffer_object *bufObj,
+@@ -2382,7 +2411,11 @@ buffer_data(struct gl_context *ctx, struct gl_buffer_object *bufObj,
     /* Unmap the existing buffer.  We'll replace it now.  Not an error. */
     _mesa_buffer_unmap_all_mappings(ctx, bufObj);
  
-+   if (getenv("MESA_NV_TRACE_BUFFER_DATA"))
++   if (nv_getenv_cached("MESA_NV_TRACE_BUFFER_DATA"))
 +      fprintf(stderr, "MESA-NV BUF-DATA before-flush name=%u size=%lld\n", bufObj->Name, (long long) size);
     FLUSH_VERTICES(ctx, 0, 0);
-+   if (getenv("MESA_NV_TRACE_BUFFER_DATA"))
++   if (nv_getenv_cached("MESA_NV_TRACE_BUFFER_DATA"))
 +      fprintf(stderr, "MESA-NV BUF-DATA after-flush name=%u size=%lld\n", bufObj->Name, (long long) size);
  
     bufObj->MinMaxCacheDirty = true;
  
-@@ -2395,11 +2427,15 @@ buffer_data(struct gl_context *ctx, struct gl_buffer_object *bufObj,
+@@ -2395,11 +2428,15 @@ buffer_data(struct gl_context *ctx, struct gl_buffer_object *bufObj,
     size += 100;
  #endif
  
-+   if (getenv("MESA_NV_TRACE_BUFFER_DATA"))
++   if (nv_getenv_cached("MESA_NV_TRACE_BUFFER_DATA"))
 +      fprintf(stderr, "MESA-NV BUF-DATA before-storage name=%u size=%lld\n", bufObj->Name, (long long) size);
     if (!_mesa_bufferobj_data(ctx, target, size, data, usage,
                               GL_MAP_READ_BIT |
                               GL_MAP_WRITE_BIT |
                               GL_DYNAMIC_STORAGE_BIT,
                               bufObj)) {
-+      if (getenv("MESA_NV_TRACE_BUFFER_DATA"))
++      if (nv_getenv_cached("MESA_NV_TRACE_BUFFER_DATA"))
 +         fprintf(stderr, "MESA-NV BUF-DATA storage-failed name=%u size=%lld\n", bufObj->Name, (long long) size);
        if (target == GL_EXTERNAL_VIRTUAL_MEMORY_BUFFER_AMD) {
           if (!no_error) {
              /* From GL_AMD_pinned_memory:
-@@ -2414,6 +2450,8 @@ buffer_data(struct gl_context *ctx, struct gl_buffer_object *bufObj,
+@@ -2414,6 +2451,8 @@ buffer_data(struct gl_context *ctx, struct gl_buffer_object *bufObj,
           _mesa_error(ctx, GL_OUT_OF_MEMORY, "%s", func);
        }
     }
-+   if (getenv("MESA_NV_TRACE_BUFFER_DATA"))
++   if (nv_getenv_cached("MESA_NV_TRACE_BUFFER_DATA"))
 +      fprintf(stderr, "MESA-NV BUF-DATA exit name=%u size=%lld\n", bufObj->Name, (long long) size);
  }
  
  static void
-@@ -2455,7 +2493,7 @@ void GLAPIENTRY
+@@ -2455,7 +2494,7 @@ void GLAPIENTRY
  _mesa_BufferData(GLenum target, GLsizeiptr size,
                   const GLvoid *data, GLenum usage)
  {
@@ -5410,7 +5454,7 @@ index 3c60ed8..c30f9a6 100644
     struct gl_buffer_object *bufObj;
  
     bufObj = get_buffer(ctx, "glBufferData", target, GL_INVALID_OPERATION);
-@@ -2604,6 +2642,7 @@ buffer_sub_data(GLenum target, GLuint buffer, GLintptr offset,
+@@ -2604,6 +2643,7 @@ buffer_sub_data(GLenum target, GLuint buffer, GLintptr offset,
        }
     }
  
@@ -5418,7 +5462,7 @@ index 3c60ed8..c30f9a6 100644
     if (no_error || validate_buffer_sub_data(ctx, bufObj, offset, size, func))
        _mesa_buffer_sub_data(ctx, bufObj, offset, size, data);
  }
-@@ -2622,7 +2661,7 @@ void GLAPIENTRY
+@@ -2622,7 +2662,7 @@ void GLAPIENTRY
  _mesa_BufferSubData(GLenum target, GLintptr offset,
                      GLsizeiptr size, const GLvoid *data)
  {
@@ -5427,7 +5471,7 @@ index 3c60ed8..c30f9a6 100644
                     "glBufferSubData");
  }
  
-@@ -2685,6 +2724,7 @@ _mesa_GetBufferSubData(GLenum target, GLintptr offset,
+@@ -2685,6 +2725,7 @@ _mesa_GetBufferSubData(GLenum target, GLintptr offset,
     }
  
     bufferobj_get_subdata(ctx, offset, size, data, bufObj);
@@ -5435,7 +5479,7 @@ index 3c60ed8..c30f9a6 100644
  }
  
  void GLAPIENTRY
-@@ -2981,10 +3021,14 @@ _mesa_ClearNamedBufferSubDataEXT(GLuint buffer, GLenum internalformat,
+@@ -2981,10 +3022,14 @@ _mesa_ClearNamedBufferSubDataEXT(GLuint buffer, GLenum internalformat,
                                 true);
  }
  
@@ -5451,7 +5495,7 @@ index 3c60ed8..c30f9a6 100644
     bufObj->Mappings[MAP_USER].AccessFlags = 0;
     assert(bufObj->Mappings[MAP_USER].Pointer == NULL);
     assert(bufObj->Mappings[MAP_USER].Offset == 0);
-@@ -3058,14 +3102,19 @@ _mesa_UnmapBuffer_no_error(GLenum target)
+@@ -3058,14 +3103,19 @@ _mesa_UnmapBuffer_no_error(GLenum target)
  GLboolean GLAPIENTRY
  _mesa_UnmapBuffer(GLenum target)
  {
@@ -5473,7 +5517,7 @@ index 3c60ed8..c30f9a6 100644
  }
  
  GLboolean GLAPIENTRY
-@@ -3678,6 +3727,7 @@ map_buffer_range(struct gl_context *ctx, struct gl_buffer_object *bufObj,
+@@ -3678,6 +3728,7 @@ map_buffer_range(struct gl_context *ctx, struct gl_buffer_object *bufObj,
                   GLintptr offset, GLsizeiptr length, GLbitfield access,
                   const char *func)
  {
@@ -5481,16 +5525,16 @@ index 3c60ed8..c30f9a6 100644
     if (!bufObj->Size) {
        _mesa_error(ctx, GL_OUT_OF_MEMORY, "%s(buffer size = 0)", func);
        return NULL;
-@@ -3685,6 +3735,8 @@ map_buffer_range(struct gl_context *ctx, struct gl_buffer_object *bufObj,
+@@ -3685,6 +3736,8 @@ map_buffer_range(struct gl_context *ctx, struct gl_buffer_object *bufObj,
  
     void *map = _mesa_bufferobj_map_range(ctx, offset, length, access, bufObj,
                                           MAP_USER);
-+   if (getenv("MESA_NV_TRACE_NVTF"))
++   if (nv_getenv_cached("MESA_NV_TRACE_NVTF"))
 +      fprintf(stderr, "BUFFER map:returned %p\n", map);
     if (!map) {
        _mesa_error(ctx, GL_OUT_OF_MEMORY, "%s(map failed)", func);
     }
-@@ -3748,7 +3800,7 @@ void * GLAPIENTRY
+@@ -3748,7 +3801,7 @@ void * GLAPIENTRY
  _mesa_MapBufferRange(GLenum target, GLintptr offset, GLsizeiptr length,
                       GLbitfield access)
  {
@@ -5499,7 +5543,7 @@ index 3c60ed8..c30f9a6 100644
     struct gl_buffer_object *bufObj;
  
     if (!ctx->Extensions.ARB_map_buffer_range) {
-@@ -3875,9 +3927,11 @@ _mesa_MapBuffer_no_error(GLenum target, GLenum access)
+@@ -3875,9 +3928,11 @@ _mesa_MapBuffer_no_error(GLenum target, GLenum access)
  void * GLAPIENTRY
  _mesa_MapBuffer(GLenum target, GLenum access)
  {
@@ -5512,7 +5556,7 @@ index 3c60ed8..c30f9a6 100644
  
     if (!get_map_buffer_access_flags(ctx, access, &accessFlags)) {
        _mesa_error(ctx, GL_INVALID_ENUM, "glMapBuffer(invalid access)");
-@@ -3892,8 +3946,11 @@ _mesa_MapBuffer(GLenum target, GLenum access)
+@@ -3892,8 +3947,11 @@ _mesa_MapBuffer(GLenum target, GLenum access)
                                    "glMapBuffer"))
        return NULL;
  
@@ -5526,7 +5570,7 @@ index 3c60ed8..c30f9a6 100644
  }
  
  void * GLAPIENTRY
-@@ -4562,7 +4619,14 @@ error_check_bind_xfb_buffers(struct gl_context *ctx,
+@@ -4562,7 +4620,14 @@ error_check_bind_xfb_buffers(struct gl_context *ctx,
      * We assume that this is also meant to apply to BindBuffersRange
      * and BindBuffersBase.
      */
@@ -5543,10 +5587,18 @@ index 3c60ed8..c30f9a6 100644
                    "%s(Changing transform feedback buffers while "
                    "transform feedback is active)", caller);
 diff --git a/src/mesa/main/buffers.c b/src/mesa/main/buffers.c
-index de95346..477243e 100644
+index de95346..61c612b 100644
 --- a/src/mesa/main/buffers.c
 +++ b/src/mesa/main/buffers.c
-@@ -283,6 +283,48 @@ is_legal_es3_readbuffer_enum(GLenum buf)
+@@ -31,6 +31,7 @@
+ 
+ 
+ #include "util/glheader.h"
++#include "main/nv_extensions.h"
+ #include "buffers.h"
+ #include "context.h"
+ #include "draw_validate.h"
+@@ -283,6 +284,48 @@ is_legal_es3_readbuffer_enum(GLenum buf)
   *
   * See the GL_EXT_framebuffer_object spec for more info.
   */
@@ -5584,7 +5636,7 @@ index de95346..477243e 100644
 +
 +   (void) ctx;   /* the translation depends on the framebuffer, not on the context */
 +   if (is_active < 0)
-+      is_active = getenv("MESA_NV_LEGACY_BUFFERS") ? 1 : 0;
++      is_active = nv_getenv_cached("MESA_NV_LEGACY_BUFFERS") ? 1 : 0;
 +   if (!is_active || fb == NULL || fb->Name == 0 || _mesa_is_winsys_fbo(fb))
 +      return b;
 +   if (!nvlegacy_buffer_name_legacy(b))
@@ -5595,7 +5647,7 @@ index de95346..477243e 100644
  static ALWAYS_INLINE void
  draw_buffer(struct gl_context *ctx, struct gl_framebuffer *fb,
              GLenum buffer, const char *caller, bool no_error)
-@@ -297,7 +339,7 @@ draw_buffer(struct gl_context *ctx, struct gl_framebuffer *fb,
+@@ -297,7 +340,7 @@ draw_buffer(struct gl_context *ctx, struct gl_framebuffer *fb,
     else {
        const GLbitfield supportedMask
           = supported_buffer_bitmask(ctx, fb);
@@ -5604,7 +5656,7 @@ index de95346..477243e 100644
        if (!no_error && destMask == BAD_MASK) {
           /* totally bogus buffer */
           _mesa_error(ctx, GL_INVALID_ENUM, "%s(invalid buffer %s)", caller,
-@@ -947,7 +989,7 @@ read_buffer(struct gl_context *ctx, struct gl_framebuffer *fb,
+@@ -947,7 +990,7 @@ read_buffer(struct gl_context *ctx, struct gl_framebuffer *fb,
            !is_legal_es3_readbuffer_enum(buffer))
           srcBuffer = BUFFER_NONE;
        else
@@ -5613,7 +5665,7 @@ index de95346..477243e 100644
  
        if (!no_error) {
           GLbitfield supportedMask;
-@@ -1022,6 +1064,8 @@ void GLAPIENTRY
+@@ -1022,6 +1065,8 @@ void GLAPIENTRY
  _mesa_ReadBuffer(GLenum buffer)
  {
     GET_CURRENT_CONTEXT(ctx);
@@ -5623,10 +5675,14 @@ index de95346..477243e 100644
  }
  
 diff --git a/src/mesa/main/clear.c b/src/mesa/main/clear.c
-index 0edb902..0b13928 100644
+index 0edb902..a8560b2 100644
 --- a/src/mesa/main/clear.c
 +++ b/src/mesa/main/clear.c
-@@ -34,6 +34,7 @@
+@@ -31,9 +31,11 @@
+ 
+ 
+ #include "glformats.h"
++#include "main/nv_extensions.h"
  #include "util/glheader.h"
  #include "context.h"
  #include "enums.h"
@@ -5634,7 +5690,7 @@ index 0edb902..0b13928 100644
  #include "fbobject.h"
  #include "get.h"
  #include "macros.h"
-@@ -238,6 +239,39 @@ void GLAPIENTRY
+@@ -238,6 +240,39 @@ void GLAPIENTRY
  _mesa_Clear(GLbitfield mask)
  {
     GET_CURRENT_CONTEXT(ctx);
@@ -5649,8 +5705,8 @@ index 0edb902..0b13928 100644
 +      static int fc = -1;
 +
 +      if (fc < 0)
-+         fc = getenv("MESA_NV_FORCE_DEPTH_CLEAR")
-+              ? atoi(getenv("MESA_NV_FORCE_DEPTH_CLEAR")) : 0;
++         fc = nv_getenv_cached("MESA_NV_FORCE_DEPTH_CLEAR")
++              ? atoi(nv_getenv_cached("MESA_NV_FORCE_DEPTH_CLEAR")) : 0;
 +      if (fc && mask == 0 && _mesa_is_winsys_fbo(ctx->DrawBuffer)) {
 +         mask |= GL_DEPTH_BUFFER_BIT;
 +         if (fc >= 2)
@@ -5663,7 +5719,7 @@ index 0edb902..0b13928 100644
 +       * fully magenta the geometry does not reach the screen at all; if instead dark shapes appear on top
 +       * of the magenta, fragments do arrive and are black (a colour problem, not a geometry one).
 +       */
-+   if (getenv("MESA_NV_CLEAR_MAGENTA") &&
++   if (nv_getenv_cached("MESA_NV_CLEAR_MAGENTA") &&
 +       ctx->Color.ClearColor.f[0] == 0.0f &&
 +       ctx->Color.ClearColor.f[1] == 0.0f &&
 +       ctx->Color.ClearColor.f[2] == 0.0f) {
@@ -5969,12 +6025,14 @@ index 992fadd..ffff819 100644
        ctx->Driver.DrawGallium(ctx, &info, 0, NULL, draw, primcount);
     } else {
 diff --git a/src/mesa/main/drawpix.c b/src/mesa/main/drawpix.c
-index bc32ed8..bbeab1c 100644
+index bc32ed8..997e073 100644
 --- a/src/mesa/main/drawpix.c
 +++ b/src/mesa/main/drawpix.c
-@@ -24,7 +24,9 @@
+@@ -23,8 +23,11 @@
+  */
  
  #include "util/glheader.h"
++#include "main/nv_extensions.h"
  #include "draw_validate.h"
 +#include "nv_extensions.h"
  #include "bufferobj.h"
@@ -5982,7 +6040,7 @@ index bc32ed8..bbeab1c 100644
  #include "context.h"
  #include "enums.h"
  #include "feedback.h"
-@@ -54,6 +56,7 @@ _mesa_DrawPixels( GLsizei width, GLsizei height,
+@@ -54,6 +57,7 @@ _mesa_DrawPixels( GLsizei width, GLsizei height,
  
     FLUSH_VERTICES(ctx, 0, 0);
  
@@ -5990,7 +6048,7 @@ index bc32ed8..bbeab1c 100644
     if (width < 0 || height < 0) {
        _mesa_error( ctx, GL_INVALID_VALUE, "glDrawPixels(width or height < 0)" );
        return;
-@@ -321,8 +324,9 @@ _mesa_bitmap(struct gl_context *ctx, GLsizei width, GLsizei height,
+@@ -321,8 +325,9 @@ _mesa_bitmap(struct gl_context *ctx, GLsizei width, GLsizei height,
        return;
     }
  
@@ -6002,7 +6060,7 @@ index bc32ed8..bbeab1c 100644
     if (ctx->RenderMode == GL_RENDER) {
        /* Truncate, to satisfy conformance tests (matches SGI's OpenGL). */
 diff --git a/src/mesa/main/enable.c b/src/mesa/main/enable.c
-index 9af858a..1eb93ef 100644
+index 9af858a..377498f 100644
 --- a/src/mesa/main/enable.c
 +++ b/src/mesa/main/enable.c
 @@ -35,7 +35,9 @@
@@ -6135,7 +6193,7 @@ index 9af858a..1eb93ef 100644
 +    */
 +   {
 +      static unsigned nen_n;
-+      const char *env = getenv("MESA_NV_TRACE_ENABLE");
++      const char *env = nv_getenv_cached("MESA_NV_TRACE_ENABLE");
 +   }
 +   if (cap >= GL_TEXTURE0 &&
 +       cap < GL_TEXTURE0 + ctx->Const.MaxTextureUnits &&
@@ -6301,18 +6359,19 @@ index 7a064ac..4319ffd 100644
 +
  #endif
 diff --git a/src/mesa/main/errors.c b/src/mesa/main/errors.c
-index 58e152e..930cd88 100644
+index 58e152e..49fc48b 100644
 --- a/src/mesa/main/errors.c
 +++ b/src/mesa/main/errors.c
-@@ -29,6 +29,7 @@
+@@ -29,6 +29,8 @@
  
  
  #include <stdarg.h>
++#include "main/nv_extensions.h"
 +#include <stdlib.h>
  #include <stdio.h>
  #include "errors.h"
  #include "enums.h"
-@@ -226,6 +227,7 @@ _mesa_gl_debug(struct gl_context *ctx,
+@@ -226,6 +228,7 @@ _mesa_gl_debug(struct gl_context *ctx,
   * \param error the error value.
   * \param fmtString printf() style format string, followed by optional args
   */
@@ -6320,7 +6379,7 @@ index 58e152e..930cd88 100644
  void
  _mesa_error( struct gl_context *ctx, GLenum error, const char *fmtString, ... )
  {
-@@ -277,6 +279,7 @@ _mesa_error( struct gl_context *ctx, GLenum error, const char *fmtString, ... )
+@@ -277,6 +280,7 @@ _mesa_error( struct gl_context *ctx, GLenum error, const char *fmtString, ... )
           return;
        }
  
@@ -6329,10 +6388,18 @@ index 58e152e..930cd88 100644
        if (do_output) {
           mesa_log_if_debug(MESA_LOG_ERROR, s2);
 diff --git a/src/mesa/main/extensions.c b/src/mesa/main/extensions.c
-index ad9617d..f05b9bb 100644
+index ad9617d..9e9ab13 100644
 --- a/src/mesa/main/extensions.c
 +++ b/src/mesa/main/extensions.c
-@@ -294,6 +294,36 @@ _mesa_init_extensions(struct gl_extensions *extensions)
+@@ -30,6 +30,7 @@
+  */
+ 
+ #include "util/os_misc.h"
++#include "main/nv_extensions.h"
+ 
+ #include "util/glheader.h"
+ 
+@@ -294,6 +295,36 @@ _mesa_init_extensions(struct gl_extensions *extensions)
     extensions->MESA_framebuffer_flip_y = GL_TRUE;
  
     extensions->NV_copy_image = GL_TRUE;
@@ -6369,7 +6436,7 @@ index ad9617d..f05b9bb 100644
     extensions->NV_fog_distance = GL_TRUE;
     extensions->NV_texture_env_combine4 = GL_TRUE;
     extensions->NV_texture_rectangle = GL_TRUE;
-@@ -351,6 +381,38 @@ extension_compare(const void *p1, const void *p2)
+@@ -351,6 +382,38 @@ extension_compare(const void *p1, const void *p2)
   * Construct the GL_EXTENSIONS string.  Called the first time that
   * glGetString(GL_EXTENSIONS) is called.
   */
@@ -6392,7 +6459,7 @@ index ad9617d..f05b9bb 100644
 +static bool
 +nv4_advertise_enabled(void)
 +{
-+   const char *e = getenv("MESA_NV_ADVERTISE_NV4");
++   const char *e = nv_getenv_cached("MESA_NV_ADVERTISE_NV4");
 +
 +   return e == NULL || strcmp(e, "0") != 0;
 +}
@@ -6400,7 +6467,7 @@ index ad9617d..f05b9bb 100644
 +static bool
 +nv_tf_advertise_enabled(void)
 +{
-+   const char *e = getenv("MESA_NV_ADVERTISE_NV_TF");
++   const char *e = nv_getenv_cached("MESA_NV_ADVERTISE_NV_TF");
 +
 +   return e == NULL || strcmp(e, "0") != 0;
 +}
@@ -6408,7 +6475,7 @@ index ad9617d..f05b9bb 100644
  GLubyte*
  _mesa_make_extension_string(struct gl_context *ctx)
  {
-@@ -391,6 +453,15 @@ _mesa_make_extension_string(struct gl_context *ctx)
+@@ -391,6 +454,15 @@ _mesa_make_extension_string(struct gl_context *ctx)
        if (unrecognized_extensions.names[k])
           length += 1 + strlen(unrecognized_extensions.names[k]); /* +1 for space */
  
@@ -6424,7 +6491,7 @@ index ad9617d..f05b9bb 100644
     exts = calloc(align_uintptr(length + 1, 4), sizeof(char));
     if (exts == NULL) {
        return NULL;
-@@ -427,7 +498,18 @@ _mesa_make_extension_string(struct gl_context *ctx)
+@@ -427,7 +499,18 @@ _mesa_make_extension_string(struct gl_context *ctx)
           strcat(exts, " ");
        }
     }
@@ -6444,7 +6511,7 @@ index ad9617d..f05b9bb 100644
     return (GLubyte *) exts;
  }
  
-@@ -452,6 +534,10 @@ _mesa_get_extension_count(struct gl_context *ctx)
+@@ -452,6 +535,10 @@ _mesa_get_extension_count(struct gl_context *ctx)
        if (unrecognized_extensions.names[k])
           ctx->Extensions.Count++;
     }
@@ -6455,7 +6522,7 @@ index ad9617d..f05b9bb 100644
     return ctx->Extensions.Count;
  }
  
-@@ -481,5 +567,19 @@ _mesa_get_enabled_extension(struct gl_context *ctx, GLuint index)
+@@ -481,5 +568,19 @@ _mesa_get_enabled_extension(struct gl_context *ctx, GLuint index)
              ++n;
        }
     }
@@ -6519,10 +6586,18 @@ index ecfc6cd..c0a137e 100644
  EXT(NV_draw_buffers                         , dummy_true                             ,  x ,  x ,  x , ES2, 2011)
  EXT(NV_fbo_color_attachments                , dummy_true                             ,  x ,  x ,  x , ES2, 2010)
 diff --git a/src/mesa/main/fbobject.c b/src/mesa/main/fbobject.c
-index 680bde1..541e82d 100644
+index 680bde1..b8ab7f1 100644
 --- a/src/mesa/main/fbobject.c
 +++ b/src/mesa/main/fbobject.c
-@@ -40,6 +40,10 @@
+@@ -33,6 +33,7 @@
+  */
+ 
+ #include <stdbool.h>
++#include "main/nv_extensions.h"
+ 
+ #include "buffers.h"
+ #include "context.h"
+@@ -40,6 +41,10 @@
  #include "draw_validate.h"
  #include "enums.h"
  #include "fbobject.h"
@@ -6533,7 +6608,7 @@ index 680bde1..541e82d 100644
  #include "formats.h"
  #include "framebuffer.h"
  #include "glformats.h"
-@@ -661,6 +665,111 @@ set_texture_attachment(struct gl_context *ctx,
+@@ -661,6 +666,111 @@ set_texture_attachment(struct gl_context *ctx,
     _mesa_update_texture_renderbuffer(ctx, fb, att);
  }
  
@@ -6645,7 +6720,7 @@ index 680bde1..541e82d 100644
  
  /**
   * Bind a renderbuffer to an attachment point.
-@@ -3384,6 +3493,39 @@ bind_framebuffer(GLenum target, GLuint framebuffer)
+@@ -3384,6 +3494,39 @@ bind_framebuffer(GLenum target, GLuint framebuffer)
                             bindReadBuf ? newReadFb : ctx->ReadBuffer);
  }
  
@@ -6685,7 +6760,7 @@ index 680bde1..541e82d 100644
  void
  _mesa_bind_framebuffers(struct gl_context *ctx,
                          struct gl_framebuffer *newDrawFb,
-@@ -3394,6 +3536,7 @@ _mesa_bind_framebuffers(struct gl_context *ctx,
+@@ -3394,6 +3537,7 @@ _mesa_bind_framebuffers(struct gl_context *ctx,
     const bool bindDrawBuf = oldDrawFb != newDrawFb;
     const bool bindReadBuf = oldReadFb != newReadFb;
  
@@ -6693,7 +6768,7 @@ index 680bde1..541e82d 100644
     assert(newDrawFb);
     assert(newDrawFb != &DummyFramebuffer);
  
-@@ -3435,6 +3578,9 @@ _mesa_bind_framebuffers(struct gl_context *ctx,
+@@ -3435,6 +3579,9 @@ _mesa_bind_framebuffers(struct gl_context *ctx,
  void GLAPIENTRY
  _mesa_BindFramebuffer(GLenum target, GLuint framebuffer)
  {
@@ -6703,7 +6778,7 @@ index 680bde1..541e82d 100644
     /* OpenGL ES glBindFramebuffer and glBindFramebufferOES use this same entry
      * point, but they allow the use of user-generated names.
      */
-@@ -4138,6 +4284,8 @@ _mesa_framebuffer_texture(struct gl_context *ctx, struct gl_framebuffer *fb,
+@@ -4138,6 +4285,8 @@ _mesa_framebuffer_texture(struct gl_context *ctx, struct gl_framebuffer *fb,
  
     simple_mtx_lock(&fb->Mutex);
     if (texObj) {
@@ -6712,7 +6787,7 @@ index 680bde1..541e82d 100644
        if (attachment == GL_DEPTH_ATTACHMENT &&
            texObj == fb->Attachment[BUFFER_STENCIL].Texture &&
            level == fb->Attachment[BUFFER_STENCIL].TextureLevel &&
-@@ -4263,6 +4411,7 @@ framebuffer_texture_with_dims(int dims, GLenum target, GLuint framebuffer,
+@@ -4263,6 +4412,7 @@ framebuffer_texture_with_dims(int dims, GLenum target, GLuint framebuffer,
     if (!get_texture_for_framebuffer_err(ctx, texture, false, caller, &texObj))
        return;
  
@@ -6720,7 +6795,7 @@ index 680bde1..541e82d 100644
     if (texObj) {
        if (!check_textarget(ctx, dims, texObj->Target, textarget, caller))
           return;
-@@ -6069,3 +6218,256 @@ _mesa_EvaluateDepthValuesARB(void)
+@@ -6069,3 +6219,256 @@ _mesa_EvaluateDepthValuesARB(void)
  
     ctx->pipe->evaluate_depth_buffer(ctx->pipe);
  }
@@ -7136,10 +7211,18 @@ index 4bd52d3..051375e 100644
    [ "RGBA_SIGNED_COMPONENTS_EXT", "LOC_CUSTOM, TYPE_INT_4, 0, extra_EXT_packed_float" ],
  
 diff --git a/src/mesa/main/getstring.c b/src/mesa/main/getstring.c
-index 1fb121c..80bac17 100644
+index 1fb121c..bd924c7 100644
 --- a/src/mesa/main/getstring.c
 +++ b/src/mesa/main/getstring.c
-@@ -168,7 +168,9 @@ _mesa_GetString( GLenum name )
+@@ -24,6 +24,7 @@
+ 
+ 
+ #include <stdbool.h>
++#include "main/nv_extensions.h"
+ #include "util/glheader.h"
+ #include "context.h"
+ #include "debug_output.h"
+@@ -168,7 +169,9 @@ _mesa_GetString( GLenum name )
        case GL_PROGRAM_ERROR_STRING_ARB:
           if (_mesa_is_desktop_gl_compat(ctx) &&
               (ctx->Extensions.ARB_fragment_program ||
@@ -7404,10 +7487,18 @@ index 014106c..058458a 100644
           if (!_mesa_is_desktop_gl_compat(ctx) && !_mesa_is_gles1(ctx))
              goto invalid_target;
 diff --git a/src/mesa/main/matrix.c b/src/mesa/main/matrix.c
-index 8e771f7..786e985 100644
+index 8e771f7..5e56425 100644
 --- a/src/mesa/main/matrix.c
 +++ b/src/mesa/main/matrix.c
-@@ -89,6 +89,23 @@ get_named_matrix_stack(struct gl_context *ctx, GLenum mode, const char* caller)
+@@ -36,6 +36,7 @@
+ 
+ 
+ #include "util/glheader.h"
++#include "main/nv_extensions.h"
+ 
+ #include "context.h"
+ #include "enums.h"
+@@ -89,6 +90,23 @@ get_named_matrix_stack(struct gl_context *ctx, GLenum mode, const char* caller)
              return &ctx->ProgramMatrixStack[m];
        }
        FALLTHROUGH;
@@ -7431,7 +7522,7 @@ index 8e771f7..786e985 100644
     default:
        break;
     }
-@@ -143,6 +160,7 @@ static void matrix_frustum(struct gl_matrix_stack* stack,
+@@ -143,6 +161,7 @@ static void matrix_frustum(struct gl_matrix_stack* stack,
   * the top matrix of the current matrix stack and sets
   * __struct gl_contextRec::NewState.
   */
@@ -7439,7 +7530,7 @@ index 8e771f7..786e985 100644
  void GLAPIENTRY
  _mesa_Frustum( GLdouble left, GLdouble right,
                 GLdouble bottom, GLdouble top,
-@@ -154,9 +172,11 @@ _mesa_Frustum( GLdouble left, GLdouble right,
+@@ -154,9 +173,11 @@ _mesa_Frustum( GLdouble left, GLdouble right,
  			         (GLfloat) bottom, (GLfloat) top,
  			         (GLfloat) nearval, (GLfloat) farval,
                    "glFrustum");
@@ -7452,10 +7543,15 @@ index 8e771f7..786e985 100644
  _mesa_MatrixFrustumEXT( GLenum matrixMode,
                          GLdouble left, GLdouble right,
 diff --git a/src/mesa/main/mipmap.c b/src/mesa/main/mipmap.c
-index d7dfa13..c877629 100644
+index d7dfa13..7951e63 100644
 --- a/src/mesa/main/mipmap.c
 +++ b/src/mesa/main/mipmap.c
-@@ -32,6 +32,20 @@
+@@ -28,10 +28,25 @@
+  */
+ 
+ #include "errors.h"
++#include "main/nv_extensions.h"
+ 
  #include "formats.h"
  #include "glformats.h"
  #include "mipmap.h"
@@ -7470,13 +7566,13 @@ index d7dfa13..c877629 100644
 +{
 +   static int cached = -1;
 +   if (cached < 0)
-+      cached = getenv("MESA_NV_MIPMAP_3D") ? (atoi(getenv("MESA_NV_MIPMAP_3D")) != 0) : 1;
++      cached = nv_getenv_cached("MESA_NV_MIPMAP_3D") ? (atoi(nv_getenv_cached("MESA_NV_MIPMAP_3D")) != 0) : 1;
 +   return cached;
 +}
  #include "mtypes.h"
  #include "teximage.h"
  #include "texobj.h"
-@@ -928,11 +942,40 @@ generate_mipmap_compressed(struct gl_context *ctx, GLenum target,
+@@ -928,11 +943,40 @@ generate_mipmap_compressed(struct gl_context *ctx, GLenum target,
     GLenum temp_base_format;
     GLubyte **temp_src_slices = NULL, **temp_dst_slices = NULL;
  
@@ -7522,7 +7618,7 @@ index d7dfa13..c877629 100644
  
     /*
      * Choose a format for the temporary, uncompressed base image.
-@@ -1094,6 +1137,7 @@ _mesa_generate_mipmap(struct gl_context *ctx, GLenum target,
+@@ -1094,6 +1138,7 @@ _mesa_generate_mipmap(struct gl_context *ctx, GLenum target,
  
     _mesa_prepare_mipmap_levels(ctx, texObj, texObj->Attrib.BaseLevel, maxLevel);
  
@@ -7871,10 +7967,10 @@ index 5822d53..587ccc1 100644
     struct gl_perf_monitor_state PerfMonitor;
 diff --git a/src/mesa/main/nv_combiners.c b/src/mesa/main/nv_combiners.c
 new file mode 100644
-index 0000000..2bd012f
+index 0000000..cca769a
 --- /dev/null
 +++ b/src/mesa/main/nv_combiners.c
-@@ -0,0 +1,3119 @@
+@@ -0,0 +1,3228 @@
 +/*
 + * GL_NV_register_combiners: implementation by generating a fragment program.
 + *
@@ -8055,8 +8151,8 @@ index 0000000..2bd012f
 +static bool
 +comb_param_constants(void)
 +{
-+   return getenv("MESA_NV_COMB_PARAMS") != NULL &&
-+          !getenv("MESA_NV_COMB_LITERALS");
++   return nv_getenv_flag("MESA_NV_COMB_PARAMS") &&
++          !nv_getenv_flag("MESA_NV_COMB_LITERALS");
 +}
 +
 +/** "Literals" path: a new program for every constant change. */
@@ -8137,7 +8233,7 @@ index 0000000..2bd012f
 +{
 +   /* Only diagnostics: MESA_NV_COMB_FORCEWHITE=1 forces (1,1,1,1). */
 +   static GLfloat forced[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
-+   if (getenv("MESA_NV_COMB_FORCEWHITE"))
++   if (nv_getenv_cached("MESA_NV_COMB_FORCEWHITE"))
 +      return forced;
 +
 +   if (slot >= NV_COMB_FOG_BASE)
@@ -8190,7 +8286,7 @@ index 0000000..2bd012f
 +   struct gl_program_parameter_list *plist = prog->Parameters;
 +   bool changed = false;
 +
-+   if (getenv("MESA_NV_COMB_NOWRITE"))
++   if (nv_getenv_cached("MESA_NV_COMB_NOWRITE"))
 +      return false;   /* diagnostics only: does not write the values */
 +
 +   for (unsigned j = 0; j < plist->NumParameters; j++) {
@@ -8552,9 +8648,9 @@ index 0000000..2bd012f
 +          * quantising does not pay off: it survives only as a diagnostic switch,
 +          * MESA_NV_COMB_QUANT=<bits> (grid bits, e.g. 8).
 +          */
-+         if (!comb_param_constants() && getenv("MESA_NV_COMB_QUANT") &&
-+             !getenv("MESA_NV_COMB_EXACT_CONSTS")) {
-+            const int bits = CLAMP(atoi(getenv("MESA_NV_COMB_QUANT")), 1, 12);
++         if (!comb_param_constants() && nv_getenv_cached("MESA_NV_COMB_QUANT") &&
++             !nv_getenv_cached("MESA_NV_COMB_EXACT_CONSTS")) {
++            const int bits = CLAMP(atoi(nv_getenv_cached("MESA_NV_COMB_QUANT")), 1, 12);
 +            const float scale = (float) ((1u << bits) - 1u);
 +
 +            for (int i = 0; i < 4; i++) {
@@ -9176,7 +9272,7 @@ index 0000000..2bd012f
 +comb_texshader_coord_adjust(struct comb_gen *g, const char *coord_source,
 +                            const char *target)
 +{
-+   const char *mode = getenv("MESA_NV_TEXSHADER_DOT_COORD");
++   const char *mode = nv_getenv_cached("MESA_NV_TEXSHADER_DOT_COORD");
 +
 +   if (!mode)
 +      return;
@@ -9242,7 +9338,7 @@ index 0000000..2bd012f
 +   if (!t)
 +      t = comb_tex_object(g, unit);
 +
-+   if (getenv("MESA_NV_TEXSHADER_DOT_SWAPXY") &&
++   if (nv_getenv_cached("MESA_NV_TEXSHADER_DOT_SWAPXY") &&
 +       strcmp(target, "2D") == 0) {
 +      struct comb_reg swap;
 +      if (comb_temp_alloc(g, &swap)) {
@@ -9255,7 +9351,7 @@ index 0000000..2bd012f
 +
 +   comb_texshader_coord_adjust(g, coord_source, target);
 +
-+   if (getenv("MESA_NV_TEXSHADER_DOT_DEBUG")) {
++   if (nv_getenv_cached("MESA_NV_TEXSHADER_DOT_DEBUG")) {
 +      comb_emit(g, "MOV %s, %s;\n", g->tex[unit].name, coord_source);
 +      comb_tex_fixup_object(g, unit, t);
 +      return true;
@@ -9826,7 +9922,7 @@ index 0000000..2bd012f
 +       *   MESA_NV_COMB_TESTOUT=formula_c0
 +       */
 +      {
-+         const char *mode = getenv("MESA_NV_COMB_TESTOUT");
++         const char *mode = nv_getenv_cached("MESA_NV_COMB_TESTOUT");
 +
 +         if (mode != NULL) {
 +            if (strcmp(mode, "formula_a0") == 0)
@@ -9867,10 +9963,10 @@ index 0000000..2bd012f
 +       * combiners without configuring any register, NV hardware routed the primary
 +       * colour; without this rule the generated program produces a constant colour.
 +       */
-+      if (comb_state_unused(c) && getenv("MESA_NV_COMB_ZEROSTATE") &&
-+          !strcmp(getenv("MESA_NV_COMB_ZEROSTATE"), "primary")) {
++      if (comb_state_unused(c) && nv_getenv_cached("MESA_NV_COMB_ZEROSTATE") &&
++          !strcmp(nv_getenv_cached("MESA_NV_COMB_ZEROSTATE"), "primary")) {
 +         comb_emit(g, "MOV result.color, fragment.color;\n");
-+      } else if (getenv("MESA_NV_COMB_SHOWCONST")) {
++      } else if (nv_getenv_cached("MESA_NV_COMB_SHOWCONST")) {
 +         /* Debug output: writes the colour of a constant colour, which shows
 +          * whether the parameter values really reach the shader.
 +          */
@@ -9886,18 +9982,18 @@ index 0000000..2bd012f
 +            comb_emit(g, "MOV result.color, nv_cc%d;\n", k);
 +         else
 +            comb_emit(g, "MOV result.color, { 0, 1, 0, 1 };\n");
-+      } else if (getenv("MESA_NV_COMB_RED")) {
++      } else if (nv_getenv_cached("MESA_NV_COMB_RED")) {
 +         /* Debug output: makes visible whether the generated program really is the
 +          * one bound to the draws in progress.
 +          */
 +         comb_emit(g, "MOV result.color, { 1, 0, 0, 1 };\n");
-+      } else if (getenv("MESA_NV_COMB_TESTOUT") &&
-+                 strncmp(getenv("MESA_NV_COMB_TESTOUT"), "formula_", 8) != 0) {
++      } else if (nv_getenv_cached("MESA_NV_COMB_TESTOUT") &&
++                 strncmp(nv_getenv_cached("MESA_NV_COMB_TESTOUT"), "formula_", 8) != 0) {
 +         /* A/B to isolate how result.color is written: a single 4-component write
 +          * versus the two partial writes.xyz +.w that the normal path emits.  Tells
 +          * whether the black wireframe comes from the partial output write.
 +          */
-+         const char *mode = getenv("MESA_NV_COMB_TESTOUT");
++         const char *mode = nv_getenv_cached("MESA_NV_COMB_TESTOUT");
 +
 +         if (strcmp(mode, "white_single") == 0) {
 +            comb_emit(g, "MOV result.color, { 1, 1, 1, 1 };\n");
@@ -10073,6 +10169,62 @@ index 0000000..2bd012f
 +   return h;
 +}
 +
++/** Units whose texture state can change the generated program text.
++ *
++ * Direct GL_TEXTUREn inputs are enough when texture-shader lowering is off.
++ * When lowering is on, the previous-unit chain also matters because it decides
++ * which register feeds a sampled unit.
++ */
++static uint64_t
++comb_used_texture_units(const struct gl_context *ctx,
++                        const struct gl_nv_combiner *c, int stages,
++                        bool texshader_lowering)
++{
++   uint64_t used = 0;
++   uint64_t queue;
++
++   for (int s = 0; s < stages; s++) {
++      for (int p = 0; p < 2; p++) {
++         for (int v = 0; v < 4; v++) {
++            const GLenum src = c->Stage[s].In[p][v].Source;
++            if (src >= GL_TEXTURE0 && src < GL_TEXTURE0 + MAX_TEXTURE_UNITS)
++               used |= 1ull << (src - GL_TEXTURE0);
++         }
++      }
++   }
++   for (int v = 0; v < NV_COMB_FINAL_VARS; v++) {
++      const GLenum src = c->Final[v].Source;
++      if (src >= GL_TEXTURE0 && src < GL_TEXTURE0 + MAX_TEXTURE_UNITS)
++         used |= 1ull << (src - GL_TEXTURE0);
++   }
++
++   queue = used;
++   while (queue && texshader_lowering) {
++      const unsigned u = (unsigned) __builtin_ctzll(queue);
++      queue &= queue - 1;
++
++      if (u >= MAX_TEXTURE_UNITS)
++         continue;
++
++      int chain = 0;
++      int unit = (int) u;
++      while (unit >= 0 && unit < (int) MAX_TEXTURE_UNITS && chain++ < (int) MAX_TEXTURE_UNITS) {
++         used |= 1ull << unit;
++
++         const int prev = (int) ctx->NV.TexShader[unit].PreviousTextureUnit;
++         if (prev < 0 || prev >= (int) MAX_TEXTURE_UNITS)
++            break;
++         if (used & (1ull << prev))
++            break;
++         queue |= 1ull << prev;
++         unit = prev;
++      }
++   }
++
++   return used;
++}
++
++
 +/** Fingerprint of everything the generated program reads from state, except the
 + * combiner constant values (which are already in the text and therefore change
 + * Version).
@@ -10099,9 +10251,10 @@ index 0000000..2bd012f
 +   h = comb_sig_mix(h, (unsigned) g->ctx->Texture._EnabledCoordUnits);
 +
 +   /* Texture shader state changes the initial texture registers. */
-+   h = comb_sig_mix(h, (uint64_t) _mesa_nv_texshader_lowering_enabled());
++   const bool texshader_lowering = _mesa_nv_texshader_lowering_enabled();
++   h = comb_sig_mix(h, (uint64_t) texshader_lowering);
 +   {
-+      const char *testout = getenv("MESA_NV_COMB_TESTOUT");
++      const char *testout = nv_getenv_cached("MESA_NV_COMB_TESTOUT");
 +      h = comb_sig_mix(h, (uint64_t) (testout ? 0x7a65ull : 0));
 +      if (testout)
 +         for (const char *p = testout; *p; p++)
@@ -10109,7 +10262,7 @@ index 0000000..2bd012f
 +   }
 +   h = comb_sig_mix(h, (uint64_t) g->ctx->NV.TextureShaderEnabled);
 +   {
-+      const char *ops = getenv("MESA_NV_TEXSHADER_LOWER_OPS");
++      const char *ops = nv_getenv_cached("MESA_NV_TEXSHADER_LOWER_OPS");
 +      uint64_t hs = 1469598103934665603ull;
 +      if (ops)
 +         while (*ops)
@@ -10118,20 +10271,27 @@ index 0000000..2bd012f
 +   }
 +
 +   {
-+      const char *coord = getenv("MESA_NV_TEXSHADER_DOT_COORD");
++      const char *coord = nv_getenv_cached("MESA_NV_TEXSHADER_DOT_COORD");
 +      uint64_t hs = 1469598103934665603ull;
 +      if (coord)
 +         while (*coord)
 +            hs = comb_sig_mix(hs, (unsigned char) *coord++);
 +      h = comb_sig_mix(h, hs);
-+      h = comb_sig_mix(h, (uint64_t) (getenv("MESA_NV_TEXSHADER_DOT_DEBUG") != NULL));
-+      h = comb_sig_mix(h, (uint64_t) (getenv("MESA_NV_TEXSHADER_DOT_SWAPXY") != NULL));
++      h = comb_sig_mix(h, (uint64_t) nv_getenv_flag("MESA_NV_TEXSHADER_DOT_DEBUG"));
++      h = comb_sig_mix(h, (uint64_t) nv_getenv_flag("MESA_NV_TEXSHADER_DOT_SWAPXY"));
 +   }
 +
 +   /* Whether a texture unit holds a user texture changes the generated program
-+    * (fetch versus primary colour).
++    * (fetch versus primary colour). Hash only the units the combiner can
++    * actually read: Squid changes the objects bound to unrelated units many
++    * times per frame, and hashing every unit regenerated the program even when
++    * the program text could not change.
 +    */
++   const uint64_t used_units = comb_used_texture_units(g->ctx, g->c, g->stages, texshader_lowering);
 +   for (unsigned u = 0; u < MAX_TEXTURE_UNITS; u++) {
++      if (!(used_units & (1ull << u)))
++         continue;
++
 +      h = comb_sig_mix(h, comb_tex_user_bound(g, u) ? 0x5a1e5ull + u : 0x1e5ull + u);
 +
 +      h = comb_sig_mix(h, (uint64_t) g->ctx->NV.TexShader[u].Operation);
@@ -10232,7 +10392,7 @@ index 0000000..2bd012f
 +comb_dump_text(struct gl_context *ctx, uint32_t version, const char *text,
 +               unsigned long long state_sig)
 +{
-+   const char *dir = getenv("MESA_NV_DUMP");
++   const char *dir = nv_getenv_cached("MESA_NV_DUMP");
 +   char path[PATH_MAX];
 +   FILE *f;
 +
@@ -10248,7 +10408,6 @@ index 0000000..2bd012f
 +   fputs(text, f);
 +   fclose(f);
 +}
-+
 +
 +/** Compact dump of the combiner state actually held in Mesa.  It lets the generated
 + * program be compared with the glCombiner*NV calls received.
@@ -10339,6 +10498,25 @@ index 0000000..2bd012f
 +}
 +
 +
++static void
++comb_state_cache_insert(struct gl_context *ctx, struct gl_nv_combiner *c,
++                        uint64_t state_sig, uint64_t text_sig,
++                        struct gl_program *prog)
++{
++   struct gl_nv_combiner_state_cache_slot *slot;
++
++   if (!prog)
++      return;
++
++   slot = &c->StateCache[c->StateCacheNext];
++   c->StateCacheNext = (c->StateCacheNext + 1) % NV_COMB_STATE_CACHE;
++
++   slot->StateSignature = state_sig;
++   slot->ProgramSignature = text_sig;
++   _mesa_reference_program(ctx, &slot->Program, prog);
++}
++
++
 +/** Built from the combiner state; see _mesa_nv_combiner_program() below. */
 +static struct gl_program *
 +comb_program_build(struct gl_context *ctx)
@@ -10347,7 +10525,8 @@ index 0000000..2bd012f
 +   struct comb_gen g;
 +   struct gl_program *prog;
 +   char *text;
-+   uint64_t sig;
++   uint64_t state_sig;
++   uint64_t text_sig;
 +   int stages;
 +
 +   /* The cache is keyed on the generated text: the text says exactly what the
@@ -10387,15 +10566,31 @@ index 0000000..2bd012f
 +    * hash takes care of deduplication, so there is no recompile when the text is the
 +    * same.
 +    */
-+   sig = comb_state_signature(&g);
-+   g.sig = sig;
++   state_sig = comb_state_signature(&g);
++   g.sig = state_sig;
 +
 +
-+   if (c->Program && c->StateSignature == sig && !comb_old_path()) {
++   if (c->Program && c->StateSignature == state_sig && !comb_old_path()) {
 +      if (comb_set_param_values(ctx, c->Program, c, stages) ||
-+          getenv("MESA_NV_COMB_ALWAYSFLUSH"))
++          nv_getenv_cached("MESA_NV_COMB_ALWAYSFLUSH"))
 +         comb_flush_constants(ctx);
 +      return c->Program;
++   }
++
++   if (c->Program && !comb_old_path()) {
++      for (unsigned i = 0; i < NV_COMB_STATE_CACHE; i++) {
++         const struct gl_nv_combiner_state_cache_slot *slot = &c->StateCache[i];
++         if (slot->Program && slot->StateSignature == state_sig) {
++            _mesa_reference_program(ctx, &c->Program, slot->Program);
++            _mesa_nv_comb_note_program(c->Program, slot->ProgramSignature);
++            c->ProgramSignature = slot->ProgramSignature;
++            c->ProgramVersion = c->Version;
++            c->StateSignature = state_sig;
++            if (comb_set_param_values(ctx, c->Program, c, stages))
++               comb_flush_constants(ctx);
++            return c->Program;
++         }
++      }
 +   }
 +
 +   comb_gen_program_body(&g);
@@ -10419,20 +10614,21 @@ index 0000000..2bd012f
 +      return NULL;
 +   }
 +
-+   sig = comb_text_hash(text);
++   text_sig = comb_text_hash(text);
 +
-+   if (c->Program && c->ProgramSignature == sig) {
-+      c->StateSignature = comb_state_signature(&g);
++   if (c->Program && c->ProgramSignature == text_sig) {
++      c->StateSignature = state_sig;
 +      if (comb_set_param_values(ctx, c->Program, c, stages))
 +         comb_flush_constants(ctx);
++      comb_state_cache_insert(ctx, c, state_sig, text_sig, c->Program);
 +      free(text);
 +      return c->Program;
 +   }
 +
 +   for (unsigned i = 0; i < NV_COMB_PROGRAM_CACHE; i++) {
-+      if (c->Cache[i].Program && c->Cache[i].Signature == sig) {
++      if (c->Cache[i].Program && c->Cache[i].Signature == text_sig) {
 +         _mesa_reference_program(ctx, &c->Program, c->Cache[i].Program);
-+         _mesa_nv_comb_note_program(c->Program, sig);
++         _mesa_nv_comb_note_program(c->Program, text_sig);
 +         /* The signature of the program in use must be updated too: without it, the
 +          * comparison "hash of the freshly generated text == ProgramSignature" above
 +          * can match the hash of another program and return the wrong one (a text
@@ -10442,11 +10638,12 @@ index 0000000..2bd012f
 +          * there; hence also the intermittence and the "it fixes itself when the
 +          * camera moves".
 +          */
-+         c->ProgramSignature = sig;
++         c->ProgramSignature = text_sig;
 +         c->ProgramVersion = c->Version;
-+         c->StateSignature = comb_state_signature(&g);
++         c->StateSignature = state_sig;
 +         if (comb_set_param_values(ctx, c->Program, c, stages))
 +            comb_flush_constants(ctx);
++         comb_state_cache_insert(ctx, c, state_sig, text_sig, c->Program);
 +         free(text);
 +         return c->Program;
 +      }
@@ -10505,18 +10702,20 @@ index 0000000..2bd012f
 +      comb_flush_constants(ctx);
 +
 +   c->ProgramVersion = c->Version;
-+   c->ProgramSignature = sig;
-+   c->StateSignature = comb_state_signature(&g);
++   c->ProgramSignature = text_sig;
++   c->StateSignature = state_sig;
 +   _mesa_reference_program(ctx, &c->Program, prog);
-+   _mesa_nv_comb_note_program(prog, sig);
++   _mesa_nv_comb_note_program(prog, text_sig);
 +
 +   {
 +      struct gl_nv_combiner_cache_slot *slot = &c->Cache[c->CacheNext];
 +
 +      c->CacheNext = (c->CacheNext + 1) % NV_COMB_PROGRAM_CACHE;
 +      _mesa_reference_program(ctx, &slot->Program, prog);
-+      slot->Signature = sig;
++      slot->Signature = text_sig;
 +   }
++
++   comb_state_cache_insert(ctx, c, state_sig, text_sig, prog);
 +
 +
 +   return c->Program;
@@ -10638,7 +10837,13 @@ index 0000000..2bd012f
 +void
 +_mesa_nv_combiner_fini(struct gl_context *ctx)
 +{
-+   _mesa_reference_program(ctx, &ctx->NV.Combiner.Program, NULL);
++   struct gl_nv_combiner *c = &ctx->NV.Combiner;
++
++   _mesa_reference_program(ctx, &c->Program, NULL);
++   for (unsigned i = 0; i < NV_COMB_PROGRAM_CACHE; i++)
++      _mesa_reference_program(ctx, &c->Cache[i].Program, NULL);
++   for (unsigned i = 0; i < NV_COMB_STATE_CACHE; i++)
++      _mesa_reference_program(ctx, &c->StateCache[i].Program, NULL);
 +}
 +
 +void
@@ -10996,10 +11201,10 @@ index 0000000..2bd012f
 +}
 diff --git a/src/mesa/main/nv_combiners.h b/src/mesa/main/nv_combiners.h
 new file mode 100644
-index 0000000..8b6768d
+index 0000000..8cc9c18
 --- /dev/null
 +++ b/src/mesa/main/nv_combiners.h
-@@ -0,0 +1,188 @@
+@@ -0,0 +1,211 @@
 +/*
 + * State model for GL_NV_register_combiners / GL_NV_register_combiners2.
 + *
@@ -11080,7 +11285,22 @@ index 0000000..8b6768d
 +   struct gl_program *Program;
 +};
 +
-+#define NV_COMB_PROGRAM_CACHE 32
++/* Cache of generated programs keyed by the generated ARBfp text hash. */
++#define NV_COMB_PROGRAM_CACHE 64
++
++/* The text hash is the safe program identity, but rebuilding the text to discover
++ * that two different combiner/texture states produce the same program is still
++ * expensive. This second cache remembers which text signature a combiner state
++ * signature produced; on a hit the program can be re-bound without generating a
++ * new ARBfp body.
++ */
++struct gl_nv_combiner_state_cache_slot {
++   uint64_t StateSignature;
++   uint64_t ProgramSignature;
++   struct gl_program *Program;
++};
++
++#define NV_COMB_STATE_CACHE 64
 +
 +struct gl_nv_combiner {
 +   struct nv_combiner_stage Stage[NV_MAX_GENERAL_COMBINERS];
@@ -11140,6 +11360,14 @@ index 0000000..8b6768d
 +   /** Next cache slot to replace (round-robin policy). */
 +   unsigned CacheNext;
 +
++   /** State-signature cache: same program identity, but keyed by the combiner
++    * state fingerprint that produced it.
++    */
++   struct gl_nv_combiner_state_cache_slot StateCache[NV_COMB_STATE_CACHE];
++
++   /** Next state-cache slot to replace (round-robin policy). */
++   unsigned StateCacheNext;
++
 +   /** Set when generation failed, so the failure is reported once. */
 +   GLboolean GenerationFailed;
 +};
@@ -11190,10 +11418,10 @@ index 0000000..8b6768d
 +#endif /* NV_COMBINERS_H */
 diff --git a/src/mesa/main/nv_extensions.c b/src/mesa/main/nv_extensions.c
 new file mode 100644
-index 0000000..6091cba
+index 0000000..59118e3
 --- /dev/null
 +++ b/src/mesa/main/nv_extensions.c
-@@ -0,0 +1,4071 @@
+@@ -0,0 +1,4092 @@
 +/*
 + * Support for the legacy NVIDIA OpenGL extensions that Mesa implements in the
 + * core (i.e. driver independently): GL_NV_fence, GL_NV_occlusion_query,
@@ -11305,6 +11533,9 @@ index 0000000..6091cba
 +#include <time.h>
 +#include <math.h>
 +
++static bool
++nv_comb_trace_enabled(void);
++
 +
 +#define MAX_NV_GENERAL_COMBINERS 8
 +
@@ -11314,7 +11545,7 @@ index 0000000..6091cba
 +{
 +   static int cached = -1;
 +   if (cached < 0) {
-+      const char *v = getenv("MESA_NV_DEBUG");
++      const char *v = nv_getenv_cached("MESA_NV_DEBUG");
 +      /* MESA_NV_DEBUG=1: basic trace; =2: more detailed trace (e.g. MESA-VAA) */
 +      cached = v ? (atoi(v) > 1 ? atoi(v) : 1) : 0;
 +   }
@@ -11570,7 +11801,7 @@ index 0000000..6091cba
 +   static int cached = -1;
 +
 +   if (cached < 0) {
-+      const char *v = getenv("MESA_NV_SHADOW_MARK");
++      const char *v = nv_getenv_cached("MESA_NV_SHADOW_MARK");
 +      cached = (v != NULL && *v != '0' && *v != 0) ? 1 : 0;
 +   }
 +   return cached;
@@ -11636,7 +11867,7 @@ index 0000000..6091cba
 +   static int cached = -1;
 +
 +   if (cached < 0) {
-+      const char *e = getenv("MESA_NV_ARB_TXP_SHADOW");
++      const char *e = nv_getenv_cached("MESA_NV_ARB_TXP_SHADOW");
 +      /* Product default: on the NV hardware of the period, a projected ARB fetch
 +       * performs the shadow comparison.  The opt-out stays available for A/B and
 +       * for applications that really need the raw projected depth read. */
@@ -11659,7 +11890,7 @@ index 0000000..6091cba
 +   static int cached = -1;
 +
 +   if (cached < 0) {
-+      const char *e = getenv("MESA_NV_ARB_TEX_SHADOW");
++      const char *e = nv_getenv_cached("MESA_NV_ARB_TEX_SHADOW");
 +      /* Product default: only units explicitly declared `sampler2DSHADOW` by Cg
 +       * debug comments are promoted, and st_program still removes the shadow
 +       * when the unit is not backed by a depth texture.  Set `=0` for the old
@@ -11683,7 +11914,7 @@ index 0000000..6091cba
 +   static int cached = -1;
 +
 +   if (cached < 0) {
-+      const char *e = getenv("MESA_NV_SHADOW_CLAMP");
++      const char *e = nv_getenv_cached("MESA_NV_SHADOW_CLAMP");
 +      cached = (e != NULL && atoi(e) == 0) ? 0 : 1;
 +   }
 +
@@ -11712,7 +11943,7 @@ index 0000000..6091cba
 +      static GLenum func_wanted = 0;
 +      static int fp_required = -1;
 +      if (mod < 0) {
-+         const char *k = getenv("MESA_NV_KEEP_DRAW_AT");
++         const char *k = nv_getenv_cached("MESA_NV_KEEP_DRAW_AT");
 +         const char *fr = (k != NULL) ? strstr(k, "fp=") : NULL;
 +         mod = 0;
 +         if (fr != NULL)
@@ -11744,7 +11975,7 @@ index 0000000..6091cba
 +   }
 +
 +   if (n < 0) {
-+      const char *p = getenv("MESA_NV_SKIP_DRAW");
++      const char *p = nv_getenv_cached("MESA_NV_SKIP_DRAW");
 +
 +      n = 0;
 +      while (p != NULL && *p != '\0' && n < 16) {
@@ -11815,7 +12046,7 @@ index 0000000..6091cba
 +nv_reg_restore_enabled(void)
 +{
 +   static int cached = -1;
-+   const char *e = getenv("MESA_NV_NVREG_RESTORE");
++   const char *e = nv_getenv_cached("MESA_NV_NVREG_RESTORE");
 +
 +   /* ON by default (user decision, 2026-10-28). This is not a heuristic keyed on
 +       * the executable name: it is GL_NV_vertex_program semantics. The v[0..15]
@@ -11875,7 +12106,7 @@ index 0000000..6091cba
 +   static int cached = -1;
 +
 +   if (cached < 0) {
-+      const char *e = getenv("MESA_NV_NVREG_EMIT");
++      const char *e = nv_getenv_cached("MESA_NV_NVREG_EMIT");
 +      cached = (e != NULL && strcmp(e, "0") != 0) ? 1 : 0;
 +   }
 +   return cached;
@@ -11964,7 +12195,7 @@ index 0000000..6091cba
 +   static int cached = -1;
 +
 +   if (cached < 0) {
-+      const char *e = getenv("MESA_NV_NVREG_SLOT");
++      const char *e = nv_getenv_cached("MESA_NV_NVREG_SLOT");
 +      cached = (e != NULL && (strcmp(e, "map") == 0 || strcmp(e, "resolved") == 0 ||
 +                              strcmp(e, "1") == 0)) ? 1 : 0;
 +   }
@@ -12028,7 +12259,7 @@ index 0000000..6091cba
 +   unsigned slot;
 +
 +   if (cached < 0) {
-+      const char *e = getenv("MESA_NV_NVATTRIB_GENERIC");
++      const char *e = nv_getenv_cached("MESA_NV_NVATTRIB_GENERIC");
 +      /* OFF by default: the generic mapping is new and touches attribute state, so it is
 +             * enabled only where it is needed. */
 +      cached = e != NULL ? atoi(e) : 0;
@@ -12079,7 +12310,7 @@ index 0000000..6091cba
 +   static int cached = -1;
 +
 +   if (cached < 0) {
-+      const char *v = getenv("MESA_NV_NVATTRIB_LATE_VBO");
++      const char *v = nv_getenv_cached("MESA_NV_NVATTRIB_LATE_VBO");
 +      /* OFF by default. The A/B run with the validated tool (natural run ON versus OFF)
 +             * shows that this replay does not recover the bite: it changes about 580000
 +             * pixels per frame, i.e. it destroys the scene (already observed as a 'vertex
@@ -12166,7 +12397,7 @@ index 0000000..6091cba
 +   static int cached = -1;
 +
 +   if (cached < 0) {
-+      const char *v = getenv("MESA_NV_LEGACY_TEXCOMPLETE");
++      const char *v = nv_getenv_cached("MESA_NV_LEGACY_TEXCOMPLETE");
 +      cached = v != NULL ? atoi(v) : 2;
 +   }
 +   return cached;
@@ -12179,7 +12410,7 @@ index 0000000..6091cba
 +   static int cached = -1;
 +
 +   if (cached < 0) {
-+      const char *v = getenv("MESA_NV_LEGACY_TEXENABLE");
++      const char *v = nv_getenv_cached("MESA_NV_LEGACY_TEXENABLE");
 +      cached = (v != NULL && atoi(v) == 0) ? 0 : 1;
 +   }
 +   return cached;
@@ -12191,7 +12422,7 @@ index 0000000..6091cba
 +{
 +   static int cached = -1;
 +   if (cached < 0) {
-+      const char *v = getenv("MESA_NV_LEGACY_ATTRS");
++      const char *v = nv_getenv_cached("MESA_NV_LEGACY_ATTRS");
 +      cached = (v != NULL && *v == '0') ? 0 : 1;
 +   }
 +   return cached;
@@ -12220,7 +12451,7 @@ index 0000000..6091cba
 +{
 +   static int cached = -1;
 +   if (cached < 0) {
-+      const char *v = getenv("MESA_NV_LEGACY_TARGET");
++      const char *v = nv_getenv_cached("MESA_NV_LEGACY_TARGET");
 +      cached = (v != NULL && *v == '0') ? 0 : 1;
 +   }
 +   return cached;
@@ -12407,7 +12638,7 @@ index 0000000..6091cba
 +   static int cached = -1;
 +
 +   if (cached < 0) {
-+      const char *v = getenv("MESA_NV_RT_COLOR_ALIAS");
++      const char *v = nv_getenv_cached("MESA_NV_RT_COLOR_ALIAS");
 +      cached = (v && !atoi(v)) ? 1 : 0;
 +   }
 +   return cached;
@@ -12605,7 +12836,7 @@ index 0000000..6091cba
 +      static int any = -1;
 +
 +      if (any < 0) {
-+         const char *v = getenv("MESA_NV_RT_COLOR_ANY");
++         const char *v = nv_getenv_cached("MESA_NV_RT_COLOR_ANY");
 +         any = (v && atoi(v)) ? 1 : 0;
 +      }
 +      for (i = 0; i < nv_rt_color_n; i++) {
@@ -12669,6 +12900,12 @@ index 0000000..6091cba
 +/* A few diagnostic and legacy feature probes sit in hot paths.  Reading getenv() there turned
 + * profiles into a getenv survey instead of a driver profile.  Environment variables do not
 + * change during a Mesa run, so the first answer is cached for the rest of the process.
++ *
++ * The cache is small but it is consulted by state atoms and draw paths. A linear
++ * scan became a profile entry in itself (about 12% self in Squid), so the helper
++ * uses a direct-mapped table keyed by the environment name pointer. In normal
++ * code the name is a string literal: the same call site passes the same pointer,
++ * and the lookup is one hash + one pointer compare.
 + */
 +const char *
 +nv_getenv_cached(const char *name)
@@ -12677,27 +12914,28 @@ index 0000000..6091cba
 +      const char *name;
 +      const char *value;
 +   };
-+   static struct nv_env_entry cache[128];
-+   static int count;
-+   int i;
++   static struct nv_env_entry table[512];
++   unsigned hash = (unsigned) (((uintptr_t) name >> 4) * 2654435761u);
++   unsigned i = hash & (ARRAY_SIZE(table) - 1);
 +
 +   if (name == NULL)
 +      return NULL;
 +
-+   for (i = 0; i < count; i++) {
-+      if (cache[i].name == name || strcmp(cache[i].name, name) == 0)
-+         return cache[i].value;
++   for (unsigned probe = 0; probe < ARRAY_SIZE(table); probe++) {
++      if (table[i].name == NULL) {
++         const char *value = getenv(name);
++         table[i].name = name;
++         table[i].value = value;
++         return value;
++      }
++
++      if (table[i].name == name || strcmp(table[i].name, name) == 0)
++         return table[i].value;
++
++      i = (i + 1) & (ARRAY_SIZE(table) - 1);
 +   }
 +
-+   const char *value = getenv(name);
-+
-+   if (count < (int) (sizeof(cache) / sizeof(cache[0]))) {
-+      cache[count].name = name;
-+      cache[count].value = value;
-+      count++;
-+   }
-+
-+   return value;
++   return getenv(name);
 +}
 +
 +
@@ -12748,14 +12986,14 @@ index 0000000..6091cba
 +   static unsigned n_patch, n_skip;
 +   static unsigned n_bump_upload, n_bump_blocks_tot;
 +   unsigned n_blocks_bump = 0u;
-+   const char *e = getenv("MESA_NV_TEXALPHA255");
++   const char *e = nv_getenv_cached("MESA_NV_TEXALPHA255");
 +
 +   if (out_tmp != NULL)
 +      *out_tmp = NULL;
 +
 +   /* Counting only (changes nothing): see MESA_NV_TEXALPHA_COUNT above. */
 +   {
-+      const char *cc = getenv("MESA_NV_TEXALPHA_COUNT");
++      const char *cc = nv_getenv_cached("MESA_NV_TEXALPHA_COUNT");
 +      if (cc != NULL && *cc != '\0' && data != NULL && t != NULL && level == 0 && d == 1 &&
 +          t->Name < NV_A255_MAX && util_format_is_compressed(fmt)) {
 +         const char *nm = util_format_name(fmt);
@@ -12817,13 +13055,13 @@ index 0000000..6091cba
 +       * A/B 'zero out the 255 texels' does not really happen (measured: a run with only
 +       * KILL255 printed zero TEXALPHA lines, and the A/B was between two identities). */
 +   const bool is_enabled = (e != NULL && *e != '\0');
-+   const bool quant_enabled = getenv("MESA_NV_TEXALPHA_QUANT") != NULL;
-+   const bool kill_enabled = getenv("MESA_NV_TEXALPHA_KILL255") != NULL;
-+   const bool flipv_enabled = getenv("MESA_NV_TEXFLIPV") != NULL;
-+   const char *bump_env = getenv("MESA_NV_TEXALPHA_BUMP");
++   const bool quant_enabled = nv_getenv_cached("MESA_NV_TEXALPHA_QUANT") != NULL;
++   const bool kill_enabled = nv_getenv_cached("MESA_NV_TEXALPHA_KILL255") != NULL;
++   const bool flipv_enabled = nv_getenv_cached("MESA_NV_TEXFLIPV") != NULL;
++   const char *bump_env = nv_getenv_cached("MESA_NV_TEXALPHA_BUMP");
 +   const int bump_n = (bump_env != NULL && *bump_env != 0)
 +                    ? (int) strtol(bump_env, NULL, 0) : 0;
-+   const char *pat_env = getenv("MESA_NV_TEXALPHA_PATTERN");
++   const char *pat_env = nv_getenv_cached("MESA_NV_TEXALPHA_PATTERN");
 +   const int pattern_n = (pat_env != NULL && *pat_env) ? (int) strtol(pat_env, NULL, 0) : 0;
 +
 +   if ((!is_enabled && !quant_enabled && !kill_enabled && pattern_n <= 0 && !flipv_enabled && bump_n == 0) || data == NULL || t == NULL)
@@ -12852,7 +13090,7 @@ index 0000000..6091cba
 +       * count (it applies to both branches: DXT5 and RGBA8/SNORM). */
 +   bool wanted = false;
 +   {
-+      const char *wl = getenv("MESA_NV_TEXALPHA_WANTED");
++      const char *wl = nv_getenv_cached("MESA_NV_TEXALPHA_WANTED");
 +      if (wl != NULL && *wl != '\0') {
 +         const char *q = wl;
 +         while (*q != '\0' && !wanted) {
@@ -12876,7 +13114,7 @@ index 0000000..6091cba
 +   bool bump_enabled = false;
 +   if (bump_n != 0) {
 +      bool filter_ok = wanted;
-+      const char *bdim = getenv("MESA_NV_TEXALPHA_BUMP_DIM");
++      const char *bdim = nv_getenv_cached("MESA_NV_TEXALPHA_BUMP_DIM");
 +      if (bdim != NULL && *bdim != 0) {
 +         const char *x = strchr(bdim, 'x');
 +         if (x != NULL) {
@@ -12900,7 +13138,7 @@ index 0000000..6091cba
 +   if (dw <= 0) {
 +      /* MESA_NV_TEXALPHA_DIM=WxH: size filter independent of the patch knob: without it
 +             * the flip would hit EVERY DXT texture in the scene, not only the mask. */
-+      const char *ad = getenv("MESA_NV_TEXALPHA_DIM");
++      const char *ad = nv_getenv_cached("MESA_NV_TEXALPHA_DIM");
 +      if (ad != NULL && *ad) {
 +         const char *xx = strchr(ad, 'x');
 +         if (xx != NULL) {
@@ -13369,7 +13607,7 @@ index 0000000..6091cba
 +
 +   if (init < 0) {
 +      init = 0;
-+      q = getenv("MESA_NV_FB_FLOAT");
++      q = nv_getenv_cached("MESA_NV_FB_FLOAT");
 +      if (q != NULL && *q) {
 +         const char *p = q;
 +         while (*p && nsizes < 24) {
@@ -13388,8 +13626,8 @@ index 0000000..6091cba
 +         }
 +         init = 1;
 +      }
-+      maxw = getenv("MESA_NV_FB_FLOAT_MAXW") ?
-+             (unsigned) strtoul(getenv("MESA_NV_FB_FLOAT_MAXW"), NULL, 0) : 0u;
++      maxw = nv_getenv_cached("MESA_NV_FB_FLOAT_MAXW") ?
++             (unsigned) strtoul(nv_getenv_cached("MESA_NV_FB_FLOAT_MAXW"), NULL, 0) : 0u;
 +   }
 +   if (!init && !maxw)
 +      return false;
@@ -13412,8 +13650,8 @@ index 0000000..6091cba
 +   GLenum nv_nv_state;
 +   GLint old_tex = 0;
 +
-+   if (getenv("MESA_NV_FB_FLOAT_MAX")) {
-+      maxn = (unsigned) strtoul(getenv("MESA_NV_FB_FLOAT_MAX"), NULL, 0);
++   if (nv_getenv_cached("MESA_NV_FB_FLOAT_MAX")) {
++      maxn = (unsigned) strtoul(nv_getenv_cached("MESA_NV_FB_FLOAT_MAX"), NULL, 0);
 +      if (maxn > 32) maxn = 32;
 +   }
 +
@@ -13537,7 +13775,7 @@ index 0000000..6091cba
 +   static int mode_sel;
 +
 +   if (cached < 0) {
-+      const char *e = getenv("MESA_NV_FORCE_CULL");
++      const char *e = nv_getenv_cached("MESA_NV_FORCE_CULL");
 +
 +      cached = 1;
 +      if (e == NULL || e[0] == '0')
@@ -13667,7 +13905,7 @@ index 0000000..6091cba
 +int
 +_mesa_nv_flip_count(void)
 +{
-+   if (!g_num_flips && !getenv("MESA_NV_FLIP"))
++   if (!g_num_flips && !nv_getenv_cached("MESA_NV_FLIP"))
 +      return 0;
 +   if (!g_num_flips && !g_flips[0].name[0])
 +      (void) _mesa_nv_param_flip(0, "", 0, NULL);
@@ -13686,7 +13924,7 @@ index 0000000..6091cba
 +      const char *e;
 +
 +      inited = 1;
-+      if ((e = getenv("MESA_NV_FLIP")) && *e) {
++      if ((e = nv_getenv_cached("MESA_NV_FLIP")) && *e) {
 +         snprintf(buf, sizeof buf, "%s", e);
 +      }
 +      if (buf[0]) {
@@ -13793,7 +14031,7 @@ index 0000000..6091cba
 +      return;
 +
 +   /* A/B test: turns the texel conversion off */
-+   if (getenv("MESA_NV_NO_TEX_REMAP"))
++   if (nv_getenv_cached("MESA_NV_NO_TEX_REMAP"))
 +      return;
 +
 +   mode = t->NvUnsignedRemap;
@@ -13981,7 +14219,7 @@ index 0000000..6091cba
 +   /* By default the remap lives in the texture (_mesa_nv_apply_tex_remap): the
 +    * per-program resolution is only a comparison tool.
 +    */
-+   if (!getenv("MESA_NV_PROGRAM_REMAP"))
++   if (!nv_getenv_cached("MESA_NV_PROGRAM_REMAP"))
 +      return;
 +
 +   for (u = 0; u < 32; u++) {
@@ -14603,14 +14841,16 @@ index 0000000..6091cba
 +/* MESA_NV_TRACE_COMB=1: log of the register-combiner configuration calls (ground
 + * truth: what cgGL actually configures).
 + */
++static bool
++nv_comb_trace_enabled(void)
++{
++   return nv_getenv_flag("MESA_NV_TRACE_COMB");
++}
++
 +void
 +_mesa_nv_trace_comb_call(const char *what, const char *args)
 +{
-+   static int cached = -1;
-+
-+   if (cached < 0)
-+      cached = getenv("MESA_NV_TRACE_COMB") ? 1 : 0;
-+   if (!cached)
++   if (!nv_comb_trace_enabled())
 +      return;
 +   fprintf(stderr, "MESA-NV COMBSET %-22s frame=%u  %s\n", what,
 +           _mesa_nv_frame(), args);
@@ -14623,12 +14863,15 @@ index 0000000..6091cba
 +                      GLenum input, GLenum mapping, GLenum componentUsage)
 +{
 +   GET_CURRENT_CONTEXT(ctx);
-+   char buf[220];
 +
-+   snprintf(buf, sizeof(buf),
-+            "stage=%#x portion=%#x var=%#x in=%#x map=%#x use=%#x",
-+            stage, portion, variable, input, mapping, componentUsage);
-+   _mesa_nv_trace_comb_call("CombinerInputNV", buf);
++   if (nv_comb_trace_enabled()) {
++      char buf[220];
++
++      snprintf(buf, sizeof(buf),
++               "stage=%#x portion=%#x var=%#x in=%#x map=%#x use=%#x",
++               stage, portion, variable, input, mapping, componentUsage);
++      _mesa_nv_trace_comb_call("CombinerInputNV", buf);
++   }
 +   _mesa_nv_combiner_input(ctx, stage, portion, variable, input, mapping,
 +                           componentUsage);
 +}
@@ -14643,14 +14886,17 @@ index 0000000..6091cba
 +                       GLboolean cdDotProduct, GLboolean muxSum)
 +{
 +   GET_CURRENT_CONTEXT(ctx);
-+   char buf[260];
 +
-+   snprintf(buf, sizeof(buf),
-+            "stage=%#x portion=%#x ab=%#x cd=%#x sum=%#x scale=%#x bias=%#x "
-+            "abDot=%d cdDot=%d mux=%d",
-+            stage, portion, abOutput, cdOutput, sumOutput, scale, bias,
-+            (int) abDotProduct, (int) cdDotProduct, (int) muxSum);
-+   _mesa_nv_trace_comb_call("CombinerOutputNV", buf);
++   if (nv_comb_trace_enabled()) {
++      char buf[260];
++
++      snprintf(buf, sizeof(buf),
++               "stage=%#x portion=%#x ab=%#x cd=%#x sum=%#x scale=%#x bias=%#x "
++               "abDot=%d cdDot=%d mux=%d",
++               stage, portion, abOutput, cdOutput, sumOutput, scale, bias,
++               (int) abDotProduct, (int) cdDotProduct, (int) muxSum);
++      _mesa_nv_trace_comb_call("CombinerOutputNV", buf);
++   }
 +   _mesa_nv_combiner_output(ctx, stage, portion, abOutput, cdOutput, sumOutput,
 +                            scale, bias, abDotProduct, cdDotProduct, muxSum);
 +}
@@ -14663,11 +14909,14 @@ index 0000000..6091cba
 +                           GLenum componentUsage)
 +{
 +   GET_CURRENT_CONTEXT(ctx);
-+   char buf[220];
 +
-+   snprintf(buf, sizeof(buf), "var=%#x in=%#x map=%#x use=%#x",
-+            variable, input, mapping, componentUsage);
-+   _mesa_nv_trace_comb_call("FinalCombinerInputNV", buf);
++   if (nv_comb_trace_enabled()) {
++      char buf[220];
++
++      snprintf(buf, sizeof(buf), "var=%#x in=%#x map=%#x use=%#x",
++               variable, input, mapping, componentUsage);
++      _mesa_nv_trace_comb_call("FinalCombinerInputNV", buf);
++   }
 +   _mesa_nv_combiner_final_input(ctx, variable, input, mapping, componentUsage);
 +}
 +
@@ -14970,7 +15219,7 @@ index 0000000..6091cba
 +      ctx->NV.VertexArrayRange.Valid = GL_FALSE;
 +      ctx->NV.VertexArrayRange.Length = 0;
 +      ctx->NV.VertexArrayRange.Pointer = NULL;
-+      if (getenv("MESA_NV_TRACE_VARANGE")) {
++      if (nv_getenv_cached("MESA_NV_TRACE_VARANGE")) {
 +         static unsigned nva;
 +         if (nva++ < 100)
 +            fprintf(stderr, "MESA-NV VARANGE release frame=%u\n", _mesa_nv_frame());
@@ -14990,7 +15239,7 @@ index 0000000..6091cba
 +   ctx->NV.VertexArrayRange.Length = length;
 +   ctx->NV.VertexArrayRange.Pointer = pointer;
 +
-+   if (getenv("MESA_NV_TRACE_VARANGE")) {
++   if (nv_getenv_cached("MESA_NV_TRACE_VARANGE")) {
 +      static unsigned nva;
 +      if (nva++ < 100)
 +         fprintf(stderr, "MESA-NV VARANGE len=%u ptr=%p frame=%u\n", (unsigned) length, pointer, _mesa_nv_frame());
@@ -15082,7 +15331,7 @@ index 0000000..6091cba
 +   static int cached = -1;
 +
 +   if (cached < 0) {
-+      const char *v = getenv("MESA_NV_COPY_SHADOW");
++      const char *v = nv_getenv_cached("MESA_NV_COPY_SHADOW");
 +
 +      cached = (v != NULL && *v != '\0' && *v != '0');
 +   }
@@ -15149,7 +15398,7 @@ index 0000000..6091cba
 +   static int cached = -1;
 +
 +   if (cached < 0) {
-+      const char *v = getenv("MESA_NV_PRESERVE_BACK");
++      const char *v = nv_getenv_cached("MESA_NV_PRESERVE_BACK");
 +
 +      cached = (v != NULL && *v != '\0' && *v != '0');
 +   }
@@ -15185,7 +15434,7 @@ index 0000000..6091cba
 +
 +   nv_point_size_target_count = 0;
 +
-+   const char *e = getenv("MESA_NV_POINT_SIZE_TARGET_SCALE");
++   const char *e = nv_getenv_cached("MESA_NV_POINT_SIZE_TARGET_SCALE");
 +   if (e == NULL || *e == 0 || strcmp(e, "0") == 0)
 +      return;
 +
@@ -15267,10 +15516,10 @@ index 0000000..6091cba
 +}
 diff --git a/src/mesa/main/nv_extensions.h b/src/mesa/main/nv_extensions.h
 new file mode 100644
-index 0000000..535dd43
+index 0000000..0c688c9
 --- /dev/null
 +++ b/src/mesa/main/nv_extensions.h
-@@ -0,0 +1,438 @@
+@@ -0,0 +1,448 @@
 +/*
 + * Header for the legacy NV_* extensions implemented in the Mesa core.
 + * See main/nv_extensions.c.
@@ -15318,12 +15567,22 @@ index 0000000..535dd43
 +_mesa_nv_trace_comb_call(const char *what, const char *args);
 +
 +/* Cached environment lookup for hot Mesa paths.  A process run does not change its
-+ * environment, and several NV knobs are consulted by state atoms and draw paths. */
++ * environment, and several NV knobs are consulted by state atoms and draw paths.
++ *
++ * This helper is also called from C++ files (state_tracker/st_atom_array.cpp), so
++ * its C++ name must be the C symbol defined in main/nv_extensions.c.
++ */
++#ifdef __cplusplus
++extern "C" {
++#endif
 +extern const char *
 +nv_getenv_cached(const char *name);
 +
 +extern bool
 +nv_getenv_flag(const char *name);
++#ifdef __cplusplus
++}
++#endif
 +
 +/* Opt-in tracing of the legacy NV entry points (MESA_NV_DEBUG=1). */
 +extern int
@@ -15711,7 +15970,7 @@ index 0000000..535dd43
 +                                                uintptr_t drawable));
 diff --git a/src/mesa/main/nv_program.c b/src/mesa/main/nv_program.c
 new file mode 100644
-index 0000000..8d73edd
+index 0000000..67bbedc
 --- /dev/null
 +++ b/src/mesa/main/nv_program.c
 @@ -0,0 +1,2699 @@
@@ -16072,7 +16331,7 @@ index 0000000..8d73edd
 +   static int scope = -1;
 +
 +   if (scope < 0) {
-+      const char *e = getenv("MESA_NV_PARAM_SCOPE");
++      const char *e = nv_getenv_cached("MESA_NV_PARAM_SCOPE");
 +
 +      scope = (e != NULL && !strcmp(e, "program")) ? 1
 +              : (e != NULL && !strcmp(e, "shared")) ? 2 : 0;
@@ -16292,7 +16551,7 @@ index 0000000..8d73edd
 +static void
 +nv_force_remap(struct gl_program *prog)
 +{
-+   const char *p = getenv("MESA_NV_FORCE_REMAP");
++   const char *p = nv_getenv_cached("MESA_NV_FORCE_REMAP");
 +
 +   if (!p)
 +      return;
@@ -16356,7 +16615,7 @@ index 0000000..8d73edd
 +static void
 +nv_replace_parse(void)
 +{
-+   const char *env = getenv("MESA_NV_REPLACE");
++   const char *env = nv_getenv_cached("MESA_NV_REPLACE");
 +   char tampon[NV_REPLACE_TXT * 3 + 64];
 +
 +   if (nv_rpl_read)
@@ -16376,12 +16635,12 @@ index 0000000..8d73edd
 +   /* Backwards alias for the bite knob, already used in the launcher: the legacy rule goes
 +    * first, so someone setting both does not expect behaviour different from before. */
 +   {
-+      const char *bf = getenv("MESA_NV_PATCH_BITE_FP");
-+      const char *bt = getenv("MESA_NV_PATCH_BITE_TH");
++      const char *bf = nv_getenv_cached("MESA_NV_PATCH_BITE_FP");
++      const char *bt = nv_getenv_cached("MESA_NV_PATCH_BITE_TH");
 +      static char blend[2048];
 +
 +      if (bf != NULL && *bf != 0 && bt != NULL && *bt != 0) {
-+         const char *bd = getenv("MESA_NV_PATCH_BITE_FIND");
++         const char *bd = nv_getenv_cached("MESA_NV_PATCH_BITE_FIND");
 +         char rule_buf[512];
 +
 +         snprintf(rule_buf, sizeof(rule_buf), "f%u:%s:%s",
@@ -16448,7 +16707,7 @@ index 0000000..8d73edd
 +static const char *
 +nv_patch_sub_apply(GLsizei len, const char *program, GLuint id, GLsizei *out_len)
 +{
-+   const char *pp = getenv("MESA_NV_FP_PATCH_SUB");
++   const char *pp = nv_getenv_cached("MESA_NV_FP_PATCH_SUB");
 +   static char patch[16384];
 +   static char text[16384];
 +   const char *ent;
@@ -16521,7 +16780,7 @@ index 0000000..8d73edd
 +{
 +   static char text[16384];
 +   static char replacement[16384];
-+   const char *env = getenv("MESA_NV_FP_PATCH_INSTR");
++   const char *env = nv_getenv_cached("MESA_NV_FP_PATCH_INSTR");
 +   const char *c1, *c2, *found;
 +   size_t old_len, new_len, program_len;
 +   char match[256];
@@ -16646,7 +16905,7 @@ index 0000000..8d73edd
 +
 +   prog->nv_fence_after_draw = false;
 +
-+   env = getenv("MESA_NV_FP_FENCE_PROGRAM");
++   env = nv_getenv_cached("MESA_NV_FP_FENCE_PROGRAM");
 +   if (env == NULL || *env == 0 || strcmp(env, "off") == 0 ||
 +       strcmp(env, "0") == 0 || strcmp(env, "none") == 0) {
 +      return;
@@ -16962,7 +17221,7 @@ index 0000000..8d73edd
 +    * problem from a sampler problem.
 +    */
 +   {
-+      const char *pp = getenv("MESA_NV_FP_PATCH");
++      const char *pp = nv_getenv_cached("MESA_NV_FP_PATCH");
 +
 +      if (pp != NULL && *pp != 0) {
 +         static char patch[16384];
@@ -17070,7 +17329,7 @@ index 0000000..8d73edd
 +    * checked without guessing what the translator did.
 +    */
 +   {
-+      const char *dir = getenv("MESA_NV_DUMP");
++      const char *dir = nv_getenv_cached("MESA_NV_DUMP");
 +      if (dir && dir[0]) {
 +         char path[PATH_MAX];
 +         snprintf(path, sizeof(path), "%s/%s_%u_arb.asm", dir,
@@ -17101,7 +17360,7 @@ index 0000000..8d73edd
 +       * overwrites that file; this copy keeps the exact text the ARB parser rejected.
 +       */
 +      {
-+         const char *dir = getenv("MESA_NV_DUMP");
++         const char *dir = nv_getenv_cached("MESA_NV_DUMP");
 +         if (dir && dir[0]) {
 +            char path[PATH_MAX];
 +            snprintf(path, sizeof(path), "%s/rejected_%s_%u.arb", dir,
@@ -17875,7 +18134,7 @@ index 0000000..8d73edd
 +   static int cached = -1;
 +
 +   if (cached < 0) {
-+      const char *v = getenv("MESA_NV_NVATTRIB_DRAW_RESOLVE");
++      const char *v = nv_getenv_cached("MESA_NV_NVATTRIB_DRAW_RESOLVE");
 +      /* Measured 2026-11-13: once the nested-diamond predicate of nv_to_arb.c is
 +       * corrected, this repair changes nothing on Mad Mod Mike (black area
 +       * 1.5 1.5 4.1 2.4 percent with it on, the same four numbers with it off), and on
@@ -18377,19 +18636,19 @@ index 0000000..8d73edd
 +   static unsigned latch_n;
 +
 +   if (cached < 0) {
-+      const char *v = getenv("MESA_NV_PROG_LATCH");
++      const char *v = nv_getenv_cached("MESA_NV_PROG_LATCH");
 +
 +      cached = (v != NULL && *v != '\0') ? atoi(v) : 0;
-+      v = getenv("MESA_NV_PROG_LATCH_FP");
++      v = nv_getenv_cached("MESA_NV_PROG_LATCH_FP");
 +      latch_fp = (v != NULL && *v != '\0') ? atoi(v) : -1;
-+      v = getenv("MESA_NV_PROG_LATCH_VP");
++      v = nv_getenv_cached("MESA_NV_PROG_LATCH_VP");
 +      latch_vp = (v != NULL && *v != '\0') ? atoi(v) : -1;
 +      /* MESA_NV_PROG_LATCH_SUB=<text>: re-enables only the programs whose NV
 +       * assembly contains <text>.  Fragment program ids change between runs, the
 +       * text does not: this is the stable way to name "the background pass" in a
 +       * given demo.
 +       */
-+      v = getenv("MESA_NV_PROG_LATCH_SUB");
++      v = nv_getenv_cached("MESA_NV_PROG_LATCH_SUB");
 +      snprintf(latch_sub, sizeof(latch_sub), "%s", (v != NULL) ? v : "");
 +   }
 +   if (!cached)
@@ -18520,10 +18779,10 @@ index 0000000..192c726
 +#endif /* NV_PROGRAM_H */
 diff --git a/src/mesa/main/nv_scalar_sampler.c b/src/mesa/main/nv_scalar_sampler.c
 new file mode 100644
-index 0000000..1b03b77
+index 0000000..165801b
 --- /dev/null
 +++ b/src/mesa/main/nv_scalar_sampler.c
-@@ -0,0 +1,716 @@
+@@ -0,0 +1,717 @@
 +/* nv-legacy (FEATURE): CPU helper for legacy scalar vertex sampler fetches.
 + *
 + * A Cg `f1tex*` fetch in an NV transform-feedback vertex program arrives as a
@@ -18546,6 +18805,7 @@ index 0000000..1b03b77
 + */
 +
 +#include <stdio.h>
++#include "main/nv_extensions.h"
 +#include <stdlib.h>
 +#include <string.h>
 +
@@ -18568,7 +18828,7 @@ index 0000000..1b03b77
 +   static int cached = -1;
 +   static unsigned limit;
 +   static unsigned done;
-+   const char *e = getenv("MESA_NV_TEX_SCALAR_CPU_TRACE");
++   const char *e = nv_getenv_cached("MESA_NV_TEX_SCALAR_CPU_TRACE");
 +
 +   if (cached < 0) {
 +      cached = e != NULL && *e != 0 && strcmp(e, "0") != 0;
@@ -18785,7 +19045,7 @@ index 0000000..1b03b77
 +static int
 +nv_scalar_cpu_filter_mode(void)
 +{
-+   const char *e = getenv("MESA_NV_TEX_SCALAR_CPU_FILTER");
++   const char *e = nv_getenv_cached("MESA_NV_TEX_SCALAR_CPU_FILTER");
 +
 +   if (e == NULL || *e == 0 || strcmp(e, "auto") == 0 ||
 +       strcmp(e, "sampler") == 0)
@@ -19295,10 +19555,10 @@ index 0000000..2d87890
 +#endif /* NV_SCALAR_SAMPLER_H */
 diff --git a/src/mesa/main/nv_texture_shader.c b/src/mesa/main/nv_texture_shader.c
 new file mode 100644
-index 0000000..56e29c5
+index 0000000..7d334df
 --- /dev/null
 +++ b/src/mesa/main/nv_texture_shader.c
-@@ -0,0 +1,440 @@
+@@ -0,0 +1,441 @@
 +/*
 + * GL_NV_texture_shader application state.
 + *
@@ -19321,6 +19581,7 @@ index 0000000..56e29c5
 + */
 +
 +#include "main/nv_texture_shader.h"
++#include "main/nv_extensions.h"
 +
 +#include <stdlib.h>
 +#include <string.h>
@@ -19611,7 +19872,7 @@ index 0000000..56e29c5
 +    * branch on GL_SHADER_CONSISTENT_NV and would take a texture shader path
 +    * that Mesa cannot reproduce yet.
 +    */
-+   const char *e = getenv("MESA_NV_TEXSHADER_LOWER");
++   const char *e = nv_getenv_cached("MESA_NV_TEXSHADER_LOWER");
 +   return e && *e && strcmp(e, "0") != 0 && strcmp(e, "off") != 0 &&
 +          strcmp(e, "no") != 0;
 +}
@@ -19619,7 +19880,7 @@ index 0000000..56e29c5
 +bool
 +_mesa_nv_texshader_op_allowed(GLenum op)
 +{
-+   const char *sel = getenv("MESA_NV_TEXSHADER_LOWER_OPS");
++   const char *sel = nv_getenv_cached("MESA_NV_TEXSHADER_LOWER_OPS");
 +   if (!sel || !*sel || strcmp(sel, "all") == 0)
 +      return true;
 +
@@ -19789,10 +20050,10 @@ index 0000000..afbafa9
 +#endif /* NV_TEXTURE_SHADER_H */
 diff --git a/src/mesa/main/nv_transform_feedback.c b/src/mesa/main/nv_transform_feedback.c
 new file mode 100644
-index 0000000..b3c3cd6
+index 0000000..d85dbbb
 --- /dev/null
 +++ b/src/mesa/main/nv_transform_feedback.c
-@@ -0,0 +1,764 @@
+@@ -0,0 +1,763 @@
 +/* nv-legacy (FEATURE): the Cg-era GeForce 8 techdemos use NV transform feedback
 + * entry points.  This file bridges the old NV_transform_feedback API to Mesa's
 + * modern EXT_transform_feedback backend.  Froggy's LatticeSkin path captures the
@@ -19804,7 +20065,6 @@ index 0000000..b3c3cd6
 +#include "main/context.h"
 +#include "dispatch.h"
 +#include "main/macros.h"
-+#include "main/nv_extensions.h"
 +#include "main/transformfeedback.h"
 +#include "main/texobj.h"
 +#include "program/prog_instruction.h"
@@ -20698,10 +20958,18 @@ index 074a008..db5f630 100644
  
  
 diff --git a/src/mesa/main/rastpos.c b/src/mesa/main/rastpos.c
-index c8301e3..cff31a8 100644
+index c8301e3..e0533b9 100644
 --- a/src/mesa/main/rastpos.c
 +++ b/src/mesa/main/rastpos.c
-@@ -389,6 +389,7 @@ compute_texgen(struct gl_context *ctx, const GLfloat vObj[4], const GLfloat vEye
+@@ -29,6 +29,7 @@
+  */
+ 
+ #include "util/glheader.h"
++#include "main/nv_extensions.h"
+ #include "context.h"
+ #include "feedback.h"
+ #include "macros.h"
+@@ -389,6 +390,7 @@ compute_texgen(struct gl_context *ctx, const GLfloat vObj[4], const GLfloat vEye
  }
  
  
@@ -20709,7 +20977,7 @@ index c8301e3..cff31a8 100644
  /**
   * glRasterPos transformation.
   *
-@@ -540,6 +541,7 @@ rasterpos(GLfloat x, GLfloat y, GLfloat z, GLfloat w)
+@@ -540,6 +542,7 @@ rasterpos(GLfloat x, GLfloat y, GLfloat z, GLfloat w)
     p[2] = z;
     p[3] = w;
  
@@ -20718,10 +20986,18 @@ index c8301e3..cff31a8 100644
     FLUSH_CURRENT(ctx, 0);
  
 diff --git a/src/mesa/main/readpix.c b/src/mesa/main/readpix.c
-index 8aa55aa..c710707 100644
+index 8aa55aa..4a26bd1 100644
 --- a/src/mesa/main/readpix.c
 +++ b/src/mesa/main/readpix.c
-@@ -32,6 +32,7 @@
+@@ -23,6 +23,7 @@
+  */
+ 
+ #include "util/glheader.h"
++#include "main/nv_extensions.h"
+ #include "util/perf/cpu_trace.h"
+ 
+ #include "blend.h"
+@@ -32,6 +33,7 @@
  #include "readpix.h"
  #include "framebuffer.h"
  #include "formats.h"
@@ -20729,7 +21005,7 @@ index 8aa55aa..c710707 100644
  #include "format_unpack.h"
  #include "image.h"
  #include "mtypes.h"
-@@ -1240,5 +1241,11 @@ void GLAPIENTRY
+@@ -1240,5 +1242,11 @@ void GLAPIENTRY
  _mesa_ReadPixels(GLint x, GLint y, GLsizei width, GLsizei height,
                   GLenum format, GLenum type, GLvoid *pixels)
  {
@@ -20742,10 +21018,18 @@ index 8aa55aa..c710707 100644
     _mesa_ReadnPixelsARB(x, y, width, height, format, type, INT_MAX, pixels);
  }
 diff --git a/src/mesa/main/samplerobj.c b/src/mesa/main/samplerobj.c
-index e69416a..344a728 100644
+index e69416a..dead37a 100644
 --- a/src/mesa/main/samplerobj.c
 +++ b/src/mesa/main/samplerobj.c
-@@ -40,6 +40,7 @@
+@@ -31,6 +31,7 @@
+ 
+ 
+ #include "util/glheader.h"
++#include "main/nv_extensions.h"
+ #include "main/context.h"
+ #include "main/enums.h"
+ #include "main/hash.h"
+@@ -40,6 +41,7 @@
  #include "main/texturebindless.h"
  #include "util/u_memory.h"
  #include "api_exec_decl.h"
@@ -20753,7 +21037,7 @@ index e69416a..344a728 100644
  
  /* Take advantage of how the enums are defined. */
  const enum pipe_tex_wrap wrap_to_gallium_table[32] = {
-@@ -719,6 +720,45 @@ set_sampler_max_lod(struct gl_context *ctx, struct gl_sampler_object *samp,
+@@ -719,6 +721,45 @@ set_sampler_max_lod(struct gl_context *ctx, struct gl_sampler_object *samp,
  }
  
  
@@ -20772,7 +21056,7 @@ index e69416a..344a728 100644
 +   static int cached = -1;
 +
 +   if (cached < 0) {
-+      const char *e = getenv("MESA_NV_LEGACY_SHADOW_SWAP");
++      const char *e = nv_getenv_cached("MESA_NV_LEGACY_SHADOW_SWAP");
 +      cached = (e != NULL && atoi(e) == 0) ? 0 : 1;
 +   }
 +   return cached;
@@ -20799,7 +21083,7 @@ index e69416a..344a728 100644
  static GLuint
  set_sampler_compare_mode(struct gl_context *ctx,
                           struct gl_sampler_object *samp, GLint param)
-@@ -740,6 +780,19 @@ set_sampler_compare_mode(struct gl_context *ctx,
+@@ -740,6 +781,19 @@ set_sampler_compare_mode(struct gl_context *ctx,
        return GL_TRUE;
     }
  
@@ -20819,7 +21103,7 @@ index e69416a..344a728 100644
     return INVALID_PARAM;
  }
  
-@@ -758,6 +811,15 @@ set_sampler_compare_func(struct gl_context *ctx,
+@@ -758,6 +812,15 @@ set_sampler_compare_func(struct gl_context *ctx,
     if (samp->Attrib.CompareFunc == param)
        return GL_FALSE;
  
@@ -20970,19 +21254,21 @@ index 06b6a70..6ab3cb6 100644
                       "glUseProgram(transform feedback active)");
           return;
 diff --git a/src/mesa/main/shared.c b/src/mesa/main/shared.c
-index 5d64179..6d81b99 100644
+index 5d64179..ad5f436 100644
 --- a/src/mesa/main/shared.c
 +++ b/src/mesa/main/shared.c
-@@ -30,6 +30,8 @@
+@@ -29,7 +29,10 @@
+ 
  
  #include "mtypes.h"
++#include "main/nv_extensions.h"
  #include "hash.h"
 +#include "nv_extensions.h"
 +#include "nv_program.h"
  #include "atifragshader.h"
  #include "bufferobj.h"
  #include "shared.h"
-@@ -48,12 +50,76 @@
+@@ -48,12 +51,76 @@
  #include "util/set.h"
  #include "util/u_memory.h"
  #include "util/u_process.h"
@@ -21005,7 +21291,7 @@ index 5d64179..6d81b99 100644
 +   const char *e;
 +
 +   if (cached < 0) {
-+      e = getenv("MESA_NV_SHARED_MUTEX_RECURSIVE");
++      e = nv_getenv_cached("MESA_NV_SHARED_MUTEX_RECURSIVE");
 +      cached = (e != NULL && e[0] != '\0' && strcmp(e, "0") != 0) ? 1 : 0;
 +   }
 +
@@ -21059,7 +21345,7 @@ index 5d64179..6d81b99 100644
  /**
   * Allocate and initialize a shared context state structure.
   * Initializes the display list, texture objects and vertex programs hash
-@@ -79,6 +145,8 @@ _mesa_alloc_shared_state(struct gl_context *ctx,
+@@ -79,6 +146,8 @@ _mesa_alloc_shared_state(struct gl_context *ctx,
     _mesa_InitHashTable(&shared->DisplayList);
     _mesa_InitHashTable(&shared->TexObjects);
     _mesa_InitHashTable(&shared->Programs);
@@ -21068,7 +21354,7 @@ index 5d64179..6d81b99 100644
     list_inithead(&shared->Contexts);
     _mesa_set_init(&shared->ReleaseResources, NULL, _mesa_hash_pointer, _mesa_key_pointer_equal);
  
-@@ -362,6 +430,8 @@ free_shared_state(struct gl_context *ctx, struct gl_shared_state *shared)
+@@ -362,6 +431,8 @@ free_shared_state(struct gl_context *ctx, struct gl_shared_state *shared)
     _mesa_HashWalk(&shared->ShaderObjects, free_shader_program_data_cb, ctx);
     _mesa_DeinitHashTable(&shared->ShaderObjects, delete_shader_cb, ctx);
     _mesa_DeinitHashTable(&shared->Programs, delete_program_cb, ctx);
@@ -21077,7 +21363,7 @@ index 5d64179..6d81b99 100644
  
     if (shared->DefaultVertexProgram)
        _mesa_reference_program(ctx, &shared->DefaultVertexProgram, NULL);
-@@ -448,11 +518,11 @@ _mesa_reference_shared_state(struct gl_context *ctx,
+@@ -448,11 +519,11 @@ _mesa_reference_shared_state(struct gl_context *ctx,
        struct gl_shared_state *old = *ptr;
        GLboolean delete;
  
@@ -21091,7 +21377,7 @@ index 5d64179..6d81b99 100644
  
        if (delete) {
           free_shared_state(ctx, old);
-@@ -463,10 +533,10 @@ _mesa_reference_shared_state(struct gl_context *ctx,
+@@ -463,10 +534,10 @@ _mesa_reference_shared_state(struct gl_context *ctx,
  
     if (state) {
        /* reference new state */
@@ -21104,7 +21390,7 @@ index 5d64179..6d81b99 100644
     }
  }
  
-@@ -504,7 +574,7 @@ _mesa_release_pending_resource(struct gl_context *ctx, struct pipe_resource *res
+@@ -504,7 +575,7 @@ _mesa_release_pending_resource(struct gl_context *ctx, struct pipe_resource *res
  
     /* if tc is not in use or no contexts are shared with this one, just release */
     if (ctx->st->is_threaded_context && ctx->Shared->RefCount > 1) {
@@ -21113,7 +21399,7 @@ index 5d64179..6d81b99 100644
  
        struct gl_context *only_user = NULL;
        bool is_busy = _mesa_check_shared_resource_usage(ctx, resource, &only_user);
-@@ -521,7 +591,7 @@ _mesa_release_pending_resource(struct gl_context *ctx, struct pipe_resource *res
+@@ -521,7 +592,7 @@ _mesa_release_pending_resource(struct gl_context *ctx, struct pipe_resource *res
              _mesa_set_add(&ctx->Shared->ReleaseResources, resource);
           }
        }
@@ -21320,19 +21606,20 @@ index 598b543..19b0550 100644
        const struct gl_texture_unit *texUnit = _mesa_get_tex_unit(ctx, texunit);
  
 diff --git a/src/mesa/main/teximage.c b/src/mesa/main/teximage.c
-index 79f5998..e2f9218 100644
+index 79f5998..a0a94fc 100644
 --- a/src/mesa/main/teximage.c
 +++ b/src/mesa/main/teximage.c
-@@ -30,6 +30,8 @@
+@@ -30,6 +30,9 @@
   */
  
  #include <stdbool.h>
++#include "main/nv_extensions.h"
 +#include <stdio.h>
 +#include <math.h>
  #include "util/glheader.h"
  #include "util/perf/cpu_trace.h"
  #include "bufferobj.h"
-@@ -41,8 +43,10 @@
+@@ -41,8 +44,10 @@
  #include "image.h"
  
  #include "macros.h"
@@ -21343,7 +21630,7 @@ index 79f5998..e2f9218 100644
  #include "pixel.h"
  #include "pixelstore.h"
  #include "state.h"
-@@ -70,6 +74,122 @@
+@@ -70,6 +75,122 @@
  #include "state_tracker/st_cb_eglimage.h"
  #include "state_tracker/st_sampler_view.h"
  
@@ -21367,13 +21654,13 @@ index 79f5998..e2f9218 100644
 +   static unsigned every, n, shots, cskip;
 +
 +   if (enabled < 0) {
-+      dir = getenv("MESA_NV_SHOT_COPY");
++      dir = nv_getenv_cached("MESA_NV_SHOT_COPY");
 +      enabled = dir ? 1 : 0;
-+      every = getenv("MESA_NV_SHOT_CEVERY")
-+              ? (unsigned) atoi(getenv("MESA_NV_SHOT_CEVERY")) : 60;
++      every = nv_getenv_cached("MESA_NV_SHOT_CEVERY")
++              ? (unsigned) atoi(nv_getenv_cached("MESA_NV_SHOT_CEVERY")) : 60;
 +      if (every == 0) every = 1;
-+      cskip = getenv("MESA_NV_SHOT_CSKIP")
-+              ? (unsigned) atoi(getenv("MESA_NV_SHOT_CSKIP")) : 0;
++      cskip = nv_getenv_cached("MESA_NV_SHOT_CSKIP")
++              ? (unsigned) atoi(nv_getenv_cached("MESA_NV_SHOT_CSKIP")) : 0;
 +   }
 +   if (!enabled || n++ < cskip || (n - 1 - cskip) % every)
 +      return;
@@ -21452,7 +21739,7 @@ index 79f5998..e2f9218 100644
 +   static unsigned count;
 +
 +   if (enabled < 0)
-+      enabled = getenv("MESA_NV_TRACE_TEXIMG") ? 1 : 0;
++      enabled = nv_getenv_cached("MESA_NV_TRACE_TEXIMG") ? 1 : 0;
 +   if (!enabled || count++ > 500)
 +      return;
 +
@@ -21466,7 +21753,7 @@ index 79f5998..e2f9218 100644
  /**
   * Returns a corresponding internal floating point format for a given base
   * format as specifed by OES_texture_float. In case of GL_FLOAT, the internal
-@@ -2893,6 +3013,7 @@ check_gen_mipmap(struct gl_context *ctx, GLenum target,
+@@ -2893,6 +3014,7 @@ check_gen_mipmap(struct gl_context *ctx, GLenum target,
         level == texObj->Attrib.BaseLevel &&
         level < texObj->Attrib.MaxLevel) {
        st_generate_mipmap(ctx, target, texObj);
@@ -21474,7 +21761,7 @@ index 79f5998..e2f9218 100644
     }
  }
  
-@@ -2958,6 +3079,12 @@ _mesa_choose_texture_format(struct gl_context *ctx,
+@@ -2958,6 +3080,12 @@ _mesa_choose_texture_format(struct gl_context *ctx,
  {
     mesa_format f = MESA_FORMAT_NONE;
  
@@ -21487,7 +21774,7 @@ index 79f5998..e2f9218 100644
     /* see if we've already chosen a format for the previous level */
     if (level > 0) {
        struct gl_texture_image *prevImage =
-@@ -2974,8 +3101,19 @@ _mesa_choose_texture_format(struct gl_context *ctx,
+@@ -2974,8 +3102,19 @@ _mesa_choose_texture_format(struct gl_context *ctx,
        }
     }
  
@@ -21507,7 +21794,7 @@ index 79f5998..e2f9218 100644
     assert(f != MESA_FORMAT_NONE);
     return f;
  }
-@@ -2990,6 +3128,256 @@ _mesa_choose_texture_format(struct gl_context *ctx,
+@@ -2990,6 +3129,256 @@ _mesa_choose_texture_format(struct gl_context *ctx,
   *
   * \param unpackNew returns the new pixel unpack parameters
   */
@@ -21540,7 +21827,7 @@ index 79f5998..e2f9218 100644
 +static bool
 +nv_hilo_z_enabled(void)
 +{
-+   const char *e = getenv("MESA_NV_HILO_Z");
++   const char *e = nv_getenv_cached("MESA_NV_HILO_Z");
 +   return !(e != NULL && (strcmp(e, "off") == 0 || strcmp(e, "0") == 0 ||
 +                          strcmp(e, "no") == 0));
 +}
@@ -21764,7 +22051,7 @@ index 79f5998..e2f9218 100644
  static void
  strip_texture_border(GLenum target,
                       GLint *width, GLint *height, GLint *depth,
-@@ -3108,14 +3496,103 @@ teximage(struct gl_context *ctx, GLboolean compressed, GLuint dims,
+@@ -3108,14 +3497,103 @@ teximage(struct gl_context *ctx, GLboolean compressed, GLuint dims,
           GLint border, GLenum format, GLenum type,
           GLsizei imageSize, const GLvoid *pixels, bool no_error)
  {
@@ -21869,7 +22156,7 @@ index 79f5998..e2f9218 100644
     FLUSH_VERTICES(ctx, 0, 0);
  
     internalFormat = override_internal_format(internalFormat, width, height);
-@@ -3276,12 +3753,32 @@ teximage(struct gl_context *ctx, GLboolean compressed, GLuint dims,
+@@ -3276,12 +3754,32 @@ teximage(struct gl_context *ctx, GLboolean compressed, GLuint dims,
              /* Give the texture to the driver.  <pixels> may be null. */
              if (width > 0 && height > 0 && depth > 0) {
                 if (compressed) {
@@ -21904,7 +22191,7 @@ index 79f5998..e2f9218 100644
                 }
              }
  
-@@ -3290,6 +3787,7 @@ teximage(struct gl_context *ctx, GLboolean compressed, GLuint dims,
+@@ -3290,6 +3788,7 @@ teximage(struct gl_context *ctx, GLboolean compressed, GLuint dims,
              _mesa_update_fbo_texture(ctx, texObj, face, level);
  
              _mesa_dirty_texobj(ctx, texObj);
@@ -21912,7 +22199,7 @@ index 79f5998..e2f9218 100644
              /* only apply depthMode swizzle if it was explicitly changed */
              GLenum depth_mode = _mesa_is_desktop_gl_core(ctx) ? GL_RED : GL_LUMINANCE;
              if (texObj->Attrib.DepthMode != depth_mode)
-@@ -3299,6 +3797,18 @@ teximage(struct gl_context *ctx, GLboolean compressed, GLuint dims,
+@@ -3299,6 +3798,18 @@ teximage(struct gl_context *ctx, GLboolean compressed, GLuint dims,
        }
        _mesa_unlock_texture(ctx, texObj);
     }
@@ -21931,10 +22218,29 @@ index 79f5998..e2f9218 100644
  }
  
  
-@@ -3382,7 +3892,19 @@ _mesa_TexImage2D( GLenum target, GLint level, GLint internalFormat,
+@@ -3376,13 +3887,38 @@ _mesa_MultiTexImage1DEXT(GLenum texunit, GLenum target, GLint level,
+                 border, format, type, 0, pixels, false);
+ }
+ 
++/* Legacy NVIDIA applications sometimes define S3TC textures through the
++ * uncompressed glTexImage2D entry point while passing the compressed format
++ * itself. The modern ARB_texture_compression spelling is to call
++ * glCompressedTexImage2D, but the old NV drivers accepted both paths. Route
++ * the legacy spelling to the compressed store path instead of rejecting the
++ * upload with GL_INVALID_ENUM.
++ */
++
+ void GLAPIENTRY
+ _mesa_TexImage2D( GLenum target, GLint level, GLint internalFormat,
+                   GLsizei width, GLsizei height, GLint border,
                    GLenum format, GLenum type,
                    const GLvoid *pixels )
  {
++   {
++      GET_CURRENT_CONTEXT(ctx);
++
++   }
++
 +
     GET_CURRENT_CONTEXT(ctx);
 +
@@ -21951,7 +22257,7 @@ index 79f5998..e2f9218 100644
     teximage_err(ctx, GL_FALSE, 2, target, level, internalFormat, width, height, 1,
                  border, format, type, 0, pixels);
  }
-@@ -3427,12 +3949,18 @@ _mesa_MultiTexImage2DEXT(GLenum texunit, GLenum target, GLint level,
+@@ -3427,12 +3963,18 @@ _mesa_MultiTexImage2DEXT(GLenum texunit, GLenum target, GLint level,
   * Called by the API or display list executor.
   * Note that width and height include the border.
   */
@@ -21970,7 +22276,7 @@ index 79f5998..e2f9218 100644
     GET_CURRENT_CONTEXT(ctx);
     teximage_err(ctx, GL_FALSE, 3, target, level, internalFormat,
                  width, height, depth, border, format, type, 0, pixels);
-@@ -3761,8 +4289,26 @@ texture_sub_image(struct gl_context *ctx, GLuint dims,
+@@ -3761,8 +4303,26 @@ texture_sub_image(struct gl_context *ctx, GLuint dims,
                    GLsizei width, GLsizei height, GLsizei depth,
                    GLenum format, GLenum type, const GLvoid *pixels)
  {
@@ -21997,7 +22303,7 @@ index 79f5998..e2f9218 100644
     FLUSH_VERTICES(ctx, 0, 0);
  
     _mesa_update_pixel(ctx);
-@@ -4381,6 +4927,15 @@ copy_texture_sub_image(struct gl_context *ctx, GLuint dims,
+@@ -4381,6 +4941,15 @@ copy_texture_sub_image(struct gl_context *ctx, GLuint dims,
  
     MESA_TRACE_FUNC();
  
@@ -22013,7 +22319,7 @@ index 79f5998..e2f9218 100644
     _mesa_lock_texture(ctx, texObj);
  
     texImage = _mesa_select_tex_image(texObj, target, level);
-@@ -4419,6 +4974,58 @@ copy_texture_sub_image(struct gl_context *ctx, GLuint dims,
+@@ -4419,6 +4988,58 @@ copy_texture_sub_image(struct gl_context *ctx, GLuint dims,
  }
  
  
@@ -22030,7 +22336,7 @@ index 79f5998..e2f9218 100644
 +                   GLint level, GLsizei width, GLsizei height)
 +{
 +   static unsigned shots;
-+   const char *dir = getenv("MESA_NV_SHOT_COPY");
++   const char *dir = nv_getenv_cached("MESA_NV_SHOT_COPY");
 +
 +   if (!dir || shots >= 60 || level != 0 || texObj == NULL ||
 +       width <= 0 || height <= 0 || width > 4096 || height > 4096)
@@ -22072,7 +22378,7 @@ index 79f5998..e2f9218 100644
  static void
  copy_texture_sub_image_err(struct gl_context *ctx, GLuint dims,
                             struct gl_texture_object *texObj,
-@@ -4442,9 +5049,11 @@ copy_texture_sub_image_err(struct gl_context *ctx, GLuint dims,
+@@ -4442,9 +5063,11 @@ copy_texture_sub_image_err(struct gl_context *ctx, GLuint dims,
  
     copy_texture_sub_image(ctx, dims, texObj, target, level, xoffset, yoffset,
                            zoffset, x, y, width, height);
@@ -22084,7 +22390,7 @@ index 79f5998..e2f9218 100644
  static void
  copy_texture_sub_image_no_error(struct gl_context *ctx, GLuint dims,
                                  struct gl_texture_object *texObj,
-@@ -4722,7 +5331,14 @@ _mesa_CopyTexImage2D( GLenum target, GLint level, GLenum internalFormat,
+@@ -4722,7 +5345,14 @@ _mesa_CopyTexImage2D( GLenum target, GLint level, GLenum internalFormat,
                        GLint x, GLint y, GLsizei width, GLsizei height,
                        GLint border )
  {
@@ -22099,7 +22405,7 @@ index 79f5998..e2f9218 100644
     copyteximage_err(ctx, 2, target, level, internalFormat,
                      x, y, width, height, border);
  }
-@@ -4811,19 +5427,22 @@ _mesa_CopyTexSubImage1D(GLenum target, GLint level,
+@@ -4811,19 +5441,22 @@ _mesa_CopyTexSubImage1D(GLenum target, GLint level,
                                x, y, width, 1, self);
  }
  
@@ -22126,7 +22432,7 @@ index 79f5998..e2f9218 100644
     if (!legal_texsubimage_target(ctx, 2, target, false)) {
        _mesa_error(ctx, GL_INVALID_ENUM, "%s(invalid target %s)", self,
                    _mesa_enum_to_string(target));
-@@ -5765,6 +6384,49 @@ _mesa_CompressedTexImage2D(GLenum target, GLint level,
+@@ -5765,6 +6398,49 @@ _mesa_CompressedTexImage2D(GLenum target, GLint level,
     GET_CURRENT_CONTEXT(ctx);
     teximage_err(ctx, GL_TRUE, 2, target, level, internalFormat,
                  width, height, 1, border, GL_NONE, GL_NONE, imageSize, data);
@@ -22138,7 +22444,7 @@ index 79f5998..e2f9218 100644
 +       */
 +   {
 +      static unsigned nvp;
-+      const char *dir = getenv("MESA_NV_TRACE_TEXIMAGE");
++      const char *dir = nv_getenv_cached("MESA_NV_TRACE_TEXIMAGE");
 +      struct gl_texture_object *t =
 +         level == 0 && dir != NULL && nvp < 40 ?
 +            _mesa_get_current_tex_object(ctx, target) : NULL;
@@ -22176,7 +22482,7 @@ index 79f5998..e2f9218 100644
  }
  
  
-@@ -5806,6 +6468,522 @@ _mesa_CompressedMultiTexImage2DEXT(GLenum texunit, GLenum target, GLint level,
+@@ -5806,6 +6482,522 @@ _mesa_CompressedMultiTexImage2DEXT(GLenum texunit, GLenum target, GLint level,
  }
  
  
@@ -22220,7 +22526,7 @@ index 79f5998..e2f9218 100644
 +static enum nv_tex3d_mode
 +nv_tex3d_mode_from_env(const char **ids)
 +{
-+   const char *e = getenv("MESA_NV_TEX3D_DEPTH_MAJOR");
++   const char *e = nv_getenv_cached("MESA_NV_TEX3D_DEPTH_MAJOR");
 +   *ids = NULL;
 +   if (e == NULL || *e == 0 || strcmp(e, "auto") == 0)
 +      return NV_TEX3D_AUTO;
@@ -22528,7 +22834,7 @@ index 79f5998..e2f9218 100644
 +static int
 +nv_tex3d_inblock_mode(void)
 +{
-+   const char *e = getenv("MESA_NV_TEX3D_INBLOCK");
++   const char *e = nv_getenv_cached("MESA_NV_TEX3D_INBLOCK");
 +   if (e == NULL || *e == 0 || strcmp(e, "auto") == 0)
 +      return 0;
 +   if (strcmp(e, "0") == 0 || strcmp(e, "off") == 0)
@@ -22590,7 +22896,7 @@ index 79f5998..e2f9218 100644
 +   if (pv == NULL)
 +      return data;
 +
-+   const char *want_env = getenv("MESA_NV_TEX3D_LAYOUT");
++   const char *want_env = nv_getenv_cached("MESA_NV_TEX3D_LAYOUT");
 +   const char *want = "vtc";
 +   bool force_layout = true;
 +
@@ -22699,7 +23005,7 @@ index 79f5998..e2f9218 100644
  void GLAPIENTRY
  _mesa_CompressedTexImage3D(GLenum target, GLint level,
                                GLenum internalFormat, GLsizei width,
-@@ -5813,8 +6991,14 @@ _mesa_CompressedTexImage3D(GLenum target, GLint level,
+@@ -5813,8 +7005,14 @@ _mesa_CompressedTexImage3D(GLenum target, GLint level,
                                GLsizei imageSize, const GLvoid *data)
  {
     GET_CURRENT_CONTEXT(ctx);
@@ -22715,7 +23021,7 @@ index 79f5998..e2f9218 100644
  }
  
  
-@@ -5910,10 +7094,21 @@ compressed_texture_sub_image(struct gl_context *ctx, GLuint dims,
+@@ -5910,10 +7108,21 @@ compressed_texture_sub_image(struct gl_context *ctx, GLuint dims,
     _mesa_lock_texture(ctx, texObj);
     {
        if (width > 0 && height > 0 && depth > 0) {
@@ -22738,7 +23044,7 @@ index 79f5998..e2f9218 100644
  
           check_gen_mipmap(ctx, target, texObj, level);
  
-@@ -6681,7 +7876,6 @@ _mesa_TexBuffer(GLenum target, GLenum internalFormat, GLuint buffer)
+@@ -6681,7 +7890,6 @@ _mesa_TexBuffer(GLenum target, GLenum internalFormat, GLuint buffer)
     struct gl_buffer_object *bufObj;
  
     GET_CURRENT_CONTEXT(ctx);
@@ -22762,10 +23068,18 @@ index c630e53..133efbf 100644
 +
  #endif
 diff --git a/src/mesa/main/texobj.c b/src/mesa/main/texobj.c
-index 6ee8d3f..55bc5e0 100644
+index 6ee8d3f..8cf49de 100644
 --- a/src/mesa/main/texobj.c
 +++ b/src/mesa/main/texobj.c
-@@ -37,6 +37,7 @@
+@@ -29,6 +29,7 @@
+ 
+ 
+ #include <stdio.h>
++#include "main/nv_extensions.h"
+ #include "bufferobj.h"
+ #include "context.h"
+ #include "enums.h"
+@@ -37,6 +38,7 @@
  #include "hash.h"
  
  #include "macros.h"
@@ -22773,7 +23087,7 @@ index 6ee8d3f..55bc5e0 100644
  #include "shaderimage.h"
  #include "teximage.h"
  #include "texobj.h"
-@@ -685,6 +686,7 @@ incomplete(struct gl_texture_object *t, enum base_mipmap bm,
+@@ -685,6 +687,7 @@ incomplete(struct gl_texture_object *t, enum base_mipmap bm,
        _mesa_debug(NULL, "Texture Obj %d incomplete because: %s\n", t->Name, s);
     }
  
@@ -22781,7 +23095,7 @@ index 6ee8d3f..55bc5e0 100644
     if (bm == BASE)
        t->_BaseComplete = GL_FALSE;
     t->_MipmapComplete = GL_FALSE;
-@@ -980,6 +982,8 @@ _mesa_dirty_texobj(struct gl_context *ctx, struct gl_texture_object *texObj)
+@@ -980,6 +983,8 @@ _mesa_dirty_texobj(struct gl_context *ctx, struct gl_texture_object *texObj)
   * That's the value a GLSL sampler should get when sampling from an
   * incomplete texture.
   */
@@ -22790,7 +23104,7 @@ index 6ee8d3f..55bc5e0 100644
  struct gl_texture_object *
  _mesa_get_fallback_texture(struct gl_context *ctx, gl_texture_index tex, bool is_depth)
  {
-@@ -994,6 +998,7 @@ _mesa_get_fallback_texture(struct gl_context *ctx, gl_texture_index tex, bool is
+@@ -994,6 +999,7 @@ _mesa_get_fallback_texture(struct gl_context *ctx, gl_texture_index tex, bool is
        GLuint dims, face, numFaces = 1;
        GLenum target;
  
@@ -22798,7 +23112,7 @@ index 6ee8d3f..55bc5e0 100644
        for (face = 0; face < 6; face++) {
           texel[4*face + 0] =
           texel[4*face + 1] =
-@@ -1001,6 +1006,7 @@ _mesa_get_fallback_texture(struct gl_context *ctx, gl_texture_index tex, bool is
+@@ -1001,6 +1007,7 @@ _mesa_get_fallback_texture(struct gl_context *ctx, gl_texture_index tex, bool is
           texel[4*face + 3] = 0xff;
        }
  
@@ -22806,7 +23120,7 @@ index 6ee8d3f..55bc5e0 100644
        switch (tex) {
        case TEXTURE_2D_ARRAY_INDEX:
           dims = 3;
-@@ -1712,6 +1718,39 @@ _mesa_lookup_or_create_texture(struct gl_context *ctx, GLenum target,
+@@ -1712,6 +1719,39 @@ _mesa_lookup_or_create_texture(struct gl_context *ctx, GLenum target,
              /* The named texture object's target doesn't match the
               * given target
               */
@@ -22846,7 +23160,7 @@ index 6ee8d3f..55bc5e0 100644
              _mesa_error(ctx, GL_INVALID_OPERATION,
                          "%s(target mismatch)", caller);
              return NULL;
-@@ -1777,11 +1816,50 @@ _mesa_BindTexture_no_error(GLenum target, GLuint texName)
+@@ -1777,11 +1817,50 @@ _mesa_BindTexture_no_error(GLenum target, GLuint texName)
  }
  
  
@@ -22862,7 +23176,7 @@ index 6ee8d3f..55bc5e0 100644
 +   static int n_ids;
 +
 +   if (!parsed) {
-+      const char *p = getenv("MESA_NV_TRACE_BIND");
++      const char *p = nv_getenv_cached("MESA_NV_TRACE_BIND");
 +
 +      parsed = 1;
 +      while (p && *p && n_ids < (int) (sizeof(ids) / sizeof(ids[0]))) {
@@ -22897,7 +23211,7 @@ index 6ee8d3f..55bc5e0 100644
     bind_texture(ctx, target, texName, ctx->Texture.CurrentUnit, false,
                  "glBindTexture");
  }
-@@ -2151,6 +2229,7 @@ _mesa_InvalidateTexSubImage(GLuint texture, GLint level, GLint xoffset,
+@@ -2151,6 +2230,7 @@ _mesa_InvalidateTexSubImage(GLuint texture, GLint level, GLint xoffset,
     struct gl_texture_image *image;
     GET_CURRENT_CONTEXT(ctx);
  
@@ -22905,7 +23219,7 @@ index 6ee8d3f..55bc5e0 100644
     t = invalidate_tex_image_error_check(ctx, texture, level,
                                          "glInvalidateTexSubImage");
  
-@@ -2298,6 +2377,7 @@ _mesa_InvalidateTexImage(GLuint texture, GLint level)
+@@ -2298,6 +2378,7 @@ _mesa_InvalidateTexImage(GLuint texture, GLint level)
  {
     GET_CURRENT_CONTEXT(ctx);
  
@@ -22958,7 +23272,7 @@ index e3d6931..867c407 100644
  
  
 diff --git a/src/mesa/main/texparam.c b/src/mesa/main/texparam.c
-index f87fd5e..ce2f37c 100644
+index f87fd5e..9c0b929 100644
 --- a/src/mesa/main/texparam.c
 +++ b/src/mesa/main/texparam.c
 @@ -30,6 +30,7 @@
@@ -22995,7 +23309,7 @@ index f87fd5e..ce2f37c 100644
 +   static int cached = -1;
 +
 +   if (cached < 0) {
-+      const char *e = getenv("MESA_NV_TEX_SGIX_SHADOW");
++      const char *e = nv_getenv_cached("MESA_NV_TEX_SGIX_SHADOW");
 +      cached = (e == NULL || (e[0] != '0' && e[0] != 'o' && e[0] != 'O')) ? 1 : 0;
 +   }
 +   return cached;
@@ -23306,10 +23620,10 @@ index f87fd5e..ce2f37c 100644
 +      static const char *nv_ml, *nv_wr, *nv_tfs, *nv_tft;
 +      if (!nv_ov_init) {
 +         nv_ov_init = 1;
-+         nv_ml = getenv("MESA_NV_FORCE_MAXLVL");
-+         nv_wr = getenv("MESA_NV_FORCE_TWRAP");
-+         nv_tfs = getenv("MESA_NV_FORCE_TFILTER_SET");
-+         nv_tft = getenv("MESA_NV_FORCE_TFILTER_TEX");
++         nv_ml = nv_getenv_cached("MESA_NV_FORCE_MAXLVL");
++         nv_wr = nv_getenv_cached("MESA_NV_FORCE_TWRAP");
++         nv_tfs = nv_getenv_cached("MESA_NV_FORCE_TFILTER_SET");
++         nv_tft = nv_getenv_cached("MESA_NV_FORCE_TFILTER_TEX");
 +      }
 +      const char *ml = nv_ml;
 +      const char *wr = nv_wr;
@@ -23318,7 +23632,7 @@ index f87fd5e..ce2f37c 100644
 +      if ((ml != NULL && *ml) || (wr != NULL && *wr) || (tfs != NULL && *tfs)) {
 +         const struct gl_texture_image *bi = texObj->Image[0][0];
 +         bool dimok = true;
-+         const char *d = getenv("MESA_NV_FORCE_TFILTER_DIM");
++         const char *d = nv_getenv_cached("MESA_NV_FORCE_TFILTER_DIM");
 +         if (d != NULL && *d) {
 +            const char *x = strchr(d, 'x');
 +            dimok = false;
@@ -23495,10 +23809,18 @@ index f87fd5e..ce2f37c 100644
  }
  
 diff --git a/src/mesa/main/texstate.c b/src/mesa/main/texstate.c
-index 5bed9a9..fda84c4 100644
+index 5bed9a9..aa34e54 100644
 --- a/src/mesa/main/texstate.c
 +++ b/src/mesa/main/texstate.c
-@@ -714,6 +714,7 @@ update_single_program_texture_state(struct gl_context *ctx,
+@@ -29,6 +29,7 @@
+  */
+ 
+ #include <stdio.h>
++#include "main/nv_extensions.h"
+ #include "util/glheader.h"
+ #include "bufferobj.h"
+ #include "context.h"
+@@ -714,6 +715,7 @@ update_single_program_texture_state(struct gl_context *ctx,
  
     texObj = update_single_program_texture(ctx, prog, unit);
  
@@ -23506,7 +23828,7 @@ index 5bed9a9..fda84c4 100644
     _mesa_reference_texobj(&ctx->Texture.Unit[unit]._Current, texObj);
     BITSET_SET(enabled_texture_units, unit);
     ctx->Texture._MaxEnabledTexImageUnit =
-@@ -736,10 +737,18 @@ update_program_texture_state(struct gl_context *ctx, struct gl_program **prog,
+@@ -736,10 +738,18 @@ update_program_texture_state(struct gl_context *ctx, struct gl_program **prog,
        mask = prog[i]->SamplersUsed;
  
        while (mask) {
@@ -23529,7 +23851,7 @@ index 5bed9a9..fda84c4 100644
                                               enabled_texture_units);
        }
  
-@@ -897,6 +906,19 @@ _mesa_update_texture_state(struct gl_context *ctx)
+@@ -897,6 +907,19 @@ _mesa_update_texture_state(struct gl_context *ctx)
        prog[MESA_SHADER_FRAGMENT] = ctx->FragmentProgram.Current;
     }
  
@@ -23550,21 +23872,22 @@ index 5bed9a9..fda84c4 100644
     ctx->NewState |= _NEW_TEXTURE_OBJECT | _NEW_TEXTURE_STATE;
  
 diff --git a/src/mesa/main/transformfeedback.c b/src/mesa/main/transformfeedback.c
-index cbff53b..3edbb09 100644
+index cbff53b..c3b4fcf 100644
 --- a/src/mesa/main/transformfeedback.c
 +++ b/src/mesa/main/transformfeedback.c
-@@ -31,6 +31,10 @@
+@@ -31,6 +31,11 @@
   */
  
  
 +#include <pthread.h>
++#include "main/nv_extensions.h"
 +#include <stdio.h>
 +#include <stdlib.h>
 +
  #include "buffers.h"
  #include "context.h"
  #include "draw_validate.h"
-@@ -50,6 +54,7 @@
+@@ -50,6 +55,7 @@
  #include "api_exec_decl.h"
  
  #include "cso_cache/cso_context.h"
@@ -23572,7 +23895,7 @@ index cbff53b..3edbb09 100644
  struct using_program_tuple
  {
     struct gl_program *prog;
-@@ -89,6 +94,21 @@ _mesa_transform_feedback_is_using_program(struct gl_context *ctx,
+@@ -89,6 +95,21 @@ _mesa_transform_feedback_is_using_program(struct gl_context *ctx,
     return callback_data.found;
  }
  
@@ -23594,7 +23917,7 @@ index cbff53b..3edbb09 100644
  static struct gl_transform_feedback_object *
  new_transform_feedback(struct gl_context *ctx, GLuint name)
  {
-@@ -316,15 +336,58 @@ _mesa_compute_max_transform_feedback_vertices(struct gl_context *ctx,
+@@ -316,15 +337,58 @@ _mesa_compute_max_transform_feedback_vertices(struct gl_context *ctx,
   * If no active program can generate transform feedback data (i.e. no vertex
   * shader is active), returns NULL.
   */
@@ -23654,7 +23977,7 @@ index cbff53b..3edbb09 100644
  }
  
  
-@@ -337,6 +400,7 @@ begin_transform_feedback(struct gl_context *ctx, GLenum mode, bool no_error)
+@@ -337,6 +401,7 @@ begin_transform_feedback(struct gl_context *ctx, GLenum mode, bool no_error)
     GLuint i;
     unsigned vertices_per_prim;
  
@@ -23662,7 +23985,7 @@ index cbff53b..3edbb09 100644
     obj = ctx->TransformFeedback.CurrentObject;
  
     /* Figure out what pipeline stage is the source of data for transform
-@@ -349,9 +413,15 @@ begin_transform_feedback(struct gl_context *ctx, GLenum mode, bool no_error)
+@@ -349,9 +414,15 @@ begin_transform_feedback(struct gl_context *ctx, GLenum mode, bool no_error)
        return;
     }
  
@@ -23680,7 +24003,7 @@ index cbff53b..3edbb09 100644
        _mesa_error(ctx, GL_INVALID_OPERATION,
                    "glBeginTransformFeedback(no varyings to record)");
        return;
-@@ -383,7 +453,6 @@ begin_transform_feedback(struct gl_context *ctx, GLenum mode, bool no_error)
+@@ -383,7 +454,6 @@ begin_transform_feedback(struct gl_context *ctx, GLenum mode, bool no_error)
                       "glBeginTransformFeedback(already active)");
           return;
        }
@@ -23688,7 +24011,7 @@ index cbff53b..3edbb09 100644
        for (i = 0; i < ctx->Const.MaxTransformFeedbackBuffers; i++) {
           if ((info->ActiveBuffers >> i) & 1) {
              if (obj->BufferNames[i] == 0) {
-@@ -395,7 +464,6 @@ begin_transform_feedback(struct gl_context *ctx, GLenum mode, bool no_error)
+@@ -395,7 +465,6 @@ begin_transform_feedback(struct gl_context *ctx, GLenum mode, bool no_error)
           }
        }
     }
@@ -23696,7 +24019,7 @@ index cbff53b..3edbb09 100644
     FLUSH_VERTICES(ctx, 0, 0);
  
     obj->Active = GL_TRUE;
-@@ -433,8 +501,8 @@ begin_transform_feedback(struct gl_context *ctx, GLenum mode, bool no_error)
+@@ -433,8 +502,8 @@ begin_transform_feedback(struct gl_context *ctx, GLenum mode, bool no_error)
        struct gl_buffer_object *bo = obj->Buffers[i];
  
        if (bo && bo->buffer) {
@@ -23707,7 +24030,7 @@ index cbff53b..3edbb09 100644
  
           /* Check whether we need to recreate the target. */
           if (!obj->targets[i] ||
-@@ -490,6 +558,16 @@ end_transform_feedback(struct gl_context *ctx,
+@@ -490,6 +559,16 @@ end_transform_feedback(struct gl_context *ctx,
  
     cso_set_stream_outputs(ctx->cso_context, 0, NULL, NULL, 0);
  
@@ -23724,7 +24047,7 @@ index cbff53b..3edbb09 100644
     /* The next call to glDrawTransformFeedbackStream should use the vertex
      * count from the last call to glEndTransformFeedback.
      * Therefore, save the targets for each stream.
-@@ -500,8 +578,8 @@ end_transform_feedback(struct gl_context *ctx,
+@@ -500,8 +579,8 @@ end_transform_feedback(struct gl_context *ctx,
        pipe_so_target_reference(&obj->draw_count[i], NULL);
  
     for (i = 0; i < ARRAY_SIZE(obj->targets); i++) {
@@ -23735,7 +24058,7 @@ index cbff53b..3edbb09 100644
  
        /* Is it not bound or already set for this stream? */
        if (!obj->targets[i] || obj->draw_count[stream])
-@@ -591,7 +669,17 @@ _mesa_validate_buffer_range_xfb(struct gl_context *ctx,
+@@ -591,7 +670,17 @@ _mesa_validate_buffer_range_xfb(struct gl_context *ctx,
        gl_methd_name = "glBindBufferRange";
  
  
@@ -23746,7 +24069,7 @@ index cbff53b..3edbb09 100644
 +   bool nv_tf_bind_while_active = obj->program &&
 +      obj->program->is_arb_asm &&
 +      obj->program->NvLinkedTransformFeedback != NULL;
-+   if (getenv("MESA_NV_TRACE_EXTXFB"))
++   if (nv_getenv_cached("MESA_NV_TRACE_EXTXFB"))
 +      fprintf(stderr, "EXTXFB validate-bind:active=%d prog=%p info=%p\n",
 +              obj->Active, obj->program,
 +              obj->program ? obj->program->NvLinkedTransformFeedback : NULL);
@@ -23754,7 +24077,7 @@ index cbff53b..3edbb09 100644
        _mesa_error(ctx, GL_INVALID_OPERATION, "%s(transform feedback active)",
                    gl_methd_name);
        return false;
-@@ -665,7 +753,14 @@ _mesa_bind_buffer_base_transform_feedback(struct gl_context *ctx,
+@@ -665,7 +754,14 @@ _mesa_bind_buffer_base_transform_feedback(struct gl_context *ctx,
                                            struct gl_buffer_object *bufObj,
                                            bool dsa)
  {
@@ -23762,7 +24085,7 @@ index cbff53b..3edbb09 100644
 +   bool nv_tf_bind_while_active = obj->program &&
 +      obj->program->is_arb_asm &&
 +      obj->program->NvLinkedTransformFeedback != NULL;
-+   if (getenv("MESA_NV_TRACE_EXTXFB"))
++   if (nv_getenv_cached("MESA_NV_TRACE_EXTXFB"))
 +      fprintf(stderr, "EXTXFB base-bind:active=%d prog=%p info=%p\n",
 +              obj->Active, obj->program,
 +              obj->program ? obj->program->NvLinkedTransformFeedback : NULL);
@@ -23771,10 +24094,18 @@ index cbff53b..3edbb09 100644
                    "%s(transform feedback active)",
                    dsa ? "glTransformFeedbackBufferBase" : "glBindBufferBase");
 diff --git a/src/mesa/main/varray.c b/src/mesa/main/varray.c
-index 926a931..bc1b74e 100644
+index 926a931..a5e97be 100644
 --- a/src/mesa/main/varray.c
 +++ b/src/mesa/main/varray.c
-@@ -43,6 +43,7 @@
+@@ -25,6 +25,7 @@
+ 
+ 
+ #include <stdio.h>
++#include "main/nv_extensions.h"
+ #include <inttypes.h>  /* for PRId64 macro */
+ 
+ #include "util/glheader.h"
+@@ -43,6 +44,7 @@
  #include "get.h"
  #include "dispatch.h"
  #include "api_exec_decl.h"
@@ -23782,7 +24113,7 @@ index 926a931..bc1b74e 100644
  
  #include "state_tracker/st_atom.h"
  #include "state_tracker/st_util.h"
-@@ -217,6 +218,10 @@ _mesa_vertex_attrib_binding(struct gl_context *ctx,
+@@ -217,6 +219,10 @@ _mesa_vertex_attrib_binding(struct gl_context *ctx,
     struct gl_array_attributes *array = &vao->VertexAttrib[attribIndex];
     assert(!vao->SharedAndImmutable);
  
@@ -23793,7 +24124,7 @@ index 926a931..bc1b74e 100644
     if (array->BufferBindingIndex != bindingIndex) {
        const GLbitfield array_bit = VERT_BIT(attribIndex);
  
-@@ -844,6 +849,7 @@ _mesa_update_array_format(struct gl_context *ctx,
+@@ -844,6 +850,7 @@ _mesa_update_array_format(struct gl_context *ctx,
     assert(!vao->SharedAndImmutable);
     assert(size <= 4);
  
@@ -23801,7 +24132,7 @@ index 926a931..bc1b74e 100644
     set_vertex_format_user(&new_format, size, type, format,
                            normalized, integer, doubles);
  
-@@ -1109,6 +1115,7 @@ update_array(struct gl_context *ctx,
+@@ -1109,6 +1116,7 @@ update_array(struct gl_context *ctx,
               GLboolean normalized, GLboolean integer, GLboolean doubles,
               const GLvoid *ptr)
  {
@@ -23809,7 +24140,7 @@ index 926a931..bc1b74e 100644
     _mesa_update_array_format(ctx, vao, attrib, size, type, format,
                               normalized, integer, doubles, 0);
  
-@@ -1217,6 +1224,7 @@ _mesa_VertexPointer(GLint size, GLenum type, GLsizei stride, const GLvoid *ptr)
+@@ -1217,6 +1225,7 @@ _mesa_VertexPointer(GLint size, GLenum type, GLsizei stride, const GLvoid *ptr)
     update_array(ctx, ctx->Array.VAO, ctx->Array.ArrayBufferObj,
                  VERT_ATTRIB_POS, GL_RGBA, 4, size, type, stride,
                  GL_FALSE, GL_FALSE, GL_FALSE, ptr);
@@ -23817,7 +24148,7 @@ index 926a931..bc1b74e 100644
  }
  
  
-@@ -1279,6 +1287,7 @@ _mesa_NormalPointer(GLenum type, GLsizei stride, const GLvoid *ptr )
+@@ -1279,6 +1288,7 @@ _mesa_NormalPointer(GLenum type, GLsizei stride, const GLvoid *ptr )
  {
     GET_CURRENT_CONTEXT(ctx);
  
@@ -23825,7 +24156,7 @@ index 926a931..bc1b74e 100644
     if (!error_check_normal_pointer(ctx, "glNormalPointer", ctx->Array.VAO,
                                     ctx->Array.ArrayBufferObj, type, stride,
                                     ptr))
-@@ -1633,6 +1642,7 @@ _mesa_TexCoordPointer(GLint size, GLenum type, GLsizei stride,
+@@ -1633,6 +1643,7 @@ _mesa_TexCoordPointer(GLint size, GLenum type, GLsizei stride,
     update_array(ctx, ctx->Array.VAO, ctx->Array.ArrayBufferObj,
                  VERT_ATTRIB_TEX(unit), format, 4, size, type,
                  stride, GL_FALSE, GL_FALSE, GL_FALSE, ptr);
@@ -23833,7 +24164,7 @@ index 926a931..bc1b74e 100644
  }
  
  
-@@ -1850,6 +1860,7 @@ _mesa_VertexAttribPointer(GLuint index, GLint size, GLenum type,
+@@ -1850,6 +1861,7 @@ _mesa_VertexAttribPointer(GLuint index, GLint size, GLenum type,
  {
     GET_CURRENT_CONTEXT(ctx);
  
@@ -23841,7 +24172,7 @@ index 926a931..bc1b74e 100644
     GLenum format = get_array_format(ctx, BGRA_OR_4, &size);
     if (index >= ctx->Const.Program[MESA_SHADER_VERTEX].MaxAttribs) {
        _mesa_error(ctx, GL_INVALID_VALUE, "glVertexAttribPointerARB(idx)");
-@@ -1875,6 +1886,7 @@ _mesa_VertexAttribPointer(GLuint index, GLint size, GLenum type,
+@@ -1875,6 +1887,7 @@ _mesa_VertexAttribPointer(GLuint index, GLint size, GLenum type,
     update_array(ctx, ctx->Array.VAO, ctx->Array.ArrayBufferObj,
                  VERT_ATTRIB_GENERIC(index), format, BGRA_OR_4,
                  size, type, stride, normalized, GL_FALSE, GL_FALSE, ptr);
@@ -23849,7 +24180,7 @@ index 926a931..bc1b74e 100644
  }
  
  
-@@ -2192,6 +2204,10 @@ _mesa_EnableVertexAttribArray(GLuint index)
+@@ -2192,6 +2205,10 @@ _mesa_EnableVertexAttribArray(GLuint index)
     GET_CURRENT_CONTEXT(ctx);
     enable_vertex_array_attrib(ctx, ctx->Array.VAO, index,
                                "glEnableVertexAttribArray");
@@ -23860,7 +24191,7 @@ index 926a931..bc1b74e 100644
  }
  
  
-@@ -3018,6 +3034,7 @@ _mesa_LockArraysEXT(GLint first, GLsizei count)
+@@ -3018,6 +3035,7 @@ _mesa_LockArraysEXT(GLint first, GLsizei count)
  
     ctx->Array.LockFirst = first;
     ctx->Array.LockCount = count;
@@ -23868,7 +24199,7 @@ index 926a931..bc1b74e 100644
  }
  
  
-@@ -3033,6 +3050,7 @@ _mesa_UnlockArraysEXT( void )
+@@ -3033,6 +3051,7 @@ _mesa_UnlockArraysEXT( void )
  
     ctx->Array.LockFirst = 0;
     ctx->Array.LockCount = 0;
@@ -23876,7 +24207,7 @@ index 926a931..bc1b74e 100644
  }
  
  
-@@ -3058,6 +3076,7 @@ _mesa_PrimitiveRestartIndex_no_error(GLuint index)
+@@ -3058,6 +3077,7 @@ _mesa_PrimitiveRestartIndex_no_error(GLuint index)
  void GLAPIENTRY
  _mesa_PrimitiveRestartIndex(GLuint index)
  {
@@ -23970,7 +24301,7 @@ index 08eb7e5..99fda58 100644
    'program/prog_cache.c',
    'program/prog_cache.h',
 diff --git a/src/mesa/program/arbprogparse.c b/src/mesa/program/arbprogparse.c
-index 1d0b970..dd07c07 100644
+index 1d0b970..dc29377 100644
 --- a/src/mesa/program/arbprogparse.c
 +++ b/src/mesa/program/arbprogparse.c
 @@ -52,9 +52,16 @@ having three separate program parameter arrays.
@@ -24295,7 +24626,7 @@ index 1d0b970..dd07c07 100644
     memset(&state, 0, sizeof(state));
     state.prog = &prog;
 +   /* nv-legacy: see asm_parser_state::nv_fp40_stubs; NV4 assembly needs them. */
-+   state.nv_fp40_stubs = getenv("MESA_NV_FP40_STUBS") != NULL || arb_source_is_nv4(str, len);
++   state.nv_fp40_stubs = nv_getenv_cached("MESA_NV_FP40_STUBS") != NULL || arb_source_is_nv4(str, len);
 +   if (arb_source_is_nv4(str, len)) {
 +      state.option.NV_fragment_program2 = GL_TRUE;
 +      state.option.NV_vertex_program3 = GL_TRUE;
@@ -24382,7 +24713,7 @@ index 1d0b970..dd07c07 100644
     memset(&state, 0, sizeof(state));
     state.prog = &prog;
 +   /* nv-legacy: see asm_parser_state::nv_fp40_stubs; NV4 assembly needs them. */
-+   state.nv_fp40_stubs = getenv("MESA_NV_FP40_STUBS") != NULL || arb_source_is_nv4(str, len);
++   state.nv_fp40_stubs = nv_getenv_cached("MESA_NV_FP40_STUBS") != NULL || arb_source_is_nv4(str, len);
 +   if (arb_source_is_nv4(str, len)) {
 +      state.option.NV_fragment_program2 = GL_TRUE;
 +      state.option.NV_vertex_program3 = GL_TRUE;
@@ -24404,10 +24735,10 @@ index 1d0b970..dd07c07 100644
     }
 diff --git a/src/mesa/program/nv_to_arb.c b/src/mesa/program/nv_to_arb.c
 new file mode 100644
-index 0000000..f362ec5
+index 0000000..6b03efa
 --- /dev/null
 +++ b/src/mesa/program/nv_to_arb.c
-@@ -0,0 +1,4086 @@
+@@ -0,0 +1,4177 @@
 +
 +/*
 + * Translation of NVIDIA NV_vertex_program / NV_fragment_program assembly
@@ -25089,8 +25420,10 @@ index 0000000..f362ec5
 +      snprintf(op->sym, sizeof(op->sym), "result.color.secondary");
 +   else if (!strcmp(sem, "FCOL"))
 +      snprintf(op->sym, sizeof(op->sym), "result.color");
-+   else if (!strcmp(sem, "BCOL"))
++   else if (!strcmp(sem, "BCOL") || !strcmp(sem, "BFC0"))
 +      snprintf(op->sym, sizeof(op->sym), "result.color.back");
++   else if (!strcmp(sem, "BFC1"))
++      snprintf(op->sym, sizeof(op->sym), "result.color.back.secondary");
 +   else if (!strcmp(sem, "FOG") || !strcmp(sem, "FOGC"))
 +      snprintf(op->sym, sizeof(op->sym), "result.fogcoord");
 +   else if (!strcmp(sem, "DEPTH"))
@@ -25115,6 +25448,50 @@ index 0000000..f362ec5
 +               (unsigned) atoi(sem + 3));
 +   else {
 +      fail(ts, "unsupported output semantic '%s'", sem);
++      return 0;
++   }
++   return 1;
++}
++
++static int
++map_attrib_sem(struct translate_state *ts, struct nv_operand *op,
++               const char *sem)
++{
++   /* NV_vertex_program defines mnemonics as aliases of vertex attribute
++    * register numbers (Table NV_vertex_program.X.3): OPOS=0, WGHT=1,
++    * NRML=2, COL0=3, COL1=4, FOGC=5, TEX0=8 ... TEX7=15.  The NV client
++    * state enables those generic attribute arrays, so the translated ARB
++    * program must read the same generic slots rather than ARB built-in
++    * aliases.  Measured on the Squid Sway program: the reference NV path
++    * reads the generic array 8 for v[TEX0], while ARB vertex.texcoord[0]
++    * can keep the fog-height term at zero and saturate primary alpha.
++    */
++   if (!strcmp(sem, "OPOS") || !strcmp(sem, "POSITION") ||
++       !strcmp(sem, "POS"))
++      snprintf(op->sym, sizeof(op->sym), "vertex.attrib[0]");
++   else if (!strcmp(sem, "WGHT") || !strcmp(sem, "WEIGHT"))
++      snprintf(op->sym, sizeof(op->sym), "vertex.attrib[1]");
++   else if (!strcmp(sem, "NRM") || !strcmp(sem, "NRML") ||
++            !strcmp(sem, "NORM") || !strcmp(sem, "NORMAL"))
++      snprintf(op->sym, sizeof(op->sym), "vertex.attrib[2]");
++   else if (!strcmp(sem, "COL") || !strcmp(sem, "COLOR") ||
++            !strcmp(sem, "COL0") || !strcmp(sem, "COLOR0"))
++      snprintf(op->sym, sizeof(op->sym), "vertex.attrib[3]");
++   else if (!strcmp(sem, "COL1") || !strcmp(sem, "COLOR1") ||
++            !strcmp(sem, "SECONDARY"))
++      snprintf(op->sym, sizeof(op->sym), "vertex.attrib[4]");
++   else if (!strcmp(sem, "FOG") || !strcmp(sem, "FOGC") ||
++            !strcmp(sem, "FOGCOORD"))
++      snprintf(op->sym, sizeof(op->sym), "vertex.attrib[5]");
++   else if (!strncmp(sem, "TEX", 3) && sem[3] >= '0') {
++      const unsigned tex = (unsigned) atoi(sem + 3);
++      if (tex > 7) {
++         fail(ts, "vertex attribute semantic '%s' is outside the NV range", sem);
++         return 0;
++      }
++      snprintf(op->sym, sizeof(op->sym), "vertex.attrib[%u]", 8u + tex);
++   } else {
++      fail(ts, "bad vertex attribute reference");
 +      return 0;
 +   }
 +   return 1;
@@ -25236,14 +25613,30 @@ index 0000000..f362ec5
 +   if (s + 1 < end && s[0] == 'v' && s[1] == '[') {
 +      s += 2;
 +      GLuint idx;
-+      if (!read_uint(&s, end, &idx) || s >= end || *s != ']') {
++      char sem[64];
++      const char *save = s;
++
++      if (read_uint(&s, end, &idx) && s < end && *s == ']') {
++         s++;
++         op->kind = OP_ATTRIB;
++         op->index = idx;
++         read_swizzle(ts, op, &s, end);
++         *pp = s;
++         return !ts->error;
++      }
++
++      s = save;
++      if (!read_sem_name(&s, end, sem, sizeof(sem)) || s >= end || *s != ']') {
 +         fail(ts, "bad vertex attribute reference");
 +         *pp = s;
 +         return 0;
 +      }
 +      s++;
 +      op->kind = OP_ATTRIB;
-+      op->index = idx;
++      if (!map_attrib_sem(ts, op, sem)) {
++         *pp = s;
++         return 0;
++      }
 +      read_swizzle(ts, op, &s, end);
 +      *pp = s;
 +      return !ts->error;
@@ -26071,8 +26464,12 @@ index 0000000..f362ec5
 +      prev = rank;
 +   }
 +   if (inst->dst.swz_len == 4) {
-+      fail(ts, "destination swizzles are not supported");
-+      return 0;
++      /* NV applications sometimes write the explicit full mask '.xyzw'.
++       * That is not a swizzle: it is the default destination mask, so the
++       * ARB lowering can drop it.  Reordering or duplicates were rejected
++       * above as an ordered-mask error.
++       */
++      inst->dst.swz_len = 0;
 +   }
 +
 +   if (op->flags & NVOP_TEX) {
@@ -26398,7 +26795,7 @@ index 0000000..f362ec5
 +       * 0 = no mapping, 0x1f = all of them.  Without the variable the default is
 +       * off; the value "auto" selects the heuristic (see the comment above).
 +       */
-+      const char *e = getenv("MESA_NV_ATTR_MAP");
++      const char *e = nv_getenv_cached("MESA_NV_ATTR_MAP");
 +
 +      if (e == NULL) {
 +         /* Default OFF: the supported configuration (Dusk) must stay exactly as
@@ -26533,7 +26930,10 @@ index 0000000..f362ec5
 +      }
 +      break;
 +   case OP_ATTRIB:
-+      emit_attrib_reg(b, op->index);
++      if (op->sym[0])
++         sb_appendf(b, "%s", op->sym);
++      else
++         emit_attrib_reg(b, op->index);
 +      break;
 +   case OP_LOCAL:
 +      sb_appendf(b, "nv_c[%u]", op->index);
@@ -26592,7 +26992,7 @@ index 0000000..f362ec5
 +   static int cached = -1;
 +
 +   if (cached < 0) {
-+      const char *e = getenv("MESA_NV_IMM_SWZ");
++      const char *e = nv_getenv_cached("MESA_NV_IMM_SWZ");
 +
 +      if (e == NULL)
 +         cached = 1;
@@ -26968,6 +27368,28 @@ index 0000000..f362ec5
 +         emit_src(b, &s);
 +      }
 +      sb_appendf(b, ";\n");
++
++      /* NV_vertex_program's RCP/RSQ special cases put Inf (or a NaN from an
++       * invalid input) into the result.  Later fixed-function programs often
++       * do 0 * RCP(0) during a normalization, and the legacy arithmetic rule
++       * requires that to be zero.  The ARB translation can turn it into a
++       * NaN vertex instead.  Keeping the scalar reciprocal finite makes the
++       * zero multiplication behave like the old hardware path.  The cap is
++       * chosen far above ordinary model/clip coordinates.
++       */
++      if (strcmp(inst->op->name, "RCP") == 0 ||
++          strcmp(inst->op->name, "RSQ") == 0) {
++         sb_appendf(b, "MIN ");
++         emit_dst(b, &d);
++         sb_appendf(b, ", ");
++         emit_dst(b, &d);
++         sb_appendf(b, ", 1.0e+37;\n");
++         sb_appendf(b, "MAX ");
++         emit_dst(b, &d);
++         sb_appendf(b, ", ");
++         emit_dst(b, &d);
++         sb_appendf(b, ", -1.0e+37;\n");
++      }
 +   }
 +}
 +
@@ -26997,7 +27419,7 @@ index 0000000..f362ec5
 +   static int cached = -1;
 +
 +   if (cached < 0)
-+      cached = getenv("MESA_NV_TXP_OLD") ? 1 : 0;
++      cached = nv_getenv_cached("MESA_NV_TXP_OLD") ? 1 : 0;
 +   return cached;
 +}
 +
@@ -27033,7 +27455,7 @@ index 0000000..f362ec5
 +   static int cached = -1;
 +
 +   if (cached < 0) {
-+      const char *e = getenv("MESA_NV_SHADOW_CLAMP");
++      const char *e = nv_getenv_cached("MESA_NV_SHADOW_CLAMP");
 +      cached = (e != NULL && atoi(e) == 0) ? 0 : 1;
 +   }
 +   return cached;
@@ -27051,7 +27473,7 @@ index 0000000..f362ec5
 +   static float cached = -1000.0f;
 +
 +   if (cached < -100.0f) {
-+      const char *e = getenv("MESA_NV_SHADOW_BIAS");
++      const char *e = nv_getenv_cached("MESA_NV_SHADOW_BIAS");
 +      cached = (e != NULL) ? (float) atof(e) : 0.0f;
 +   }
 +   return cached;
@@ -27092,9 +27514,9 @@ index 0000000..f362ec5
 +             * docs/nalu-geforce6.md; the measurement there shows the visible shadow term comes from
 +             * the comparison translation, not from the g_softshadows toggle.
 +             */
-+      const char *e = getenv("MESA_NV_TXP_SHADOW");
++      const char *e = nv_getenv_cached("MESA_NV_TXP_SHADOW");
 +      cached_txp = (e != NULL && atoi(e) == 0) ? 0 : 1;
-+      e = getenv("MESA_NV_TEX_SHADOW");
++      e = nv_getenv_cached("MESA_NV_TEX_SHADOW");
 +      /* Product default: the non-projective fetch on legacy NV depth maps also
 +       * performs the depth comparison.  Units not backed by a depth texture are
 +       * filtered again by st_program.c.  `=0` opts out for A/B. */
@@ -27540,7 +27962,7 @@ index 0000000..f362ec5
 +   static int cached = -1;
 +
 +   if (cached < 0) {
-+      const char *e = getenv("MESA_NV_CMP_SENSE");
++      const char *e = nv_getenv_cached("MESA_NV_CMP_SENSE");
 +      cached = e != NULL && atoi(e) > 0 ? 1 : 0;
 +   }
 +   return cached == 1;
@@ -27606,7 +28028,7 @@ index 0000000..f362ec5
 +   static int cached = -1;
 +
 +   if (cached < 0) {
-+      const char *e = getenv("MESA_NV_NESTED_ARM_GATE");
++      const char *e = nv_getenv_cached("MESA_NV_NESTED_ARM_GATE");
 +      cached = (e != NULL && atoi(e) == 0) ? 0 : 1;
 +   }
 +   return cached == 1;
@@ -27798,7 +28220,7 @@ index 0000000..f362ec5
 +          * on GPUs) inverts the predicate.  The form below avoids negative zero
 +          * entirely.
 +          */
-+         if (getenv("MESA_NV_CMP_NEG0"))
++         if (nv_getenv_cached("MESA_NV_CMP_NEG0"))
 +            sb_appendf(b, "MOV nv_ccn, -nv_ccp;\n");
 +         else
 +            sb_appendf(b, "ADD nv_ccn, { 0.5 }, -nv_ccp;\n");
@@ -28922,7 +29344,7 @@ index 3a3c83d..2552ac8 100644
     }
     case STATE_VERTEX_PROGRAM_LOCAL: {
 diff --git a/src/mesa/program/prog_to_nir.c b/src/mesa/program/prog_to_nir.c
-index c2b0b34..f601a7f 100644
+index c2b0b34..ce7ba11 100644
 --- a/src/mesa/program/prog_to_nir.c
 +++ b/src/mesa/program/prog_to_nir.c
 @@ -23,11 +23,16 @@
@@ -29035,7 +29457,7 @@ index c2b0b34..f601a7f 100644
 +   static int cached = -1;
 +
 +   if (cached < 0) {
-+      const char *e = getenv("MESA_NV_ARB_TXP_DIV");
++      const char *e = nv_getenv_cached("MESA_NV_ARB_TXP_DIV");
 +      cached = (e != NULL && e[0] == '0') ? 0 : 1;
 +   }
 +
@@ -29049,7 +29471,7 @@ index c2b0b34..f601a7f 100644
 +   static float value;
 +
 +   if (read_once < 0) {
-+      const char *e = getenv("MESA_NV_ARB_TXP_REF");
++      const char *e = nv_getenv_cached("MESA_NV_ARB_TXP_REF");
 +      value = (e != NULL && *e != 0) ? (float) strtod(e, NULL) : 0.0f;
 +      read_once = (e != NULL && *e != 0) ? 1 : 0;
 +   }
@@ -29089,7 +29511,7 @@ index c2b0b34..f601a7f 100644
 +   static float constant;
 +
 +   if (cached < 0) {
-+      const char *e = getenv("MESA_NV_ARB_SHADOW_REF");
++      const char *e = nv_getenv_cached("MESA_NV_ARB_SHADOW_REF");
 +
 +      cached = PTN_SHADOW_REF_W;
 +      if (e != NULL && *e != 0) {
@@ -29161,7 +29583,7 @@ index c2b0b34..f601a7f 100644
 +    * rule is opt-in: Box configs enable it, while the installed shaders remain
 +    * untouched. */
 +   if (instr->sampler_dim == GLSL_SAMPLER_DIM_1D &&
-+       getenv("MESA_NV_TEX1D_FRACT") != NULL)
++       nv_getenv_cached("MESA_NV_TEX1D_FRACT") != NULL)
 +      ptx_coord = nir_ffract(b, ptx_coord);
 +
 +   if (txp_shadow && ptx_divide_on())
@@ -30273,10 +30695,18 @@ index c0e4d80..a021633 100644
  [_a-zA-Z$][_a-zA-Z0-9$]*  { return handle_ident(yyextra, yytext, yylval); }
  
 diff --git a/src/mesa/program/program_parse.y b/src/mesa/program/program_parse.y
-index 15c46e8..c36ef10 100644
+index 15c46e8..c9cf479 100644
 --- a/src/mesa/program/program_parse.y
 +++ b/src/mesa/program/program_parse.y
-@@ -68,6 +68,66 @@ static int initialize_symbol_from_const(struct gl_program *prog,
+@@ -23,6 +23,7 @@
+  */
+ 
+ #include <stdarg.h>
++#include "main/nv_extensions.h"
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
+@@ -68,6 +69,66 @@ static int initialize_symbol_from_const(struct gl_program *prog,
      struct asm_symbol *param_var, const struct asm_vector *vec,
      GLboolean allowSwizzle);
  
@@ -30343,7 +30773,7 @@ index 15c46e8..c36ef10 100644
  static int yyparse(struct asm_parser_state *state);
  
  static char *make_error_string(const char *fmt, ...);
-@@ -80,6 +140,10 @@ static int validate_inputs(struct YYLTYPE *locp,
+@@ -80,6 +141,10 @@ static int validate_inputs(struct YYLTYPE *locp,
  
  static void init_dst_reg(struct prog_dst_register *r);
  
@@ -30354,7 +30784,7 @@ index 15c46e8..c36ef10 100644
  static void set_dst_reg(struct prog_dst_register *r,
                          gl_register_file file, GLint index);
  
-@@ -100,7 +164,8 @@ static struct asm_instruction *asm_instruction_ctor(enum prog_opcode op,
+@@ -100,7 +165,8 @@ static struct asm_instruction *asm_instruction_ctor(enum prog_opcode op,
      const struct asm_src_register *src1, const struct asm_src_register *src2);
  
  static struct asm_instruction *asm_instruction_copy_ctor(
@@ -30364,7 +30794,7 @@ index 15c46e8..c36ef10 100644
      const struct asm_src_register *src0, const struct asm_src_register *src1,
      const struct asm_src_register *src2);
  
-@@ -174,6 +239,11 @@ static struct asm_instruction *asm_instruction_copy_ctor(
+@@ -174,6 +240,11 @@ static struct asm_instruction *asm_instruction_copy_ctor(
  %token <temp_inst> BIN_OP BINSC_OP SAMPLE_OP SCALAR_OP TRI_OP VECTOR_OP
  %token <temp_inst> ARL KIL SWZ TXD_OP
  
@@ -30376,7 +30806,7 @@ index 15c46e8..c36ef10 100644
  %token <integer> INTEGER
  %token <real> REAL
  
-@@ -184,7 +254,7 @@ static struct asm_instruction *asm_instruction_copy_ctor(
+@@ -184,7 +255,7 @@ static struct asm_instruction *asm_instruction_copy_ctor(
  %token EMISSION ENV EYE
  %token FOG FOGCOORD FRAGMENT FRONT
  %token HALF
@@ -30385,7 +30815,7 @@ index 15c46e8..c36ef10 100644
  %token LIGHT LIGHTMODEL LIGHTPROD LOCAL
  %token MATERIAL MAT_PROGRAM MATRIX MATRIXINDEX MODELVIEW MVP
  %token NORMAL
-@@ -209,8 +279,11 @@ static struct asm_instruction *asm_instruction_copy_ctor(
+@@ -209,8 +280,11 @@ static struct asm_instruction *asm_instruction_copy_ctor(
  %type <inst> SCALARop_instruction BINSCop_instruction BINop_instruction
  %type <inst> TRIop_instruction TXD_instruction SWZ_instruction SAMPLE_instruction
  %type <inst> KIL_instruction
@@ -30397,7 +30827,7 @@ index 15c46e8..c36ef10 100644
  %type <src_reg> srcReg scalarUse scalarSrcReg swizzleSrcReg
  %type <swiz_mask> scalarSuffix swizzleSuffix extendedSwizzle
  %type <ext_swizzle> extSwizComp extSwizSel
-@@ -220,7 +293,7 @@ static struct asm_instruction *asm_instruction_copy_ctor(
+@@ -220,7 +294,7 @@ static struct asm_instruction *asm_instruction_copy_ctor(
  %type <integer> addrRegRelOffset addrRegPosOffset addrRegNegOffset
  %type <src_reg> progParamArrayMem progParamArrayAbs progParamArrayRel
  %type <sym> addrReg
@@ -30406,7 +30836,7 @@ index 15c46e8..c36ef10 100644
  
  %type <result> resultBinding resultColBinding
  %type <integer> optFaceType optColorType
-@@ -368,7 +441,121 @@ statement: instruction ';'
+@@ -368,7 +442,121 @@ statement: instruction ';'
        }
     }
     | namingStatement ';'
@@ -30529,7 +30959,7 @@ index 15c46e8..c36ef10 100644
  
  instruction: ALU_instruction
     {
-@@ -396,7 +583,7 @@ TexInstruction: SAMPLE_instruction
+@@ -396,7 +584,7 @@ TexInstruction: SAMPLE_instruction
     | TXD_instruction
     ;
  
@@ -30538,7 +30968,7 @@ index 15c46e8..c36ef10 100644
     {
        $$ = asm_instruction_ctor(OPCODE_ARL, & $2, & $4, NULL, NULL);
     }
-@@ -404,39 +591,39 @@ ARL_instruction: ARL maskedAddrReg ',' scalarSrcReg
+@@ -404,39 +592,39 @@ ARL_instruction: ARL maskedAddrReg ',' scalarSrcReg
  
  VECTORop_instruction: VECTOR_OP maskedDstReg ',' swizzleSrcReg
     {
@@ -30584,7 +31014,7 @@ index 15c46e8..c36ef10 100644
        if ($$ != NULL) {
           const GLbitfield tex_mask = (1U << $6);
           GLbitfield shadow_tex = 0;
-@@ -488,7 +675,7 @@ KIL_instruction: KIL swizzleSrcReg
+@@ -488,7 +676,7 @@ KIL_instruction: KIL swizzleSrcReg
  
  TXD_instruction: TXD_OP maskedDstReg ',' swizzleSrcReg ',' swizzleSrcReg ',' swizzleSrcReg ',' texImageUnit ',' texTarget
     {
@@ -30593,7 +31023,7 @@ index 15c46e8..c36ef10 100644
        if ($$ != NULL) {
           const GLbitfield tex_mask = (1U << $10);
           GLbitfield shadow_tex = 0;
-@@ -559,7 +746,7 @@ SWZ_instruction: SWZ maskedDstReg ',' srcReg ',' extendedSwizzle
+@@ -559,7 +747,7 @@ SWZ_instruction: SWZ maskedDstReg ',' srcReg ',' extendedSwizzle
        $4.Base.Swizzle = $6.swizzle;
        $4.Base.Negate = $6.mask;
  
@@ -30602,7 +31032,7 @@ index 15c46e8..c36ef10 100644
     }
     ;
  
-@@ -615,15 +802,47 @@ maskedDstReg: dstReg optionalMask
+@@ -615,15 +803,47 @@ maskedDstReg: dstReg optionalMask
           state->prog->info.outputs_written |= BITFIELD64_BIT($$.Index);
        }
     }
@@ -30652,7 +31082,7 @@ index 15c46e8..c36ef10 100644
  extendedSwizzle: extSwizComp ',' extSwizComp ',' extSwizComp ',' extSwizComp
     {
        const unsigned xyzw_valid =
-@@ -794,8 +1013,32 @@ srcReg: USED_IDENTIFIER /* temporaryReg | progParamSingle */
+@@ -794,8 +1014,32 @@ srcReg: USED_IDENTIFIER /* temporaryReg | progParamSingle */
     }
     | progParamArray '[' progParamArrayMem ']'
     {
@@ -30665,10 +31095,10 @@ index 15c46e8..c36ef10 100644
 +         static const char *ids = NULL;
 +         static const char *sources = NULL;
 +         if (shift < 0) {
-+            const char *e = getenv("MESA_NV_ARB_ENV_SHIFT");
++            const char *e = nv_getenv_cached("MESA_NV_ARB_ENV_SHIFT");
 +            shift = (e != NULL && *e != 0) ? atoi(e) : 0;
-+            ids = getenv("MESA_NV_ARB_ENV_SHIFT_IDS");
-+            sources = getenv("MESA_NV_ARB_ENV_SHIFT_SOURCE");
++            ids = nv_getenv_cached("MESA_NV_ARB_ENV_SHIFT_IDS");
++            sources = nv_getenv_cached("MESA_NV_ARB_ENV_SHIFT_SOURCE");
 +         }
 +         unsigned nv_prog_id = state->prog->Id;
 +         if (nv_prog_id == 0 && state->ctx != NULL &&
@@ -30686,7 +31116,7 @@ index 15c46e8..c36ef10 100644
           yyerror(& @3, state, "out of bounds array access");
           YYERROR;
        }
-@@ -809,9 +1052,12 @@ srcReg: USED_IDENTIFIER /* temporaryReg | progParamSingle */
+@@ -809,9 +1053,12 @@ srcReg: USED_IDENTIFIER /* temporaryReg | progParamSingle */
  
           $$.Base.RelAddr = 1;
           $$.Base.Index = $3.Base.Index;
@@ -30700,7 +31130,7 @@ index 15c46e8..c36ef10 100644
        }
     }
     | paramSingleItemUse
-@@ -822,6 +1068,24 @@ srcReg: USED_IDENTIFIER /* temporaryReg | progParamSingle */
+@@ -822,6 +1069,24 @@ srcReg: USED_IDENTIFIER /* temporaryReg | progParamSingle */
             set_src_reg_swz(& $$, file, $1.param_binding_begin,
                             $1.param_binding_swizzle);
     }
@@ -30725,7 +31155,7 @@ index 15c46e8..c36ef10 100644
     ;
  
  dstReg: resultBinding
-@@ -855,6 +1119,39 @@ dstReg: resultBinding
+@@ -855,6 +1120,39 @@ dstReg: resultBinding
           break;
        }
     }
@@ -30765,7 +31195,7 @@ index 15c46e8..c36ef10 100644
     ;
  
  progParamArray: USED_IDENTIFIER
-@@ -887,13 +1184,17 @@ progParamArrayAbs: INTEGER
+@@ -887,13 +1185,17 @@ progParamArrayAbs: INTEGER
  
  progParamArrayRel: addrReg addrComponent addrRegRelOffset
     {
@@ -30787,7 +31217,7 @@ index 15c46e8..c36ef10 100644
     }
     ;
  
-@@ -940,7 +1241,7 @@ addrReg: USED_IDENTIFIER
+@@ -940,7 +1242,7 @@ addrReg: USED_IDENTIFIER
        if (s == NULL) {
           yyerror(& @1, state, "invalid array member");
           YYERROR;
@@ -30796,7 +31226,7 @@ index 15c46e8..c36ef10 100644
           yyerror(& @1, state,
                   "invalid variable for indexed array access");
           YYERROR;
-@@ -952,7 +1253,10 @@ addrReg: USED_IDENTIFIER
+@@ -952,7 +1254,10 @@ addrReg: USED_IDENTIFIER
  
  addrComponent: MASK1
     {
@@ -30808,7 +31238,7 @@ index 15c46e8..c36ef10 100644
           yyerror(& @1, state, "invalid address component selector");
           YYERROR;
        } else {
-@@ -973,9 +1277,24 @@ addrWriteMask: MASK1
+@@ -973,9 +1278,24 @@ addrWriteMask: MASK1
     }
     ;
  
@@ -30834,7 +31264,7 @@ index 15c46e8..c36ef10 100644
     | MASK4
     | SWIZZLE
     |              { $$.swizzle = SWIZZLE_NOOP; $$.mask = WRITEMASK_XYZW; }
-@@ -1026,6 +1345,11 @@ vtxAttribItem: POSITION
+@@ -1026,6 +1346,11 @@ vtxAttribItem: POSITION
     {
        $$ = VERT_ATTRIB_POS;
     }
@@ -30846,7 +31276,7 @@ index 15c46e8..c36ef10 100644
     | NORMAL
     {
        $$ = VERT_ATTRIB_NORMAL;
-@@ -1100,6 +1424,8 @@ PARAM_singleStmt: PARAM IDENTIFIER paramSingleInit
+@@ -1100,6 +1425,8 @@ PARAM_singleStmt: PARAM IDENTIFIER paramSingleInit
           s->param_binding_length = $3.param_binding_length;
           s->param_binding_swizzle = $3.param_binding_swizzle;
           s->param_is_array = 0;
@@ -30855,7 +31285,7 @@ index 15c46e8..c36ef10 100644
        }
     }
     ;
-@@ -1124,6 +1450,8 @@ PARAM_multipleStmt: PARAM IDENTIFIER '[' optArraySize ']' paramMultipleInit
+@@ -1124,6 +1451,8 @@ PARAM_multipleStmt: PARAM IDENTIFIER '[' optArraySize ']' paramMultipleInit
              s->param_binding_length = $6.param_binding_length;
              s->param_binding_swizzle = SWIZZLE_XYZW;
              s->param_is_array = 1;
@@ -30864,7 +31294,7 @@ index 15c46e8..c36ef10 100644
           }
        }
     }
-@@ -2140,7 +2468,8 @@ asm_instruction_ctor(enum prog_opcode op,
+@@ -2140,7 +2469,8 @@ asm_instruction_ctor(enum prog_opcode op,
  
  
  struct asm_instruction *
@@ -30874,7 +31304,7 @@ index 15c46e8..c36ef10 100644
                            const struct prog_dst_register *dst,
                            const struct asm_src_register *src0,
                            const struct asm_src_register *src1,
-@@ -2154,6 +2483,23 @@ asm_instruction_copy_ctor(const struct prog_instruction *base,
+@@ -2154,6 +2484,23 @@ asm_instruction_copy_ctor(const struct prog_instruction *base,
        inst->Base.Saturate = base->Saturate;
  
        asm_instruction_set_operands(inst, dst, src0, src1, src2);
@@ -30898,7 +31328,7 @@ index 15c46e8..c36ef10 100644
     }
  
     return inst;
-@@ -2199,6 +2545,21 @@ init_src_reg(struct asm_src_register *r)
+@@ -2199,6 +2546,21 @@ init_src_reg(struct asm_src_register *r)
  }
  
  
@@ -30920,7 +31350,7 @@ index 15c46e8..c36ef10 100644
  /** Like init_src_reg() but set the File and Index fields.
   * \return GL_TRUE if a valid src register, GL_FALSE otherwise
   */
-@@ -2309,8 +2670,11 @@ declare_variable(struct asm_parser_state *state, char *name, enum asm_type t,
+@@ -2309,8 +2671,11 @@ declare_variable(struct asm_parser_state *state, char *name, enum asm_type t,
              return NULL;
           }
  
@@ -30934,7 +31364,7 @@ index 15c46e8..c36ef10 100644
           state->prog->arb.NumAddressRegs++;
           break;
  
-@@ -2417,6 +2781,30 @@ initialize_symbol_from_param(struct gl_program *prog,
+@@ -2417,6 +2782,30 @@ initialize_symbol_from_param(struct gl_program *prog,
      */
     param_var->type = at_param;
     param_var->param_binding_type = PROGRAM_STATE_VAR;
@@ -30952,9 +31382,9 @@ index 15c46e8..c36ef10 100644
 +      static int shift = -1;
 +      static const char *sources = NULL;
 +      if (shift < 0) {
-+         const char *e = getenv("MESA_NV_ARB_ENV_SHIFT");
++         const char *e = nv_getenv_cached("MESA_NV_ARB_ENV_SHIFT");
 +         shift = (e != NULL && *e != 0) ? atoi(e) : 0;
-+         sources = getenv("MESA_NV_ARB_ENV_SHIFT_SOURCE");
++         sources = nv_getenv_cached("MESA_NV_ARB_ENV_SHIFT_SOURCE");
 +      }
 +      if (shift > 0 && state_tokens[1] >= shift && state_tokens[1] < shift + 4 &&
 +          nv_arb_env_shift_source_allowed(sources, (const char *) prog->String)) {
@@ -31161,10 +31591,18 @@ index 2a2dacd..bcb4a1b 100644
     GLbitfield enabled_user_arrays;
     GLbitfield nonzero_divisor_arrays;
 diff --git a/src/mesa/state_tracker/st_atom_blend.c b/src/mesa/state_tracker/st_atom_blend.c
-index 6366ee7..5c87170 100644
+index 6366ee7..a2c7afa 100644
 --- a/src/mesa/state_tracker/st_atom_blend.c
 +++ b/src/mesa/state_tracker/st_atom_blend.c
-@@ -223,6 +223,97 @@ fix_xrgb_alpha(enum pipe_blendfactor factor)
+@@ -33,6 +33,7 @@
+  
+ 
+ #include "st_context.h"
++#include "main/nv_extensions.h"
+ #include "st_atom.h"
+ 
+ #include "pipe/p_context.h"
+@@ -223,6 +224,97 @@ fix_xrgb_alpha(enum pipe_blendfactor factor)
     }
  }
  
@@ -31203,8 +31641,8 @@ index 6366ee7..5c87170 100644
 +   static bool fp_all;
 +
 +   if (parsed < 0) {
-+      const char *p = getenv("MESA_NV_FB_ALPHA_ZERO");
-+      const char *q = getenv("MESA_NV_FB_ALPHA_ZERO_FP");
++      const char *p = nv_getenv_cached("MESA_NV_FB_ALPHA_ZERO");
++      const char *q = nv_getenv_cached("MESA_NV_FB_ALPHA_ZERO_FP");
 +      parsed = 1;
 +      /* MESA_NV_FB_ALPHA_ZERO_FP=<id[,id...]|all>: refuse the alpha write for draws that
 +       * use one of these fragment program ids, whatever the framebuffer size. Needed to
@@ -31262,7 +31700,7 @@ index 6366ee7..5c87170 100644
  void
  st_update_blend( struct st_context *st )
  {
-@@ -259,6 +350,8 @@ st_update_blend( struct st_context *st )
+@@ -259,6 +351,8 @@ st_update_blend( struct st_context *st )
            colormask == 0x7 && (ctx->DrawBuffer->_IsRGBDraw & (1 << i)))
           colormask = 0xf;
  
@@ -31271,7 +31709,7 @@ index 6366ee7..5c87170 100644
        blend->rt[i].colormask = colormask;
     }
  
-@@ -342,12 +435,97 @@ st_update_blend( struct st_context *st )
+@@ -342,12 +436,97 @@ st_update_blend( struct st_context *st )
         * if both msaa is enabled and we have a multisample buffer.
         */
        blend->alpha_to_coverage = ctx->Multisample.SampleAlphaToCoverage;
@@ -31292,7 +31730,7 @@ index 6366ee7..5c87170 100644
 +         static int nv_a2c_read = 0;
 +
 +         if (!nv_a2c_read) {
-+            const char *v = getenv("MESA_NV_A2C");
++            const char *v = nv_getenv_cached("MESA_NV_A2C");
 +            nv_a2c_read = 1;
 +            if (v != NULL && *v != 0) {
 +               if (strcmp(v, "off") == 0 || strcmp(v, "0") == 0)
@@ -31317,7 +31755,7 @@ index 6366ee7..5c87170 100644
 +      static unsigned fb_fp = 0, fb_src = 0, fb_dst = 0, fb_eq = 0;
 +
 +      if (cached < 0) {
-+         const char *e = getenv("MESA_NV_FORCE_BLEND_FP");
++         const char *e = nv_getenv_cached("MESA_NV_FORCE_BLEND_FP");
 +         cached = (e != NULL && *e) ? 1 : 0;
 +         if (cached) {
 +            char buf[128];
@@ -31355,7 +31793,7 @@ index 6366ee7..5c87170 100644
 +                  blend->rt[j].alpha_func = translate_blend(fb_eq);
 +               }
 +            }
-+            if (getenv("MESA_NV_TRACE_FORCE_BLEND") != NULL) {
++            if (nv_getenv_cached("MESA_NV_TRACE_FORCE_BLEND") != NULL) {
 +               static unsigned n_fb = 0;
 +               if (n_fb++ < 40u)
 +                  printf("MESA-NV FORCE-BLEND fp=%u n=%u src=#x%x dst=#x%x eq=#x%x\n",
@@ -31405,18 +31843,19 @@ index 4759c34..2fdab50 100644
           pipe->set_constant_buffer(pipe, stage, 0, &cb);
  
 diff --git a/src/mesa/state_tracker/st_atom_depth.c b/src/mesa/state_tracker/st_atom_depth.c
-index 25d0602..a8f79d4 100644
+index 25d0602..a3da89b 100644
 --- a/src/mesa/state_tracker/st_atom_depth.c
 +++ b/src/mesa/state_tracker/st_atom_depth.c
-@@ -34,6 +34,7 @@
+@@ -34,6 +34,8 @@
   
  
  #include <assert.h>
++#include "main/nv_extensions.h"
 +#include <stdlib.h>
  
  #include "st_context.h"
  #include "st_atom.h"
-@@ -90,6 +91,15 @@ st_update_depth_stencil_alpha(struct st_context *st)
+@@ -90,6 +92,15 @@ st_update_depth_stencil_alpha(struct st_context *st)
           if (dsa->depth_func != PIPE_FUNC_EQUAL)
              dsa->depth_writemask = ctx->Depth.Mask;
        }
@@ -31424,7 +31863,7 @@ index 25d0602..a8f79d4 100644
 +                 * It helps understand whether an invisible pass is rejected by the depth test (geometry
 +                 * arriving at a wrong depth).
 +                 */
-+      if (getenv("MESA_NV_FORCE_NO_DEPTH")) {
++      if (nv_getenv_cached("MESA_NV_FORCE_NO_DEPTH")) {
 +         dsa->depth_enabled = 0;
 +         dsa->depth_writemask = 0;
 +      }
@@ -31433,10 +31872,18 @@ index 25d0602..a8f79d4 100644
           dsa->depth_bounds_test = 1;
           dsa->depth_bounds_min = ctx->Depth.BoundsMin;
 diff --git a/src/mesa/state_tracker/st_atom_rasterizer.c b/src/mesa/state_tracker/st_atom_rasterizer.c
-index 086a914..1eafc6b 100644
+index 086a914..d007cdb 100644
 --- a/src/mesa/state_tracker/st_atom_rasterizer.c
 +++ b/src/mesa/state_tracker/st_atom_rasterizer.c
-@@ -71,6 +71,13 @@ st_update_rasterizer(struct st_context *st)
+@@ -31,6 +31,7 @@
+   */
+ 
+ #include "main/macros.h"
++#include "main/nv_extensions.h"
+ #include "main/framebuffer.h"
+ #include "main/state.h"
+ #include "st_context.h"
+@@ -71,6 +72,13 @@ st_update_rasterizer(struct st_context *st)
  
     memset(raster, 0, sizeof(*raster));
  
@@ -31450,7 +31897,7 @@ index 086a914..1eafc6b 100644
     /* _NEW_POLYGON, _NEW_BUFFERS
      */
     {
-@@ -127,6 +134,8 @@ st_update_rasterizer(struct st_context *st)
+@@ -127,6 +135,8 @@ st_update_rasterizer(struct st_context *st)
        raster->cull_face = PIPE_FACE_NONE;
     }
  
@@ -31459,7 +31906,7 @@ index 086a914..1eafc6b 100644
     /* _NEW_POLYGON
      */
     {
-@@ -222,6 +231,12 @@ st_update_rasterizer(struct st_context *st)
+@@ -222,6 +232,12 @@ st_update_rasterizer(struct st_context *st)
              1 << st_get_generic_varying_index(st, VARYING_SLOT_PNTC);
        }
  
@@ -31472,7 +31919,7 @@ index 086a914..1eafc6b 100644
        raster->point_quad_rasterization = 1;
  
        raster->point_line_tri_clip = _mesa_is_gles2(st->ctx);
-@@ -328,5 +343,6 @@ st_update_rasterizer(struct st_context *st)
+@@ -328,5 +344,6 @@ st_update_rasterizer(struct st_context *st)
     raster->subpixel_precision_x = ctx->SubpixelPrecisionBias[0];
     raster->subpixel_precision_y = ctx->SubpixelPrecisionBias[1];
  
@@ -31480,10 +31927,18 @@ index 086a914..1eafc6b 100644
     cso_set_rasterizer(st->cso_context, raster);
  }
 diff --git a/src/mesa/state_tracker/st_atom_sampler.c b/src/mesa/state_tracker/st_atom_sampler.c
-index 4302b9e..e6dc719 100644
+index 4302b9e..cb7f204 100644
 --- a/src/mesa/state_tracker/st_atom_sampler.c
 +++ b/src/mesa/state_tracker/st_atom_sampler.c
-@@ -96,6 +96,58 @@ st_convert_sampler(const struct st_context *st,
+@@ -33,6 +33,7 @@
+  
+ 
+ #include "main/macros.h"
++#include "main/nv_extensions.h"
+ #include "main/glformats.h"
+ #include "main/samplerobj.h"
+ #include "main/teximage.h"
+@@ -96,6 +97,58 @@ st_convert_sampler(const struct st_context *st,
  
     sampler->lod_bias += tex_unit_lod_bias;
  
@@ -31496,7 +31951,7 @@ index 4302b9e..e6dc719 100644
 +      static int inited;
 +
 +      if (!inited) {
-+         const char *e = getenv("MESA_NV_LOD_BIAS");
++         const char *e = nv_getenv_cached("MESA_NV_LOD_BIAS");
 +
 +         inited = 1;
 +         if (e && *e)
@@ -31517,7 +31972,7 @@ index 4302b9e..e6dc719 100644
 +      static int env_aniso_read;
 +
 +      if (!env_aniso_read) {
-+         const char *e = getenv("MESA_NV_TEX_ANISO");
++         const char *e = nv_getenv_cached("MESA_NV_TEX_ANISO");
 +
 +         env_aniso_read = 1;
 +         if (e != NULL && *e != 0 && strcmp(e, "off") != 0 &&
@@ -31542,7 +31997,7 @@ index 4302b9e..e6dc719 100644
     /* Check that only wrap modes using the border color have the first bit
      * set.
      */
-@@ -179,8 +231,17 @@ st_convert_sampler(const struct st_context *st,
+@@ -179,8 +232,17 @@ st_convert_sampler(const struct st_context *st,
        GLenum texBaseFormat = _mesa_base_tex_image(texobj)->_BaseFormat;
  
        if (texBaseFormat == GL_DEPTH_COMPONENT ||
@@ -31561,7 +32016,7 @@ index 4302b9e..e6dc719 100644
     }
  }
  
-@@ -241,15 +302,41 @@ update_shader_samplers(struct st_context *st,
+@@ -241,15 +303,41 @@ update_shader_samplers(struct st_context *st,
     for (unit = 0; samplers_used; unit++, samplers_used >>= 1) {
        struct pipe_sampler_state *sampler = samplers + unit;
        unsigned tex_unit = prog->SamplerUnits[unit];
@@ -31916,10 +32371,18 @@ index e227a7c..a4c15a6 100644
  
     /* For any external samplers with multiplaner YUV, stuff the additional
 diff --git a/src/mesa/state_tracker/st_cb_bitmap.c b/src/mesa/state_tracker/st_cb_bitmap.c
-index 1824d38..c254b49 100644
+index 1824d38..73829d5 100644
 --- a/src/mesa/state_tracker/st_cb_bitmap.c
 +++ b/src/mesa/state_tracker/st_cb_bitmap.c
-@@ -80,6 +80,41 @@
+@@ -31,6 +31,7 @@
+   */
+ 
+ #include "main/errors.h"
++#include "main/nv_extensions.h"
+ 
+ #include "main/image.h"
+ #include "main/bufferobj.h"
+@@ -80,6 +81,41 @@
   */
  static GLboolean UseBitmapCache = GL_TRUE;
  
@@ -31943,7 +32406,7 @@ index 1824d38..c254b49 100644
 +static GLboolean
 +nv_cache_bitmap_usable(const struct gl_context *ctx)
 +{
-+   const char *e = getenv("MESA_NV_BITMAP_CACHE");
++   const char *e = nv_getenv_cached("MESA_NV_BITMAP_CACHE");
 +
 +   if (e != NULL && *e != '\0')
 +      return atoi(e) != 0 ? GL_TRUE : GL_FALSE;
@@ -31961,7 +32424,7 @@ index 1824d38..c254b49 100644
  
  #define BITMAP_CACHE_WIDTH  512
  #define BITMAP_CACHE_HEIGHT 32
-@@ -312,6 +347,7 @@ draw_bitmap_quad(struct gl_context *ctx, GLint x, GLint y, GLfloat z,
+@@ -312,6 +348,7 @@ draw_bitmap_quad(struct gl_context *ctx, GLint x, GLint y, GLfloat z,
                   bool clamp_frag_color)
  {
     struct st_context *st = st_context(ctx);
@@ -31969,7 +32432,7 @@ index 1824d38..c254b49 100644
     const float fb_width = (float) st->state.fb_width;
     const float fb_height = (float) st->state.fb_height;
     const float x0 = (float) x;
-@@ -657,7 +693,8 @@ st_Bitmap(struct gl_context *ctx, GLint x, GLint y,
+@@ -657,7 +694,8 @@ st_Bitmap(struct gl_context *ctx, GLint x, GLint y,
     struct pipe_sampler_view *view = NULL;
  
     if (!tex) {
@@ -31980,10 +32443,18 @@ index 1824d38..c254b49 100644
  
        struct pipe_resource *pt =
 diff --git a/src/mesa/state_tracker/st_cb_rasterpos.c b/src/mesa/state_tracker/st_cb_rasterpos.c
-index 98abeba..bf5f5a9 100644
+index 98abeba..139e2ee 100644
 --- a/src/mesa/state_tracker/st_cb_rasterpos.c
 +++ b/src/mesa/state_tracker/st_cb_rasterpos.c
-@@ -73,12 +73,33 @@ struct rastpos_stage
+@@ -38,6 +38,7 @@
+ 
+ 
+ #include "main/macros.h"
++#include "main/nv_extensions.h"
+ #include "main/arrayobj.h"
+ #include "main/feedback.h"
+ #include "main/framebuffer.h"
+@@ -73,12 +74,33 @@ struct rastpos_stage
  };
  
  
@@ -32001,7 +32472,7 @@ index 98abeba..bf5f5a9 100644
 +   static int cached = -1;
 +
 +   if (cached < 0)
-+      cached = getenv("MESA_NV_RASTPOS_GENERIC") ? (atoi(getenv("MESA_NV_RASTPOS_GENERIC")) != 0) : 1;
++      cached = nv_getenv_cached("MESA_NV_RASTPOS_GENERIC") ? (atoi(nv_getenv_cached("MESA_NV_RASTPOS_GENERIC")) != 0) : 1;
 +   return cached;
 +}
 +
@@ -32017,7 +32488,7 @@ index 98abeba..bf5f5a9 100644
  static void
  rastpos_flush( struct draw_stage *stage, unsigned flags )
  {
-@@ -137,6 +158,8 @@ update_attrib(struct gl_context *ctx, const uint8_t *outputMapping,
+@@ -137,6 +159,8 @@ update_attrib(struct gl_context *ctx, const uint8_t *outputMapping,
  /**
   * Normally, this function would render a GL_POINT.
   */
@@ -32026,7 +32497,7 @@ index 98abeba..bf5f5a9 100644
  static void
  rastpos_point(struct draw_stage *stage, struct prim_header *prim)
  {
-@@ -225,8 +248,9 @@ st_RasterPos(struct gl_context *ctx, const GLfloat v[4])
+@@ -225,8 +249,9 @@ st_RasterPos(struct gl_context *ctx, const GLfloat v[4])
     struct draw_context *draw = st_get_draw_context(st);
     struct rastpos_stage *rs;
  
@@ -32037,7 +32508,7 @@ index 98abeba..bf5f5a9 100644
  
     if (ctx->VertexProgram._Current == NULL ||
         ctx->VertexProgram._Current == ctx->VertexProgram._TnlProgram) {
-@@ -262,6 +286,26 @@ st_RasterPos(struct gl_context *ctx, const GLfloat v[4])
+@@ -262,6 +287,26 @@ st_RasterPos(struct gl_context *ctx, const GLfloat v[4])
      * Just plug in position pointer now.
      */
     rs->VAO->VertexAttrib[VERT_ATTRIB_POS].Ptr = (GLubyte *) v;
@@ -32064,7 +32535,7 @@ index 98abeba..bf5f5a9 100644
     ST_SET_STATE(ctx->NewDriverState, ST_NEW_VERTEX_ARRAYS);
  
     /* The slow path merges vertex buffers, which changes vertex elements. */
-@@ -273,9 +317,19 @@ st_RasterPos(struct gl_context *ctx, const GLfloat v[4])
+@@ -273,9 +318,19 @@ st_RasterPos(struct gl_context *ctx, const GLfloat v[4])
     struct gl_vertex_array_object *old_vao;
     GLbitfield old_vp_input_filter;
  
@@ -32087,7 +32558,7 @@ index 98abeba..bf5f5a9 100644
  
     ST_PIPELINE_RENDER_STATE_MASK(pipeline_mask);
 diff --git a/src/mesa/state_tracker/st_cb_texture.c b/src/mesa/state_tracker/st_cb_texture.c
-index 99249aa..acc34f3 100644
+index 99249aa..798efea 100644
 --- a/src/mesa/state_tracker/st_cb_texture.c
 +++ b/src/mesa/state_tracker/st_cb_texture.c
 @@ -27,6 +27,30 @@
@@ -32111,7 +32582,7 @@ index 99249aa..acc34f3 100644
 +{
 +    static int cached = -1;
 +    if (cached < 0) {
-+        const char *e = getenv("MESA_NV_TRACE_DEPTHUPLOAD");
++        const char *e = nv_getenv_cached("MESA_NV_TRACE_DEPTHUPLOAD");
 +        cached = (e == NULL || *e == 0) ? 0
 +                 : (!strcmp(e, "all") ? 1000000000 : (int) strtoul(e, NULL, 0));
 +        if (cached < 0) cached = 0;
@@ -32188,7 +32659,7 @@ index 99249aa..acc34f3 100644
 +   static int cached = -1;
 +
 +   if (cached < 0)
-+      cached = getenv("MESA_NV_RESOLVE_NEAREST") != NULL;
++      cached = nv_getenv_cached("MESA_NV_RESOLVE_NEAREST") != NULL;
 +   return cached;
 +}
 +
@@ -32205,8 +32676,8 @@ index 99249aa..acc34f3 100644
 +       * these textures. Needed because the 1/37 sampling hid
 +       * all the copies of the small HDR buffers (128x96 and 32x24), which are the taps
 +       * of the composite pass. */
-+      const char *cptxt = getenv("MESA_NV_TRACE_COPYPATH_TEX");
-+      bool cp_show = getenv("MESA_NV_TRACE_COPYPATH") != NULL &&
++      const char *cptxt = nv_getenv_cached("MESA_NV_TRACE_COPYPATH_TEX");
++      bool cp_show = nv_getenv_cached("MESA_NV_TRACE_COPYPATH") != NULL &&
 +                     (ncp++ % 37) == 0 && ncp < 4000;
 +
 +      if (cptxt != NULL && *cptxt != 0) {
@@ -32251,7 +32722,7 @@ index 99249aa..acc34f3 100644
 +           * It serves to check whether the blit reads a not-yet-updated source image (classic case:
 +           * feedback/CopyTexSubImage from the window).
 +           */
-+   if (getenv("MESA_NV_NO_COPYBLIT") ||
++   if (nv_getenv_cached("MESA_NV_NO_COPYBLIT") ||
 +       !st_can_copyteximage_using_blit(texImage, rb)) {
        goto fallback;
     }
@@ -32407,10 +32878,18 @@ index bcf764d..f2d5b4a 100644
  
     /*
 diff --git a/src/mesa/state_tracker/st_extensions.c b/src/mesa/state_tracker/st_extensions.c
-index 577ca92..9189bf7 100644
+index 577ca92..f06e567 100644
 --- a/src/mesa/state_tracker/st_extensions.c
 +++ b/src/mesa/state_tracker/st_extensions.c
-@@ -39,10 +39,12 @@
+@@ -27,6 +27,7 @@
+  **************************************************************************/
+ 
+ #include "compiler/nir/nir.h"
++#include "main/nv_extensions.h"
+ 
+ 
+ #include "main/context.h"
+@@ -39,10 +40,12 @@
  #include "pipe/p_defines.h"
  #include "pipe/p_screen.h"
  #include "tgsi/tgsi_from_mesa.h"
@@ -32423,7 +32902,7 @@ index 577ca92..9189bf7 100644
  #include "st_debug.h"
  #include "st_extensions.h"
  #include "st_format.h"
-@@ -203,6 +205,18 @@ void st_init_limits(struct pipe_screen *screen,
+@@ -203,6 +206,18 @@ void st_init_limits(struct pipe_screen *screen,
  
     c->PointSizeFixed = screen->caps.point_size_fixed != PIPE_POINT_SIZE_LOWER_ALWAYS;
  
@@ -32442,7 +32921,7 @@ index 577ca92..9189bf7 100644
     for (sh = 0; sh < MESA_SHADER_MESH_STAGES; ++sh) {
        struct gl_program_constants *pc = &c->Program[sh];
  
-@@ -215,6 +229,10 @@ void st_init_limits(struct pipe_screen *screen,
+@@ -215,6 +230,10 @@ void st_init_limits(struct pipe_screen *screen,
           _min(screen->shader_caps[sh].max_texture_samplers,
                MAX_TEXTURE_IMAGE_UNITS);
  
@@ -32453,7 +32932,7 @@ index 577ca92..9189bf7 100644
        pc->MaxInstructions =
           screen->shader_caps[sh].max_instructions;
        pc->MaxAluInstructions =
-@@ -1340,7 +1358,45 @@ void st_init_extensions(struct pipe_screen *screen,
+@@ -1340,7 +1359,45 @@ void st_init_extensions(struct pipe_screen *screen,
        consts->GLSLZeroInit = screen->caps.glsl_zero_init;
     }
  
@@ -32493,27 +32972,28 @@ index 577ca92..9189bf7 100644
 +
 +   if (drvname && strstr(drvname, "zink"))
 +      vp_default_out = true;
-+   if (getenv("MESA_NV_VP_DEFAULT_OUT"))
-+      vp_default_out = atoi(getenv("MESA_NV_VP_DEFAULT_OUT")) != 0;
++   if (nv_getenv_cached("MESA_NV_VP_DEFAULT_OUT"))
++      vp_default_out = atoi(nv_getenv_cached("MESA_NV_VP_DEFAULT_OUT")) != 0;
 +
 +   consts->VertexProgramDefaultOut = vp_default_out;
  
     if (extensions->EXT_semaphore) {
        consts->MaxTimelineSemaphoreValueDifference = screen->caps.max_timeline_semaphore_difference;
 diff --git a/src/mesa/state_tracker/st_format.c b/src/mesa/state_tracker/st_format.c
-index 7e50e49..df7515f 100644
+index 7e50e49..58bd2f1 100644
 --- a/src/mesa/state_tracker/st_format.c
 +++ b/src/mesa/state_tracker/st_format.c
-@@ -33,6 +33,8 @@
+@@ -33,6 +33,9 @@
   */
  
  
 +#include <stdlib.h>
++#include "main/nv_extensions.h"
 +
  #include "main/context.h"
  #include "main/enums.h"
  #include "main/formats.h"
-@@ -55,6 +57,110 @@
+@@ -55,6 +58,110 @@
  #include "st_texture.h"
  
  
@@ -32531,7 +33011,7 @@ index 7e50e49..df7515f 100644
 +   static int cached = -1;
 +
 +   if (cached < 0) {
-+      const char *v = getenv("MESA_NV_DEPTH_Z24S8");
++      const char *v = nv_getenv_cached("MESA_NV_DEPTH_Z24S8");
 +      cached = (v && !atoi(v)) ? 0 : 1;   /* default active  */
 +   }
 +   if (!cached)
@@ -32574,7 +33054,7 @@ index 7e50e49..df7515f 100644
 +   static int cached = -1;
 +
 +   if (cached < 0) {
-+      const char *v = getenv("MESA_NV_DEPTH16_A_24");
++      const char *v = nv_getenv_cached("MESA_NV_DEPTH16_A_24");
 +      cached = (v && atoi(v)) ? 1 : 0;   /* off by default */
 +   }
 +   if (!cached)
@@ -32624,7 +33104,7 @@ index 7e50e49..df7515f 100644
  /**
   * Translate Mesa format to Gallium format.
   */
-@@ -64,6 +170,20 @@ st_mesa_format_to_pipe_format(const struct st_context *st,
+@@ -64,6 +171,20 @@ st_mesa_format_to_pipe_format(const struct st_context *st,
  {
     struct pipe_screen *screen = st->screen;
  
@@ -32645,7 +33125,7 @@ index 7e50e49..df7515f 100644
     /* The destination RGBA format mustn't be changed, because it's also
      * a destination format of the unpack/decompression function.
      */
-@@ -1185,6 +1305,20 @@ find_supported_format(struct pipe_screen *screen,
+@@ -1185,6 +1306,20 @@ find_supported_format(struct pipe_screen *screen,
   *                   specific compressed format.  And that should only happen
   *                   when we're getting called from gl[Copy]TexImage().
   */
@@ -32657,7 +33137,7 @@ index 7e50e49..df7515f 100644
 +{
 +   static int cached = -1;
 +   if (cached < 0) {
-+      const char *e = getenv("MESA_NV_DEPTH16_AS_24");
++      const char *e = nv_getenv_cached("MESA_NV_DEPTH16_AS_24");
 +      cached = (e && e[0] == '0') ? 0 : 1;
 +   }
 +   return cached;
@@ -32666,7 +33146,7 @@ index 7e50e49..df7515f 100644
  enum pipe_format
  st_choose_format(struct st_context *st, GLenum internalFormat,
                   GLenum format, GLenum type,
-@@ -1222,6 +1356,31 @@ st_choose_format(struct st_context *st, GLenum internalFormat,
+@@ -1222,6 +1357,31 @@ st_choose_format(struct st_context *st, GLenum internalFormat,
        }
     }
  
@@ -32732,18 +33212,19 @@ index 0cf6dad..e6feb87 100644
 +
  }
 diff --git a/src/mesa/state_tracker/st_manager.c b/src/mesa/state_tracker/st_manager.c
-index 9af523a..740f3b9 100644
+index 9af523a..5d95302 100644
 --- a/src/mesa/state_tracker/st_manager.c
 +++ b/src/mesa/state_tracker/st_manager.c
-@@ -28,6 +28,7 @@
+@@ -28,6 +28,8 @@
   *
   */
  
 +#include <stdio.h>
++#include "main/nv_extensions.h"
  #include "main/mtypes.h"
  #include "main/extensions.h"
  #include "main/context.h"
-@@ -1005,10 +1006,15 @@ st_api_create_context(struct pipe_frontend_screen *fscreen,
+@@ -1005,10 +1007,15 @@ st_api_create_context(struct pipe_frontend_screen *fscreen,
     bool is_gles = attribs->profile == API_OPENGLES2;
     unsigned lod_bias_flag = is_gles ? PIPE_CONTEXT_NO_LOD_BIAS : 0;
  
@@ -32751,7 +33232,7 @@ index 9af523a..740f3b9 100644
 +   unsigned context_flags = PIPE_CONTEXT_PREFER_THREADED |
 +                            lod_bias_flag |
 +                            attribs->context_flags;
-+   if (getenv("MESA_NV_DISABLE_TC") != NULL)
++   if (nv_getenv_cached("MESA_NV_DISABLE_TC") != NULL)
 +      context_flags &= ~PIPE_CONTEXT_PREFER_THREADED;
 +
     pipe = fscreen->screen->context_create(fscreen->screen, NULL,
@@ -32762,7 +33243,7 @@ index 9af523a..740f3b9 100644
     if (!pipe) {
        *error = ST_CONTEXT_ERROR_NO_MEMORY;
        return NULL;
-@@ -1288,6 +1294,10 @@ st_manager_flush_swapbuffers(void)
+@@ -1288,6 +1295,10 @@ st_manager_flush_swapbuffers(void)
     if (!st)
        return;
  
@@ -33205,23 +33686,24 @@ index e92596d..c360e5b 100644
                           unsigned num_norelease_views,
                           const struct pipe_sampler_view **norelease_views);
 diff --git a/src/mesa/state_tracker/st_util.h b/src/mesa/state_tracker/st_util.h
-index 9958ea8..47854f8 100644
+index 9958ea8..2bdb34e 100644
 --- a/src/mesa/state_tracker/st_util.h
 +++ b/src/mesa/state_tracker/st_util.h
-@@ -35,6 +35,8 @@
+@@ -35,6 +35,9 @@
  #define ST_UTIL
  
  
 +#include <stdio.h>
++#include "main/nv_extensions.h"
 +
  #include "state_tracker/st_context.h"
  #include "main/context.h"
  
-@@ -126,6 +128,20 @@ st_validate_state(struct st_context *st, const st_state_bitset pipeline_state_ma
+@@ -126,6 +129,20 @@ st_validate_state(struct st_context *st, const st_state_bitset pipeline_state_ma
     BITSET_AND(dirty, dirty, ctx->NewDriverState);
     BITSET_AND(dirty, dirty, st->active_states);
  
-+   if (getenv("MESA_NV_TRACE_STATE_ATOMS") != NULL) {
++   if (nv_getenv_cached("MESA_NV_TRACE_STATE_ATOMS") != NULL) {
 +      fprintf(stderr, "ST VALIDATE arrays dirty=%d masked=%d active=%d result=%d index=%u max=%u func=%p\n",
 +              (int) BITSET_TEST(ctx->NewDriverState, ST_NEW_VERTEX_ARRAYS),
 +              (int) BITSET_TEST(pipeline_state_mask, ST_NEW_VERTEX_ARRAYS),
@@ -33238,13 +33720,13 @@ index 9958ea8..47854f8 100644
     if (!BITSET_IS_EMPTY(dirty)) {
        BITSET_ANDNOT(ctx->NewDriverState, ctx->NewDriverState, dirty);
  
-@@ -133,8 +149,12 @@ st_validate_state(struct st_context *st, const st_state_bitset pipeline_state_ma
+@@ -133,8 +150,12 @@ st_validate_state(struct st_context *st, const st_state_bitset pipeline_state_ma
         * the last draw.
         */
        unsigned i;
 -      BITSET_FOREACH_SET(i, dirty, ST_NUM_ATOMS)
 +      BITSET_FOREACH_SET(i, dirty, ST_NUM_ATOMS) {
-+         if (getenv("MESA_NV_TRACE_STATE_ATOMS") != NULL)
++         if (nv_getenv_cached("MESA_NV_TRACE_STATE_ATOMS") != NULL)
 +            fprintf(stderr, "ST CALL atom=%u vp=%u\n", i,
 +                    ctx->VertexProgram._Current ? ctx->VertexProgram._Current->Id : 0);
           st->update_functions[i](st);

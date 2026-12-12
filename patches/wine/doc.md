@@ -1004,3 +1004,27 @@ parametri), `MESA-DEPTH-UPLOAD-CPU` (i byte ricevuti dal pilota), `MESA-DEPTH-RA
 `MESA-DEPTH-DST` (gli stessi byte dopo il percorso lento), e `obj=` aggiunto alla censura dei
 campionatori `MESA-NV TEXBIND`, che e cio che ha permesso di dimostrare che loggetto scritto e lo
 stesso letto dai programmi.
+
+## Heap switches for old-game memory bugs (`dlls/ntdll/heap.c`, `dlls/ntdll/loader.c`)
+
+These switches are read before the process heap exists, so they must use a tiny
+stack-buffer environment reader. They are Valve-style game compatibility knobs.
+
+- `WINE_HEAP_DELAY_FREE=1` - turns on the delayed free ring for normal heap blocks.
+  Squid: tested, does not fix it because the bad block is a large allocation and the
+  large-free path is still entered before the delayed path.
+- `WINE_HEAP_ZERO_MEMORY=1` - creates heaps with zero-filled memory. It helps games
+  that read uninitialized pointer fields, but Squid still crashes.
+- `WINE_HEAP_TOP_DOWN=1` - allocates heap regions top-down and changes the address
+  layout. Squid: it moves the failure but does not fix it.
+- `WINE_HEAP_PADDING=1` and `WINE_HEAP_PADDING=2` - add 16 bytes or 4 KiB to every
+  heap allocation. The old KOTOR patch uses this for small out-of-bounds array writes.
+  Squid: neither padding size fixes it.
+- `WINE_HEAP_VALIDATE_ALL=1` - full heap debug validation: pointer validation plus
+  tail/free checking. Squid: avoids the startup crash, but is heavier than needed.
+- `WINE_HEAP_VALIDATE_PARAMETERS=1` - heap parameter validation plus tail/free checking,
+  the cheap part of heap debugging. Squid: avoids the startup crash at much lower cost
+  than page heap, and is enabled only by `confs/squid.conf`.
+
+This is a compatibility workaround for an invalid Squid heap access, not a final
+root-cause fix. The switch is not a global default.
