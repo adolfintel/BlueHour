@@ -340,6 +340,7 @@ Programs and the translator
 | knob | default | effect |
 |------|---------|--------|
 | `MESA_NV_ATTR_MAP=<bits>` | 0 | maps NV `v[]` onto conventional ARB inputs; 1 = all, bit0 position, bit1 normal, ... (run.sh: 1 for Blobby, 0 for Dusk) |
+| `MESA_NV_RCP_CLAMP=1` | 0 | clamps translated `RCP`/`RSQ` scalar results to +/-1e+37; opt-in for Squid because the global clamp regresses Luna programs (confs/squid*.conf) |
 | `MESA_NV_IMM_SWZ=0` | 1 | component-selector folding for NV immediates; set 0 to fall back to the old path |
 | `MESA_NV_CMP_NEG0=1` | off | re-emits the negated predicate (produces `-0.0`) |
 | `MESA_NV_CMP_SENSE=1` | off | emits the translated `CMP` with a positive condition instead of the default negated one (A/B only) |
@@ -1437,3 +1438,45 @@ cube map is bound to `GL_TEXTURE_CUBE_MAP` and a 2D texture is bound to
 direct cube texture-shader sample must take the cube object.  Native Mesa and
 Wine pass; the probe is kept in the texture-shader lab so a future target
 priority change cannot silently reintroduce the Grace logo-on-floor result.
+
+## Tidepool central water target and conventional projective divide (2026-12-12)
+
+Tidepool's high-profile water pass samples the runtime `targetB` texture with a
+plain conventional 2D fetch while the texture-shader stage for that unit is
+disabled. The vertex program (`Program_water_directionalLight_B`) writes a
+four-component texture coordinate in which the fourth component is the
+projective divisor `q`. Fixed-function 2D sampling divides `(s,t)` by `q`; the
+NV hardware does that for the clip-coordinate reconstruction used by this
+feedback texture.
+
+The old lowering path did not do that for conventional fetches. It passed the
+coordinate directly to the generated ARB `2D` sampler, and the sampler path only
+used the first two components. With Tidepool's projection, those raw components
+lie outside the `[0,1]` texture range for most of the screen and get clamped, so
+the central water surface shows horizontal bands and the environment reflection
+is mapped incorrectly. The hardware target textures dumped with
+`tools/nv_lab/probes/nv_tidepool_copydump_dll` show that the copied `targetB`
+content itself is present and close to the local source framebuffer; the visible
+break was the coordinate divide.
+
+The generated fetch now calls `comb_fetch_tex_unit_target_q` with the new
+automatic convention (`-1`). For conventional plain fetches the divide is
+derived from the bound target:
+
+```text
+GL_TEXTURE_1D           s / q
+GL_TEXTURE_2D           s / q, t / q
+GL_TEXTURE_RECTANGLE_NV s / q, t / q
+other targets           no conventional projective divide
+```
+
+The oracle is `tools/nv_lab/probes/nv_tidepool_water_center.c`. The
+`target_grid_primary1` mode has `q=1` and was already green. The
+`target_grid_w4` mode scales the clip coordinates and `q` by four while keeping
+the same screen coverage and expected target texture mapping. The GeForce 9800
+reference passes both. The pre-fix local Wine run failed `target_grid_w4`;
+the fixed Mesa passes both.
+
+This is a features-series change, not a diagnostic knob: it is required for the
+product path. It also keeps the old behavior safe for ordinary coordinates
+because `q == 1` makes the divide a no-op.

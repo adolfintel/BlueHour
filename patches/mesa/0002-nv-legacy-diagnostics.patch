@@ -3977,10 +3977,10 @@ index 7951e63..cd99234 100644
     if (_mesa_is_format_compressed(srcImage->TexFormat)) {
        generate_mipmap_compressed(ctx, target, texObj, srcImage, maxLevel);
 diff --git a/src/mesa/main/nv_combiners.c b/src/mesa/main/nv_combiners.c
-index cca769a..21669ab 100644
+index e307043..695d719 100644
 --- a/src/mesa/main/nv_combiners.c
 +++ b/src/mesa/main/nv_combiners.c
-@@ -2596,6 +2596,10 @@ comb_program_build(struct gl_context *ctx)
+@@ -2622,6 +2622,10 @@ comb_program_build(struct gl_context *ctx)
     state_sig = comb_state_signature(&g);
     g.sig = state_sig;
  
@@ -3991,7 +3991,7 @@ index cca769a..21669ab 100644
  
     if (c->Program && c->StateSignature == state_sig && !comb_old_path()) {
        if (comb_set_param_values(ctx, c->Program, c, stages) ||
-@@ -2681,6 +2685,10 @@ comb_program_build(struct gl_context *ctx)
+@@ -2707,6 +2711,10 @@ comb_program_build(struct gl_context *ctx)
  
     comb_dump_text(ctx, c->Version, text, (unsigned long long) g.sig);
  
@@ -18202,10 +18202,10 @@ index 0d8759d..118c3d0 100644
     unsigned i;
     GET_CURRENT_CONTEXT(ctx);
 diff --git a/src/mesa/program/nv_to_arb.c b/src/mesa/program/nv_to_arb.c
-index 6b03efa..4909278 100644
+index 501cc87..156c1d0 100644
 --- a/src/mesa/program/nv_to_arb.c
 +++ b/src/mesa/program/nv_to_arb.c
-@@ -2667,6 +2667,8 @@ scratch_operands(struct nv_operand *s0, struct nv_operand *s1,
+@@ -2681,6 +2681,8 @@ scratch_operands(struct nv_operand *s0, struct nv_operand *s1,
     }
  }
  
@@ -18214,7 +18214,7 @@ index 6b03efa..4909278 100644
  /* MESA_NV_TXP_OLD=1 restores the previous lowering of projected texture reads, for A/B.
   * It took the divisor from the target-relative lane and left the source swizzle alone,
   * which for a coordinate padded by Cg (f[TEX3].xyxz) makes the assembler's implicit
-@@ -2681,6 +2683,8 @@ nv_txp_old(void)
+@@ -2695,6 +2697,8 @@ nv_txp_old(void)
        cached = nv_getenv_cached("MESA_NV_TXP_OLD") ? 1 : 0;
     return cached;
  }
@@ -18223,7 +18223,7 @@ index 6b03efa..4909278 100644
  
  /* Projected texture reads: TXP and, in the first NV_vertex_ names,
   * program, T2P/T3P.
-@@ -3583,6 +3587,8 @@ emit_instruction_impl(struct translate_state *ts, struct sbuf *b,
+@@ -3597,6 +3601,8 @@ emit_instruction_impl(struct translate_state *ts, struct sbuf *b,
         * (s/q, t/q, r/q) as the NV fragment program specification puts it.
         */
        if (is_projective_texop(op->name)) {
@@ -18232,7 +18232,7 @@ index 6b03efa..4909278 100644
           const unsigned ncoord = tex_coord_count(inst->src[1].target);
           /* MESA_NV_TXP_OLD=1 is a legacy A/B knob, part of the feature path: the old
            * lowering took the divisor from the target-relative lane, which freezes the
-@@ -3590,6 +3596,8 @@ emit_instruction_impl(struct translate_state *ts, struct sbuf *b,
+@@ -3604,6 +3610,8 @@ emit_instruction_impl(struct translate_state *ts, struct sbuf *b,
            */
           const char q = nv_txp_old() ? (ncoord < 4 ? "xyzw"[ncoord] : 'w')
                                       : component_for_lane(&inst->src[0], 3);
@@ -18241,7 +18241,7 @@ index 6b03efa..4909278 100644
           struct nv_operand s = inst->src[0], d, inv, div;
           const int base = 3 + ts->max_abs + ts->max_rel_ops;
  
-@@ -3610,6 +3618,8 @@ emit_instruction_impl(struct translate_state *ts, struct sbuf *b,
+@@ -3624,6 +3632,8 @@ emit_instruction_impl(struct translate_state *ts, struct sbuf *b,
           d = inst->src[0];
           d.neg = GL_FALSE;
           d.abs = GL_FALSE;
@@ -18250,7 +18250,7 @@ index 6b03efa..4909278 100644
           /* The scaled coordinate must keep the depth in the lane that Mesa uses as the
            * shadow comparator (prog_to_nir.c takes the comparator from Z for a 1D/2D
            * sampler, and gallium's compare samplers do the same), so the scaling is done
-@@ -3620,6 +3630,8 @@ emit_instruction_impl(struct translate_state *ts, struct sbuf *b,
+@@ -3634,6 +3644,8 @@ emit_instruction_impl(struct translate_state *ts, struct sbuf *b,
            * comparator to 1.0 and makes every shadow lookup come out constant.
            */
           sb_appendf(b, "MUL ");
@@ -18259,7 +18259,7 @@ index 6b03efa..4909278 100644
           emit_dst(b, &div);
           sb_appendf(b, ", ");
           emit_src(b, &d);
-@@ -3859,6 +3871,12 @@ _mesa_transpile_nv_program(const char *src, GLint len, GLboolean is_fp,
+@@ -3873,6 +3885,12 @@ _mesa_transpile_nv_program(const char *src, GLint len, GLboolean is_fp,
           continue;
        }
        if (!parse_instruction(&ts, line_start, line_end)) {
@@ -18272,7 +18272,7 @@ index 6b03efa..4909278 100644
           goto done;
        }
     }
-@@ -4076,6 +4094,16 @@ done:
+@@ -4090,6 +4108,16 @@ done:
               * program.local[] for the A/B comparison in the same binary. */
        bool nv_vp_c_from_local = false;
  
@@ -18289,7 +18289,7 @@ index 6b03efa..4909278 100644
        if (ts.max_c >= 0 && !ts.is_fp) {
           /* NV_vertex_program has no local parameters at all: the c[] register
            * file is the context-wide program parameter file, which is exactly
-@@ -4153,6 +4181,29 @@ done:
+@@ -4167,6 +4195,29 @@ done:
           snprintf(ts.error_msg, sizeof(ts.error_msg), "out of memory");
           ts.error = 1;
        } else {

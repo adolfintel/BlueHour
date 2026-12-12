@@ -742,6 +742,16 @@ build_wine() {
         if [ -n "$(git -C "$WINE_SRC" status --porcelain 2>/dev/null)" ]; then
             say "Wine source is dirty: restoring the pristine tree because the series is the single source of truth"
             pristine_tree "$WINE_SRC"
+        elif [ -n "$WINE_SEEN_COMMIT" ] &&
+             [ "$(cd "$WINE_SRC" && git rev-parse HEAD 2>/dev/null)" != "$WINE_SEEN_COMMIT" ] &&
+             (cd "$WINE_SRC" && git merge-base --is-ancestor "$WINE_SEEN_COMMIT" HEAD 2>/dev/null); then
+            # The generated series is the single source of truth. A local commit on top
+            # of the pinned Wine ref may be one of our changes (the tree then already
+            # carries the diagnostics) or an experiment; it must not silently become the
+            # build source. Reset to the tested base, then let the selected patches apply.
+            say "Wine source has local commits on top of $WINE_SEEN_COMMIT: resetting to the tested base, the generated series is the single source of truth"
+            (cd "$WINE_SRC" && git reset -q --hard "$WINE_SEEN_COMMIT" && git clean -qfd && git checkout -q -- .) ||
+                die "cannot reset $WINE_SRC to $WINE_SEEN_COMMIT"
         elif (cd "$WINE_SRC" && git log --format='%s' 2>/dev/null | grep -qm1 '^nv-legacy:'); then
             die "the Wine series is committed locally in $WINE_SRC: a committed series does not say whether it includes the diagnostics, so --release/--debug would be meaningless here.  Use ./build.sh --no-patches (annotated tree), or bring the tree back to the pristine ref."
         fi

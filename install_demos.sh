@@ -115,6 +115,9 @@ DEMOS=(
   # Squid is the GeForce4 Ti techdemo 23. The executable and its display params
   # file live under Squid/binaries.
   "squid|Squid.exe|GeForce4 Ti - Squid"
+  # Tidepool is the GeForce4 Ti techdemo 24. Its main executable is lower-case
+  # tidepool.exe, installed in the Nvidia Demos folder named Tidepool.
+  "tidepool|tidepool.exe|GeForce4 Ti - Tidepool"
   # Wolfman is the GeForce4 Ti techdemo 25. The installer labels it Wolfman, but
   # the installed folder is Werewolf and the executable is FurViewerGL.exe.
   "wolfman|FurViewerGL.exe|GeForce4 Ti - Wolfman"
@@ -175,6 +178,7 @@ SUPPORTED_INSTALLERS=(
   "632d51c7a79c573536b093d1fa5f5693328145c981bdeda6210d3a1fcafb4f39|244975325|medusa|Medusa (GeForce GTX 200)"
   "9dc66690ff589815c05fd73d3a839dc88a9ad801428a902d4bfa50f6bbf2c035|31026533|wolfman|Wolfman (GeForce4 Ti)"
   "e8cf98e1b5e084d2e45166557632266399cdf22fcb279a0248865b6562cd04a2|46055719|squid|Squid (GeForce4 Ti)"
+  "294ece348ae2a7961e837cd450fbf1adffe2e882d22a5300e769dd3a3df41dad|65687900|tidepool|Tidepool (GeForce4 Ti)"
   "28299164e452a41e2d9e2b5c3e6968bd62955c3750c61628d1de4d333f831983|22458833|grace|Grace (GeForce4 Ti)"
 )
 

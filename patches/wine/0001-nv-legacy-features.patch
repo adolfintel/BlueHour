@@ -1144,7 +1144,7 @@ index beb6384..92ebf9d 100644
      unix_glValidateProgramARB,
      unix_glValidateProgramPipeline,
 diff --git a/dlls/opengl32/wgl.c b/dlls/opengl32/wgl.c
-index 2016d0a..a5437a7 100644
+index 2016d0a..3cfc921 100644
 --- a/dlls/opengl32/wgl.c
 +++ b/dlls/opengl32/wgl.c
 @@ -21,6 +21,7 @@
@@ -1551,10 +1551,48 @@ index 2016d0a..a5437a7 100644
      }
  
      return TRUE;
-@@ -2270,6 +2577,12 @@ PROC WINAPI wglGetProcAddress( LPCSTR name )
+@@ -2262,6 +2569,34 @@ int WINAPI wglGetLayerPaletteEntries( HDC hdc, int plane, int start, int count,
+ /***********************************************************************
+  *		wglGetProcAddress (OPENGL32.@)
+  */
++/* nv-legacy (FEATURE): WINE_NV_SWAP_HINT_STUB=<0|1> controls the legacy Windows
++ * GL_WIN_swap_hint entry point used by old NVIDIA NRenderGL demos.  The shipped
++ * Tidepool loader asserts if wglGetProcAddress returns NULL for
++ * "glAddSwapHintRectWIN".  The extension itself is only an advisory damage
++ * rectangle for the driver's swap path; it has no visible GL state to emulate.
++ * Wine's GLX/Zink presentation path can safely ignore it.  Default is enabled.
++ * Set WINE_NV_SWAP_HINT_STUB=0 to return NULL and reproduce the app assert. */
++static BOOL nv_wgl_swap_hint_stub( void )
++{
++    static int cached = -1;
++    char b[8];
++
++    if (cached < 0)
++    {
++        if (GetEnvironmentVariableA( "WINE_NV_SWAP_HINT_STUB", b, sizeof(b) ) > 0 &&
++            (!strcmp( b, "0" ) || !strcmp( b, "off" ) || !strcmp( b, "none" )))
++            cached = 0;
++        else
++            cached = 1;
++    }
++    return cached;
++}
++
++static void WINAPI nvlegacy_glAddSwapHintRectWIN( GLint x, GLint y, GLsizei width, GLsizei height )
++{
++    TRACE( "%d %d %u %u: advisory no-op\n", x, y, width, height );
++}
++
+ PROC WINAPI wglGetProcAddress( LPCSTR name )
+ {
+     const struct registry_entry *func;
+@@ -2270,6 +2605,15 @@ PROC WINAPI wglGetProcAddress( LPCSTR name )
  
      if (!(ctx = get_current_context())) return NULL;
  
++    if (nv_wgl_swap_hint_stub() && name && !strcmp( name, "glAddSwapHintRectWIN" ))
++        return (PROC) nvlegacy_glAddSwapHintRectWIN;
++
 +    /* nvdbg: the previous tracing was FILTERED (it printed only names with
 +         * Pbuffer/TexImage/RenderTexture/ChoosePixelFormat/GetExtensionsString): because of that the
 +         * absence of "VertexAttrib..." in the logs proved nothing. Now every request is printed and,
@@ -1564,7 +1602,7 @@ index 2016d0a..a5437a7 100644
      if (!(func = get_function_entry( name )))
      {
          WARN( "Function %s unknown\n", name );
-@@ -3140,12 +3453,14 @@ const GLubyte * WINAPI glGetString( GLenum name )
+@@ -3140,12 +3484,14 @@ const GLubyte * WINAPI glGetString( GLenum name )
  
  const char * WINAPI wglGetExtensionsStringARB( HDC hdc )
  {

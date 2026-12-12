@@ -36,6 +36,7 @@ zen_escape() {
 ORDER=(
     grace grace-enhanced
     squid squid-enhanced
+    tidepool tidepool-enhanced
     wolfman wolfman-enhanced
     blobby blobby-enhanced
     ogre ogre-enhanced

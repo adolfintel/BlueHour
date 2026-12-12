@@ -270,7 +270,7 @@ index f50e7ec..cbe81c1 100644
      if (HandleToULong( client_context ) == (UINT)-1)
      {
 diff --git a/dlls/opengl32/wgl.c b/dlls/opengl32/wgl.c
-index a5437a7..50bfd20 100644
+index 3cfc921..c664e3f 100644
 --- a/dlls/opengl32/wgl.c
 +++ b/dlls/opengl32/wgl.c
 @@ -38,6 +38,29 @@
@@ -410,7 +410,7 @@ index a5437a7..50bfd20 100644
      }
  
      return TRUE;
-@@ -2583,8 +2663,16 @@ PROC WINAPI wglGetProcAddress( LPCSTR name )
+@@ -2614,8 +2694,16 @@ PROC WINAPI wglGetProcAddress( LPCSTR name )
           * above all, whether Wine manages to resolve it: cgGL.dll asks for the NV setters of the current
           * vertex attributes (glVertexAttrib2dvNV/3dvNV/4dvNV, verified in its strings) and the demo
           * depends on them for g_scale/g_translate of the composite pass. */
@@ -427,7 +427,7 @@ index a5437a7..50bfd20 100644
          WARN( "Function %s unknown\n", name );
          return NULL;
      }
-@@ -3454,6 +3542,9 @@ const GLubyte * WINAPI glGetString( GLenum name )
+@@ -3485,6 +3573,9 @@ const GLubyte * WINAPI glGetString( GLenum name )
  const char * WINAPI wglGetExtensionsStringARB( HDC hdc )
  {
      static int done;
@@ -437,7 +437,7 @@ index a5437a7..50bfd20 100644
      TRACE( "hdc %p\n", hdc );
      return wgl_extensions;
  }
-@@ -3461,6 +3552,9 @@ const char * WINAPI wglGetExtensionsStringARB( HDC hdc )
+@@ -3492,6 +3583,9 @@ const char * WINAPI wglGetExtensionsStringARB( HDC hdc )
  const char * WINAPI wglGetExtensionsStringEXT(void)
  {
      static int done;

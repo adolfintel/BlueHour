@@ -122,6 +122,9 @@ apply_common_exports() {
     export mesa_glthread=${mesa_glthread:-false}
     export WINE_USE_EGL=0                        # our Wine talks GLX, not EGL
     export MESA_NV_ATTR_MAP=${MESA_NV_ATTR_MAP:-0}
+    # The NV->ARB RCP/RSQ finite clamp is Squid-specific. Luna regresses with it,
+    # and Tidepool has been verified acceptable without it.
+    export MESA_NV_RCP_CLAMP=${MESA_NV_RCP_CLAMP:-0}
     export MESA_MAXFPS=${MESA_MAXFPS:-60}
     export MESA_NV_IMM_SWZ=${MESA_NV_IMM_SWZ:-1}
     export MESA_NV_ARRAY_ONCE=${MESA_NV_ARRAY_ONCE:-0}

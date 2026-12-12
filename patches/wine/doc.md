@@ -286,6 +286,7 @@ pbuffers, render textures, float formats
 | `WINE_NV_DEPTH_READBUF=<mode>` | automatic | which read buffer the depth copy uses |
 | `WINE_NV_LATE_DEPTH_CONTENT=1`, `WINE_NV_LATE_DEPTH_DRAWER_CTX=1` | off | where the late depth content comes from |
 | `WINE_NV_MAP_ONCE` | product default: on (`0|no` opts out) | map each vertex buffer once instead of once per draw |
+| `WINE_NV_SWAP_HINT_STUB=0|1` | on | return a no-op `glAddSwapHintRectWIN` entry point from `wglGetProcAddress` when a legacy app asks for `GL_WIN_swap_hint`. Tidepool asserts at startup if the name resolves to `NULL`. The extension only supplies an advisory damage rectangle to the old driver swap path; Wine/GLX/Zink does not need it, so the function is intentionally empty. `0`, `off`, or `none` restores the upstream `NULL` answer for A/B |
 | `WINE_NV_SWAP_INTERVAL=<int>` | off | force the window WGL swap interval regardless of what the application requests; Nalu enhanced uses `0` to remove the era vsync wait |
 | `WINE_NV_TRACK_CACHE=0\|no\|off` | product default: on | answer repeated `glGetTrackMatrixivNV` queries in the Wine `opengl32` thunk; invalidate on `glTrackMatrixNV`; avoids the WoW64 round trip for Nalu's Cg runtime |
 | `WINE_NV_PBUFFER_RT_SUBIMAGE=1` | off | refresh an already correctly sized colour render-texture level with `glTexSubImage2D` instead of reallocating it at every delivery |

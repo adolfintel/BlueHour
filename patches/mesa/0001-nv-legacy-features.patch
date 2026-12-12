@@ -7967,10 +7967,10 @@ index 5822d53..587ccc1 100644
     struct gl_perf_monitor_state PerfMonitor;
 diff --git a/src/mesa/main/nv_combiners.c b/src/mesa/main/nv_combiners.c
 new file mode 100644
-index 0000000..cca769a
+index 0000000..e307043
 --- /dev/null
 +++ b/src/mesa/main/nv_combiners.c
-@@ -0,0 +1,3228 @@
+@@ -0,0 +1,3254 @@
 +/*
 + * GL_NV_register_combiners: implementation by generating a fragment program.
 + *
@@ -9079,7 +9079,10 @@ index 0000000..cca769a
 +/** Emit one texture fetch.  divide_components is 1 for the 1D projective
 + * lookup s/q, 2 for the 2D/rectangle projective lookup (s/q,t/q), and 0
 + * for cube or conventional fetches where the ARB sampler already uses the
-+ * appropriate coordinate components.
++ * appropriate coordinate components.  A negative value derives the division
++ * from the bound conventional target: plain 1D/2D/rectangle fetches read .q
++ * from the fourth coordinate, while the ARB sampler emitted here does not
++ * divide them by itself.
 + */
 +static void
 +comb_fetch_tex_unit_target_q(struct comb_gen *g, unsigned unit,
@@ -9107,7 +9110,25 @@ index 0000000..cca769a
 +       * fragment-program TEX instruction does not divide a 2D coordinate by q,
 +       * so lowering has to do the division itself.  The hardware oracle probe
 +       * nv_texture_shader_dot tc_2d_q confirms the reference behavior.
++       * The same rule applies to plain conventional fetches: a vertex program
++       * or texture coordinate generator can leave a projective q in the fourth
++       * component, and the hardware divides before sampling.
 +       */
++      if (divide_components < 0) {
++         switch (t->Target) {
++         case GL_TEXTURE_1D:
++            divide_components = 1;
++            break;
++         case GL_TEXTURE_2D:
++         case GL_TEXTURE_RECTANGLE_NV:
++            divide_components = 2;
++            break;
++         default:
++            divide_components = 0;
++            break;
++         }
++      }
++
 +      if (divide_components > 0) {
 +         struct comb_reg recip;
 +         if (comb_temp_alloc(g, &recip)) {
@@ -9147,7 +9168,12 @@ index 0000000..cca769a
 +static void
 +comb_fetch_tex_unit(struct comb_gen *g, unsigned unit)
 +{
-+   comb_fetch_tex_unit_target(g, unit, 0);
++   /* Plain conventional texture fetch.  Tidepool's feedback/refraction water
++    * pass writes a projective texture coordinate with an NV vertex program
++    * while GL_NV_texture_shader is disabled.  The 9800 oracle probe
++    * nv_tidepool_water_center target_grid_w4 shows that the q component must
++    * divide the sampled s/t coordinates. */
++   comb_fetch_tex_unit_target_q(g, unit, 0, -1);
 +}
 +
 +static bool
@@ -24735,10 +24761,10 @@ index 1d0b970..dc29377 100644
     }
 diff --git a/src/mesa/program/nv_to_arb.c b/src/mesa/program/nv_to_arb.c
 new file mode 100644
-index 0000000..6b03efa
+index 0000000..501cc87
 --- /dev/null
 +++ b/src/mesa/program/nv_to_arb.c
-@@ -0,0 +1,4177 @@
+@@ -0,0 +1,4191 @@
 +
 +/*
 + * Translation of NVIDIA NV_vertex_program / NV_fragment_program assembly
@@ -27321,6 +27347,20 @@ index 0000000..6b03efa
 +   }
 +}
 +
++static int
++nv_rcp_clamp(void)
++{
++   static int cached = -1;
++
++   if (cached < 0) {
++      const char *e = nv_getenv_cached("MESA_NV_RCP_CLAMP");
++
++      cached = (e != NULL && strcmp(e, "0") != 0) ? 1 : 0;
++   }
++
++   return cached;
++}
++
 +static void
 +emit_scalar_op(struct translate_state *ts, struct sbuf *b,
 +               const struct nv_inst *inst)
@@ -27377,8 +27417,8 @@ index 0000000..6b03efa
 +       * zero multiplication behave like the old hardware path.  The cap is
 +       * chosen far above ordinary model/clip coordinates.
 +       */
-+      if (strcmp(inst->op->name, "RCP") == 0 ||
-+          strcmp(inst->op->name, "RSQ") == 0) {
++      if ((strcmp(inst->op->name, "RCP") == 0 ||
++           strcmp(inst->op->name, "RSQ") == 0) && nv_rcp_clamp()) {
 +         sb_appendf(b, "MIN ");
 +         emit_dst(b, &d);
 +         sb_appendf(b, ", ");
