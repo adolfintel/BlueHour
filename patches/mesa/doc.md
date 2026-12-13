@@ -341,6 +341,7 @@ Programs and the translator
 |------|---------|--------|
 | `MESA_NV_ATTR_MAP=<bits>` | 0 | maps NV `v[]` onto conventional ARB inputs; 1 = all, bit0 position, bit1 normal, ... (run.sh: 1 for Blobby, 0 for Dusk) |
 | `MESA_NV_RCP_CLAMP=1` | 0 | clamps translated `RCP`/`RSQ` scalar results to +/-1e+37; opt-in for Squid because the global clamp regresses Luna programs (confs/squid*.conf) |
+| `MESA_NV_VSYNC=0|1|2` | 0 | forces GLX/DRI3 swap interval: 1 = reject interval 0, 2 = force exactly 1; in flip mode DRI3 chooses three back buffers (run.sh default global 2) |
 | `MESA_NV_IMM_SWZ=0` | 1 | component-selector folding for NV immediates; set 0 to fall back to the old path |
 | `MESA_NV_CMP_NEG0=1` | off | re-emits the negated predicate (produces `-0.0`) |
 | `MESA_NV_CMP_SENSE=1` | off | emits the translated `CMP` with a positive condition instead of the default negated one (A/B only) |
@@ -352,6 +353,7 @@ Programs and the translator
 | `MESA_NV_FP_PATCH`, `MESA_NV_FP_PATCH_SUB` | off | inject or substitute whole fragment-program text. Box of Smoke no longer uses the whole-program substitution path; this remains available for diagnostics and deliberate shader overrides |
 | `MESA_NV_FP_PATCH_INSTR=<gate:old:new>` | off | patch one exact instruction inside a matching ARB or NV fragment program. The gate needle identifies the program, while the old instruction is the real condition: if a user-edited shader no longer contains it, the rule does nothing and the edited program is parsed normally. Box uses this for the stock `advectBFECC_f.cg` BFECC tail, replacing `CMP R0, -R1.x, R0, R2;` with `MOV R0, R2;` |
 | `MESA_NV_FP_FENCE_PROGRAM=<needle[\|needle...]>` | off | mark matching ARB fragment programs so every draw that uses them ends with a flush/fence; used for Box of Smoke's legacy render-to-texture dependencies without replacing the program source |
+| `MESA_NV_FP_ZERO_PROGRAMS=<needle[\|needle...]>` | off | initialize matching ARB fragment programs' temporary, address and condition registers to the value measured on the 9800 reference for undefined state. Box's `lsraycast_f.cg` reaches its final interpolation after a skipped LOOP; the newer AMD backend can otherwise fill those registers with garbage. The program text is not changed |
 | `MESA_NV_TEX1D_FRACT=1` | off | during legacy ARB assembly translation, apply `fract()` to the coordinate of every 1D texture lookup. Box's water normal uses a 1D spline table indexed by the fractional part of volume-unit coordinates; without this step the table lookup locks onto integer blocks and creates the regular square water grid |
 | `MESA_NV_TEXSHADER_LOWER=1` | off | lower `GL_TEXTURE_SHADER_NV` conventional and dependent stages inside generated register-combiner fragment programs: simple 1D/2D/rectangle samples, dot products, dependent 2D samples, cube directions, and cube reflection samples. Conventional 1D/2D/rectangle accesses use the projective coordinate: 1D uses `s/q`, 2D and rectangles use `(s/q,t/q)`, matching the NV_texture_shader program list and the 9800 `tc_2d_q` oracle. Grace uses it; without it `GL_SHADER_CONSISTENT_NV` stays false for chains Mesa cannot reproduce |
 | `MESA_NV_TEXSHADER_LOWER_OPS=<list\|all>` | `all` when lowering is enabled | limits the lowering allow-list to selected operations, for A/B isolation of `DOT_PRODUCT_NV`, `DOT_PRODUCT_TEXTURE_2D_NV`, `DOT_PRODUCT_REFLECT_CUBE_MAP_NV`, cube sampling, or other dependent stages |
@@ -489,6 +491,7 @@ chi vuole vedere il blocco da vicino.
 | `MESA_NV_DUMP=<dir>`, `MESA_NV_DUMP_NVPROG_DIR`, `MESA_NV_DUMP_NVPROG_MAX` | off | dump NV and translated program text |
 | `MESA_NV_DUMP_PARSEFAIL=<dir>` | off | when the ARB assembly parser rejects a program, write `rejected-NNN-{fp,vp}.txt` and print the error position and Mesa message |
 | `MESA_NV_DUMP_FP_EXEC=<dir>` with `MESA_NV_DUMP_FP_EXEC_ID=<id[,...]|all>` and `MESA_NV_DUMP_FP_EXEC_MAX=<n, default 8>` | off | writes the program text the driver holds for a fragment program id, plus an executed-IR section appended at the flush point. Needed because `MESA_NV_DUMP_ARBTEXT_DIR` (default cap 60) only sees programs that pass through nv_to_arb: measured 2026-11-15 on Mad Mod Mike the blur (id 107) and the heat composite (id 118) do, and their translator files are byte-identical to the text the driver keeps, while the threshold filter (id 114, 3834 bytes) arrives already in ARB form (loader witness `target 0x8804`) carrying the fp40 dialect inside `!!ARBfp1.0` (`OPTION NV_fragment_program2`, `MULH_SAT`, `SGTHC`), so what decides its behaviour is our extended ARB parser and prog_to_nir, not the translator. Known limitation: for legacy programs the object's `nir` field is still NULL at the flush, so the IR section stays empty until the state tracker's compiled object is read. |
+| `MESA_NV_DUMP_NIR_DIR=<dir>` with `MESA_NV_DUMP_NIR_ID=<id[,...]|all>` | off | print the NIR immediately after `prog_to_nir` lowering, before the driver backend optimizes it. This was added for the Box FP40 register-state investigation: the flush-time `MESA_NV_DUMP_FP_EXEC` hook sees the `gl_program::nir` field as NULL for these programs, while this hook sees the IR as this project lowered it. |
 
 ---
 
@@ -687,7 +690,7 @@ Grouped by area; the prefix `MESA_NV_TRACE_` is omitted:
  diagnostics), `FORCE_BLEND` (see 2.5: it forces the blend state for an A/B, it is not
  only a trace), `DUMP_*` below
 
-### 3.3 What can be dumped (60 `MESA_NV_DUMP_*`)
+### 3.3 What can be dumped (62 `MESA_NV_DUMP_*`)
 
 `ARBTEXT(_DIR,_MAX), ARRAY(_DIR,_MAX), ATTRIBS(_DIR,_MAX), BUFMAP(_DIR,_MAX), COLTEX(_MAXW,_MINW),
 CPARAMS, DEPTHTEX(_EVERY,_MAXPX,_MINW), FB(_IMAGES: _MAX,_SIZES,_FROM,_UNTIL), PARSEFAIL,

@@ -1692,18 +1692,29 @@ index 7855f4b..46193f0 100644
     is_float = util_format_is_float(format);
     is_unorm16 = util_format_is_unorm16(util_format_description(format));
 diff --git a/src/gallium/frontends/dri/dri_util.c b/src/gallium/frontends/dri/dri_util.c
-index 584ab9a..bb9a231 100644
+index 584ab9a..a5e12d2 100644
 --- a/src/gallium/frontends/dri/dri_util.c
 +++ b/src/gallium/frontends/dri/dri_util.c
-@@ -39,6 +39,7 @@
+@@ -39,7 +39,10 @@
   */
  
  
 +#include <stdio.h>
  #include <stdbool.h>
++#include <stdlib.h>
++#include <string.h>
  #include "dri_util.h"
  #include "dri_context.h"
-@@ -682,6 +683,13 @@ int driBindContext(struct dri_context *ctx,
+ #include "dri_screen.h"
+@@ -51,6 +54,7 @@
+ #include "main/version.h"
+ #include "main/debug_output.h"
+ #include "main/errors.h"
++#include "main/nv_extensions.h"
+ #include "loader/loader.h"
+ #include "mesa_interface.h"
+ #include "loader_dri_helper.h"
+@@ -682,6 +686,13 @@ int driBindContext(struct dri_context *ctx,
      if (!ctx)
          return GL_FALSE;
  
@@ -1715,6 +1726,81 @@ index 584ab9a..bb9a231 100644
 +       read->nv_st = ctx->st;
 +
      return dri_make_current(ctx, draw, read);
+ }
+ 
+@@ -1054,25 +1065,53 @@ static int dri_vblank_mode(struct dri_screen *driScreen)
+    return vblank_mode;
+ }
+  
++static int
++nv_vsync_mode(void)
++{
++   static int mode = -1;
++
++   if (mode < 0) {
++      const char *e = nv_getenv_cached("MESA_NV_VSYNC");
++      mode = (e != NULL && *e != '\0' && strcmp(e, "0") != 0) ? atoi(e) : 0;
++   }
++
++   return mode;
++}
++
+ int dri_get_initial_swap_interval(struct dri_screen *driScreen)
+ {
+    int vblank_mode = dri_vblank_mode(driScreen);
+- 
++   int interval;
++
+    switch (vblank_mode) {
+    case DRI_CONF_VBLANK_NEVER:
+    case DRI_CONF_VBLANK_DEF_INTERVAL_0:
+-      return 0;
++      interval = 0;
++      break;
+    case DRI_CONF_VBLANK_DEF_INTERVAL_1:
+    case DRI_CONF_VBLANK_ALWAYS_SYNC:
+    default:
+-      return 1;
++      interval = 1;
++      break;
+    }
++
++   /* MESA_NV_VSYNC: force the swap interval for applications that explicitly
++    * turn vsync off.  DRI3 then allocates the normal three-back-buffer flip
++    * path instead of the four-buffer async path, which is where triple
++    * buffering comes from in this stack.  The standard vblank_mode remains
++    * the first decision; our knob only raises the floor.
++    */
++   if (nv_vsync_mode() > 0 && interval < 1)
++      interval = 1;
++
++   return interval;
+ }
+- 
++
+ bool dri_valid_swap_interval(struct dri_screen *driScreen, int interval)
+ {
+    int vblank_mode = dri_vblank_mode(driScreen);
+- 
++   int vsync = nv_vsync_mode();
++
+    switch (vblank_mode) {
+    case DRI_CONF_VBLANK_NEVER:
+       if (interval != 0)
+@@ -1085,7 +1124,14 @@ bool dri_valid_swap_interval(struct dri_screen *driScreen, int interval)
+    default:
+       break;
+    }
+- 
++
++   if (vsync > 0) {
++      if (vsync == 1 && interval <= 0)
++         return false;
++      if (vsync >= 2 && interval != 1)
++         return false;
++   }
++
+    return true;
  }
  
 diff --git a/src/gallium/frontends/dri/kopper.c b/src/gallium/frontends/dri/kopper.c
@@ -3389,7 +3475,7 @@ index 87702d1..e7e27c5 100644
    build_by_default : false,
  )
 diff --git a/src/mesa/main/arbprogram.c b/src/mesa/main/arbprogram.c
-index 2016b5d..eebdd13 100644
+index 2016b5d..872fb4f 100644
 --- a/src/mesa/main/arbprogram.c
 +++ b/src/mesa/main/arbprogram.c
 @@ -30,6 +30,11 @@
@@ -4272,7 +4358,7 @@ index 2016b5d..eebdd13 100644
        return GL_TRUE;
     }
     else if (target == GL_VERTEX_PROGRAM_ARB &&
-@@ -349,23 +1164,79 @@ get_env_param_pointer(struct gl_context *ctx, const char *func,
+@@ -349,23 +1164,81 @@ get_env_param_pointer(struct gl_context *ctx, const char *func,
           _mesa_error(ctx, GL_INVALID_VALUE, "%s(index)", func);
           return GL_FALSE;
        }
@@ -4308,8 +4394,10 @@ index 2016b5d..eebdd13 100644
 +   {
 +      char *nv_replaced =
 +         _mesa_nv_replace_arb_text(target, prog ? prog->Id : 0, string, len);
-+      if (nv_replaced != NULL)
++      if (nv_replaced != NULL) {
 +         string = nv_replaced;
++         len = (GLsizei) strlen(nv_replaced);
++      }
 +   }
 +
 +   /* nv-legacy (FEATURE): MESA_NV_FP_PATCH_SUB also replaces a whole ARB program
@@ -4353,7 +4441,7 @@ index 2016b5d..eebdd13 100644
     if (!ctx->Extensions.ARB_vertex_program
         && !ctx->Extensions.ARB_fragment_program) {
        _mesa_error(ctx, GL_INVALID_OPERATION, "glProgramStringARB()");
-@@ -403,12 +1274,429 @@ set_program_string(struct gl_program *prog, GLenum target, GLenum format, GLsize
+@@ -403,12 +1276,430 @@ set_program_string(struct gl_program *prog, GLenum target, GLenum format, GLsize
        string = replacement;
  #endif /* ENABLE_SHADER_CACHE */
  
@@ -4780,10 +4868,11 @@ index 2016b5d..eebdd13 100644
 +       * replacement; see main/nv_program.c.
 +       */
 +      _mesa_nv_note_fp_fence_program(prog, target, string, len);
++      _mesa_nv_note_zero_program_temps(prog, target, string, len);
     }
     else {
        _mesa_error(ctx, GL_INVALID_ENUM, "glProgramStringARB(target)");
-@@ -418,8 +1706,28 @@ set_program_string(struct gl_program *prog, GLenum target, GLenum format, GLsize
+@@ -418,8 +1709,28 @@ set_program_string(struct gl_program *prog, GLenum target, GLenum format, GLsize
        return;
     }
  
@@ -4812,7 +4901,7 @@ index 2016b5d..eebdd13 100644
     if (!failed) {
        /* finally, give the program to the driver for translation/checking */
        if (!st_program_string_notify(ctx, target, prog)) {
-@@ -452,30 +1760,10 @@ set_program_string(struct gl_program *prog, GLenum target, GLenum format, GLsize
+@@ -452,30 +1763,10 @@ set_program_string(struct gl_program *prog, GLenum target, GLenum format, GLsize
        fflush(stderr);
     }
  
@@ -4844,7 +4933,7 @@ index 2016b5d..eebdd13 100644
  }
  
  void GLAPIENTRY
-@@ -552,7 +1840,11 @@ _mesa_ProgramEnvParameter4fARB(GLenum target, GLuint index,
+@@ -552,7 +1843,11 @@ _mesa_ProgramEnvParameter4fARB(GLenum target, GLuint index,
  
     if (get_env_param_pointer(ctx, "glProgramEnvParameter",
  			     target, index, &param)) {
@@ -4856,7 +4945,7 @@ index 2016b5d..eebdd13 100644
     }
  }
  
-@@ -598,7 +1890,7 @@ _mesa_ProgramEnvParameters4fvEXT(GLenum target, GLuint index, GLsizei count,
+@@ -598,7 +1893,7 @@ _mesa_ProgramEnvParameters4fvEXT(GLenum target, GLuint index, GLsizei count,
           _mesa_error(ctx, GL_INVALID_VALUE, "glProgramEnvParameters4fv(index + count)");
           return;
        }
@@ -4865,7 +4954,7 @@ index 2016b5d..eebdd13 100644
     }
     else if (target == GL_VERTEX_PROGRAM_ARB
         && ctx->Extensions.ARB_vertex_program) {
-@@ -606,13 +1898,14 @@ _mesa_ProgramEnvParameters4fvEXT(GLenum target, GLuint index, GLsizei count,
+@@ -606,13 +1901,14 @@ _mesa_ProgramEnvParameters4fvEXT(GLenum target, GLuint index, GLsizei count,
           _mesa_error(ctx, GL_INVALID_VALUE, "glProgramEnvParameters4fv(index + count)");
           return;
        }
@@ -4881,7 +4970,7 @@ index 2016b5d..eebdd13 100644
     memcpy(dest, params, count * 4 * sizeof(GLfloat));
  }
  
-@@ -645,14 +1938,16 @@ _mesa_GetProgramEnvParameterfvARB(GLenum target, GLuint index,
+@@ -645,14 +1941,16 @@ _mesa_GetProgramEnvParameterfvARB(GLenum target, GLuint index,
     }
  }
  
@@ -4899,7 +4988,7 @@ index 2016b5d..eebdd13 100644
     if (!prog) {
        return;
     }
-@@ -663,6 +1958,9 @@ _mesa_ProgramLocalParameter4fARB(GLenum target, GLuint index,
+@@ -663,6 +1961,9 @@ _mesa_ProgramLocalParameter4fARB(GLenum target, GLuint index,
  			       prog, target, index, 1, &param)) {
        assert(index < MAX_PROGRAM_LOCAL_PARAMS);
        ASSIGN_4V(param, x, y, z, w);
@@ -4909,7 +4998,7 @@ index 2016b5d..eebdd13 100644
     }
  }
  
-@@ -725,8 +2023,9 @@ program_local_parameters4fv(struct gl_program* prog, GLuint index, GLsizei count
+@@ -725,8 +2026,9 @@ program_local_parameters4fv(struct gl_program* prog, GLuint index, GLsizei count
  
     if (get_local_param_pointer(ctx, caller,
                                 prog, _mesa_shader_stage_to_program(prog->info.stage),
@@ -4920,7 +5009,7 @@ index 2016b5d..eebdd13 100644
  }
  
  
-@@ -875,6 +2174,19 @@ _mesa_GetNamedProgramLocalParameterdvEXT(GLuint program, GLenum target, GLuint i
+@@ -875,6 +2177,19 @@ _mesa_GetNamedProgramLocalParameterdvEXT(GLuint program, GLenum target, GLuint i
  }
  
  
@@ -4940,7 +5029,7 @@ index 2016b5d..eebdd13 100644
  static void
  get_program_iv(struct gl_program *prog, GLenum target, GLenum pname,
                 GLint *params)
-@@ -893,6 +2205,8 @@ get_program_iv(struct gl_program *prog, GLenum target, GLenum pname,
+@@ -893,6 +2208,8 @@ get_program_iv(struct gl_program *prog, GLenum target, GLenum pname,
     assert(prog);
     assert(limits);
  
@@ -4949,7 +5038,7 @@ index 2016b5d..eebdd13 100644
     /* Queries supported for both vertex and fragment programs */
     switch (pname) {
        case GL_PROGRAM_LENGTH_ARB:
-@@ -911,7 +2225,7 @@ get_program_iv(struct gl_program *prog, GLenum target, GLenum pname,
+@@ -911,7 +2228,7 @@ get_program_iv(struct gl_program *prog, GLenum target, GLenum pname,
           return;
        case GL_MAX_PROGRAM_INSTRUCTIONS_ARB:
        case GL_MAX_PROGRAM_NATIVE_INSTRUCTIONS_ARB:
@@ -4958,7 +5047,7 @@ index 2016b5d..eebdd13 100644
           return;
        case GL_PROGRAM_TEMPORARIES_ARB:
        case GL_PROGRAM_NATIVE_TEMPORARIES_ARB:
-@@ -919,7 +2233,7 @@ get_program_iv(struct gl_program *prog, GLenum target, GLenum pname,
+@@ -919,7 +2236,7 @@ get_program_iv(struct gl_program *prog, GLenum target, GLenum pname,
           return;
        case GL_MAX_PROGRAM_TEMPORARIES_ARB:
        case GL_MAX_PROGRAM_NATIVE_TEMPORARIES_ARB:
@@ -4967,7 +5056,7 @@ index 2016b5d..eebdd13 100644
           return;
        case GL_PROGRAM_PARAMETERS_ARB:
        case GL_PROGRAM_NATIVE_PARAMETERS_ARB:
-@@ -927,7 +2241,7 @@ get_program_iv(struct gl_program *prog, GLenum target, GLenum pname,
+@@ -927,7 +2244,7 @@ get_program_iv(struct gl_program *prog, GLenum target, GLenum pname,
           return;
        case GL_MAX_PROGRAM_PARAMETERS_ARB:
        case GL_MAX_PROGRAM_NATIVE_PARAMETERS_ARB:
@@ -4976,7 +5065,7 @@ index 2016b5d..eebdd13 100644
           return;
        case GL_PROGRAM_ATTRIBS_ARB:
        case GL_PROGRAM_NATIVE_ATTRIBS_ARB:
-@@ -935,7 +2249,7 @@ get_program_iv(struct gl_program *prog, GLenum target, GLenum pname,
+@@ -935,7 +2252,7 @@ get_program_iv(struct gl_program *prog, GLenum target, GLenum pname,
           return;
        case GL_MAX_PROGRAM_ATTRIBS_ARB:
        case GL_MAX_PROGRAM_NATIVE_ATTRIBS_ARB:
@@ -4985,7 +5074,7 @@ index 2016b5d..eebdd13 100644
           return;
        case GL_PROGRAM_ADDRESS_REGISTERS_ARB:
        case GL_PROGRAM_NATIVE_ADDRESS_REGISTERS_ARB:
-@@ -946,10 +2260,10 @@ get_program_iv(struct gl_program *prog, GLenum target, GLenum pname,
+@@ -946,10 +2263,10 @@ get_program_iv(struct gl_program *prog, GLenum target, GLenum pname,
           *params = limits->MaxAddressRegs;
           return;
        case GL_MAX_PROGRAM_LOCAL_PARAMETERS_ARB:
@@ -4998,7 +5087,7 @@ index 2016b5d..eebdd13 100644
           return;
        case GL_PROGRAM_UNDER_NATIVE_LIMITS_ARB:
           /*
-@@ -993,15 +2307,15 @@ get_program_iv(struct gl_program *prog, GLenum target, GLenum pname,
+@@ -993,15 +2310,15 @@ get_program_iv(struct gl_program *prog, GLenum target, GLenum pname,
              return;
           case GL_MAX_PROGRAM_ALU_INSTRUCTIONS_ARB:
           case GL_MAX_PROGRAM_NATIVE_ALU_INSTRUCTIONS_ARB:
@@ -15996,10 +16085,10 @@ index 0000000..0c688c9
 +                                                uintptr_t drawable));
 diff --git a/src/mesa/main/nv_program.c b/src/mesa/main/nv_program.c
 new file mode 100644
-index 0000000..67bbedc
+index 0000000..ea5e774
 --- /dev/null
 +++ b/src/mesa/main/nv_program.c
-@@ -0,0 +1,2699 @@
+@@ -0,0 +1,2750 @@
 +/*
 + * The entry points of GL_NV_vertex_program (plus the NV_vertex_program2,
 + * NV_vertex_program2_option and NV_vertex_program3 add-ons) and of
@@ -16951,6 +17040,57 @@ index 0000000..67bbedc
 +         needle[ll] = 0;
 +         if (nv_program_text_has_needle(text, text_len, needle)) {
 +            prog->nv_fence_after_draw = true;
++            return;
++         }
++      }
++
++      p = bar ? bar + 1 : NULL;
++   }
++}
++
++/* nv-legacy (FEATURE): MESA_NV_FP_ZERO_PROGRAMS=<needle>[|<needle...>]
++ * marks a fragment program whose undefined temporary/address/condition-code
++ * registers should start at zero.  The 9800 reference probe measures that this
++ * is the value the legacy NVIDIA driver leaves there.  The needle is a stable
++ * comment already present in the program source; the program text is not
++ * changed.
++ */
++void
++_mesa_nv_note_zero_program_temps(struct gl_program *prog, GLenum target,
++                                 const void *text, GLsizei len)
++{
++   const char *env;
++   const char *p;
++   size_t text_len;
++
++   if (prog == NULL || text == NULL ||
++       target != GL_FRAGMENT_PROGRAM_ARB ||
++       prog->info.stage != MESA_SHADER_FRAGMENT) {
++      return;
++   }
++
++   prog->nv_zero_program_temps = false;
++
++   env = nv_getenv_cached("MESA_NV_FP_ZERO_PROGRAMS");
++   if (env == NULL || *env == 0 || strcmp(env, "off") == 0 ||
++       strcmp(env, "0") == 0 || strcmp(env, "none") == 0) {
++      return;
++   }
++
++   text_len = (len < 0) ? strlen((const char *) text) : (size_t) len;
++   if (text_len == 0)
++      return;
++
++   for (p = env; p != NULL && *p != 0; ) {
++      const char *bar = strchr(p, '|');
++      size_t ll = bar ? (size_t) (bar - p) : strlen(p);
++      char needle[256];
++
++      if (ll > 0 && ll < sizeof(needle)) {
++         memcpy(needle, p, ll);
++         needle[ll] = 0;
++         if (nv_program_text_has_needle(text, text_len, needle)) {
++            prog->nv_zero_program_temps = true;
 +            return;
 +         }
 +      }
@@ -18701,10 +18841,10 @@ index 0000000..67bbedc
 +}
 diff --git a/src/mesa/main/nv_program.h b/src/mesa/main/nv_program.h
 new file mode 100644
-index 0000000..192c726
+index 0000000..af0f5ae
 --- /dev/null
 +++ b/src/mesa/main/nv_program.h
-@@ -0,0 +1,98 @@
+@@ -0,0 +1,105 @@
 +/*
 + * Entry points of the legacy NVIDIA program extensions GL_NV_vertex_program
 + * (and its VP2 add-ons) and GL_NV_fragment_program, implemented in the Mesa
@@ -18778,6 +18918,13 @@ index 0000000..192c726
 +extern void
 +_mesa_nv_note_fp_fence_program(struct gl_program *prog, GLenum target,
 +                               const void *text, GLsizei len);
++
++/* nv-legacy (FEATURE): mark a fragment program whose undefined temporaries
++ * should start at the NVIDIA reference value, based on MESA_NV_FP_ZERO_PROGRAMS.
++ * See main/nv_program.c. */
++extern void
++_mesa_nv_note_zero_program_temps(struct gl_program *prog, GLenum target,
++                                 const void *text, GLsizei len);
 +
 +extern void
 +_mesa_nv_note_global_env4f(GLenum target, GLuint program_id, GLuint index,
@@ -21158,7 +21305,7 @@ index b1e2696..46b4988 100644
     struct gl_scissor_rect *p = (struct gl_scissor_rect *) v;
     GET_CURRENT_CONTEXT(ctx);
 diff --git a/src/mesa/main/shader_types.h b/src/mesa/main/shader_types.h
-index f9ef57f..3b8911e 100644
+index f9ef57f..e592ef4 100644
 --- a/src/mesa/main/shader_types.h
 +++ b/src/mesa/main/shader_types.h
 @@ -366,6 +366,12 @@ struct gl_shader_program_data
@@ -21174,7 +21321,7 @@ index f9ef57f..3b8911e 100644
     /* Mask of stages this program was linked against */
     unsigned linked_stages;
  
-@@ -511,6 +517,35 @@ struct gl_program
+@@ -511,6 +517,43 @@ struct gl_program
     /** Determine whether ::sh or ::arb (below) is valid. */
     bool is_arb_asm;
  
@@ -21196,6 +21343,14 @@ index f9ef57f..3b8911e 100644
 +       */
 +   bool nv_fence_after_draw;
 +
++   /* nv-legacy (FEATURE): the 9800 reference probe shows that NVIDIA leaves
++    * undefined ARBfp temporaries as zero.  Some legacy programs read those
++    * values when a LOOP is skipped.  When this flag is set, the lowering starts
++    * the program's temporary/address/condition registers at zero, without
++    * changing the program text supplied by the application.
++    */
++   bool nv_zero_program_temps;
++
 +   /* nv-legacy (FEATURE): scalar sampler fetches can be replaced by a CPU
 +    * sampler helper.  The program source then reads a scalar from a free
 +    * generic vertex attribute instead of a legacy texture sample.  These
@@ -21210,7 +21365,7 @@ index f9ef57f..3b8911e 100644
     /** A bitfield indicating which vertex shader inputs consume two slots
      *
      * This is used for mapping from single-slot input locations in the GL API
-@@ -540,9 +575,30 @@ struct gl_program
+@@ -540,9 +583,30 @@ struct gl_program
     /** Named parameters, constants, etc. from program text */
     struct gl_program_parameter_list *Parameters;
  
@@ -21241,7 +21396,7 @@ index f9ef57f..3b8911e 100644
     struct pipe_shader_state state;
     struct ati_fragment_shader *ati_fs;
     st_state_bitset affected_states; /**< ST_NEW_* flags to mark dirty when binding */
-@@ -667,6 +723,12 @@ struct gl_program
+@@ -667,6 +731,12 @@ struct gl_program
  
           /** Used by ARB_fp programs, enum gl_fog_mode */
           unsigned Fog;
@@ -29384,7 +29539,7 @@ index 3a3c83d..2552ac8 100644
     }
     case STATE_VERTEX_PROGRAM_LOCAL: {
 diff --git a/src/mesa/program/prog_to_nir.c b/src/mesa/program/prog_to_nir.c
-index c2b0b34..ce7ba11 100644
+index c2b0b34..9164e90 100644
 --- a/src/mesa/program/prog_to_nir.c
 +++ b/src/mesa/program/prog_to_nir.c
 @@ -23,11 +23,16 @@
@@ -30078,7 +30233,7 @@ index c2b0b34..ce7ba11 100644
        nir_store_output(b, src, nir_imm_int(b, 0),
                         .io_semantics.location = slot);
     }
-@@ -793,18 +1295,196 @@ setup_registers_and_variables(struct ptn_compile *c)
+@@ -793,18 +1295,215 @@ setup_registers_and_variables(struct ptn_compile *c)
        }
     }
  
@@ -30133,6 +30288,25 @@ index c2b0b34..ce7ba11 100644
 +         c->cc_reg = nir_decl_reg(b, 4, 32, 0);
 +         break;
 +      }
++   }
++
++   /* nv-legacy (FEATURE): the 9800 reference measured undefined temporaries and
++    * the condition-code register as zero/EQ at program start.  Mesa's normal
++    * lowering leaves them undefined, which the AMD compiler may fill with
++    * garbage on some architectures.  This program-specific rule reproduces the
++    * measured legacy initial state without changing the program text.
++    */
++   if (c->prog->nv_zero_program_temps) {
++      nir_def *zero = nir_imm_vec4(b, 0.0f, 0.0f, 0.0f, 0.0f);
++
++      for (unsigned i = 0; i < c->num_temp_regs; i++)
++         nir_store_reg(b, zero, c->temp_regs[i]);
++
++      for (unsigned i = 0; i < num_addr_regs; i++)
++         nir_store_reg(b, zero, c->addr_reg[i]);
++
++      if (c->cc_reg != NULL)
++         nir_store_reg(b, zero, c->cc_reg);
 +   }
 +}
 +
@@ -30282,7 +30456,7 @@ index c2b0b34..ce7ba11 100644
  }
  
  struct nir_shader *
-@@ -837,18 +1517,43 @@ prog_to_nir(const struct gl_context *ctx, const struct gl_program *prog)
+@@ -837,21 +1536,47 @@ prog_to_nir(const struct gl_context *ctx, const struct gl_program *prog)
        c->parameters =
           nir_variable_create(s, nir_var_uniform, type,
                               prog->Parameters->Parameters[0].Name);
@@ -30332,6 +30506,10 @@ index c2b0b34..ce7ba11 100644
  
     ptn_add_output_stores(c);
  
++
+    s->info.name = ralloc_asprintf(s, "ARB%d", prog->Id);
+    s->info.num_textures = util_last_bit(prog->SamplersUsed);
+    s->info.num_ubos = 0;
 diff --git a/src/mesa/program/program.c b/src/mesa/program/program.c
 index 78cdb79..4a60a26 100644
 --- a/src/mesa/program/program.c
