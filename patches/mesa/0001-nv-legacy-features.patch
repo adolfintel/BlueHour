@@ -1976,7 +1976,7 @@ index 1c3a9db..52ff494 100644
  CreateDRIDrawable(Display *dpy, struct glx_config *config,
          XID drawable, XID glxdrawable, int type,
 diff --git a/src/glx/glxcmds.c b/src/glx/glxcmds.c
-index e5264dd..d19c498 100644
+index e5264dd..a0c596d 100644
 --- a/src/glx/glxcmds.c
 +++ b/src/glx/glxcmds.c
 @@ -33,6 +33,7 @@
@@ -1987,7 +1987,7 @@ index e5264dd..d19c498 100644
  
  #if defined(GLX_DIRECT_RENDERING)
  
-@@ -651,11 +652,106 @@ glXIsDirect(Display * dpy, GLXContext gc_user)
+@@ -651,11 +652,107 @@ glXIsDirect(Display * dpy, GLXContext gc_user)
     return gc ? gc->isDirect : False;
  }
  
@@ -2001,6 +2001,7 @@ index e5264dd..d19c498 100644
 + *   MESA_NV_SHOT_EVERY=<n>: one frame every n (default 100)
 + *   MESA_NV_SHOT_MAX=<k>: how many frames at most (default 6)
 + *   MESA_NV_SHOT_SKIP=<n>: how many frames to skip at the start (default 30)
++ *   MESA_NV_SHOT_MIN_DIM=<px>: ignore swaps whose drawable is smaller than this
 + * ------------------------------------------------------------------ */
 +#define NV_SHOT_BACK        0x0405   /* GL_BACK */
 +#define NV_SHOT_FRONT       0x0403   /* GL_FRONT */
@@ -2094,7 +2095,7 @@ index e5264dd..d19c498 100644
     gc->vtable->swap_buffers(dpy, drawable);
  }
  
-@@ -1836,7 +1932,7 @@ glXGetSyncValuesOML(Display *dpy, GLXDrawable drawable,
+@@ -1836,7 +1933,7 @@ glXGetSyncValuesOML(Display *dpy, GLXDrawable drawable,
  #if defined(GLX_DIRECT_RENDERING) && !defined(GLX_USE_APPLEGL)
  GLboolean
  __glxGetMscRate(struct glx_screen *psc,
@@ -2103,7 +2104,7 @@ index e5264dd..d19c498 100644
  {
  #if !defined(GLX_USE_WINDOWSGL)
     XF86VidModeModeLine mode_line;
-@@ -1858,7 +1954,7 @@ __glxGetMscRate(struct glx_screen *psc,
+@@ -1858,7 +1955,7 @@ __glxGetMscRate(struct glx_screen *psc,
  
        /* The OML_sync_control spec requires that if the refresh rate is a
         * whole number, that the returned numerator be equal to the refresh
@@ -2112,7 +2113,7 @@ index e5264dd..d19c498 100644
         */
  
        if (n % d == 0) {
-@@ -1881,7 +1977,7 @@ __glxGetMscRate(struct glx_screen *psc,
+@@ -1881,7 +1978,7 @@ __glxGetMscRate(struct glx_screen *psc,
        }
  
        *numerator = n;
@@ -2121,7 +2122,7 @@ index e5264dd..d19c498 100644
  
        return True;
     }
-@@ -1897,7 +1993,7 @@ __glxGetMscRate(struct glx_screen *psc,
+@@ -1897,7 +1994,7 @@ __glxGetMscRate(struct glx_screen *psc,
   * \param dpy          Display whose refresh rate is to be determined.
   * \param drawable     Drawable whose refresh rate is to be determined.
   * \param numerator    Numerator of the refresh rate.
@@ -2130,7 +2131,7 @@ index e5264dd..d19c498 100644
   * \return  If the refresh rate for the specified display and drawable could
   *          be calculated, True is returned.  Otherwise False is returned.
   *
-@@ -1909,7 +2005,7 @@ __glxGetMscRate(struct glx_screen *psc,
+@@ -1909,7 +2006,7 @@ __glxGetMscRate(struct glx_screen *psc,
  
  Bool
  glXGetMscRateOML(Display * dpy, GLXDrawable drawable,
@@ -2139,7 +2140,7 @@ index e5264dd..d19c498 100644
  {
  #if defined(GLX_DIRECT_RENDERING) && !defined(GLX_USE_APPLEGL) && !defined(GLX_USE_WINDOWSGL)
     __GLXDRIdrawable *draw = GetGLXDRIDrawable(dpy, drawable);
-@@ -1917,12 +2013,12 @@ glXGetMscRateOML(Display * dpy, GLXDrawable drawable,
+@@ -1917,12 +2014,12 @@ glXGetMscRateOML(Display * dpy, GLXDrawable drawable,
     if (draw == NULL)
        return False;
  
@@ -2154,7 +2155,7 @@ index e5264dd..d19c498 100644
  #endif
     return False;
  }
-@@ -2333,6 +2429,10 @@ static const struct name_address_pair GLX_functions[] = {
+@@ -2333,6 +2430,10 @@ static const struct name_address_pair GLX_functions[] = {
     /*** GLX_ARB_create_context and GLX_ARB_create_context_profile ***/
     GLX_FUNCTION(glXCreateContextAttribsARB),
  
@@ -23453,7 +23454,7 @@ index e3d6931..867c407 100644
  
  
 diff --git a/src/mesa/main/texparam.c b/src/mesa/main/texparam.c
-index f87fd5e..9c0b929 100644
+index f87fd5e..fcf313b 100644
 --- a/src/mesa/main/texparam.c
 +++ b/src/mesa/main/texparam.c
 @@ -30,6 +30,7 @@
@@ -23732,7 +23733,7 @@ index f87fd5e..9c0b929 100644
     switch (pname) {
     case GL_TEXTURE_MIN_FILTER:
     case GL_TEXTURE_MAG_FILTER:
-@@ -1121,6 +1299,157 @@ _mesa_texture_parameteri(struct gl_context *ctx,
+@@ -1121,6 +1299,169 @@ _mesa_texture_parameteri(struct gl_context *ctx,
                           GLenum pname, GLint param, bool dsa)
  {
     GLboolean need_update;
@@ -23798,13 +23799,18 @@ index f87fd5e..9c0b929 100644
 +             * waste; one single initialisation, and the knob is picked before starting the program as
 +             * usual. */
 +      static int nv_ov_init = 0;
-+      static const char *nv_ml, *nv_wr, *nv_tfs, *nv_tft;
++      static const char *nv_ml, *nv_wr, *nv_tfs, *nv_tft, *nv_tgt;
 +      if (!nv_ov_init) {
 +         nv_ov_init = 1;
 +         nv_ml = nv_getenv_cached("MESA_NV_FORCE_MAXLVL");
 +         nv_wr = nv_getenv_cached("MESA_NV_FORCE_TWRAP");
 +         nv_tfs = nv_getenv_cached("MESA_NV_FORCE_TFILTER_SET");
 +         nv_tft = nv_getenv_cached("MESA_NV_FORCE_TFILTER_TEX");
++         /* MESA_NV_FORCE_TFILTER_TARGET=2d|3d|cube|all restricts the filter
++          * override to a texture target. Without it the old 2D-only filter
++          * semantics are kept, because many callers use the size filter alone.
++          */
++         nv_tgt = nv_getenv_cached("MESA_NV_FORCE_TFILTER_TARGET");
 +      }
 +      const char *ml = nv_ml;
 +      const char *wr = nv_wr;
@@ -23813,6 +23819,7 @@ index f87fd5e..9c0b929 100644
 +      if ((ml != NULL && *ml) || (wr != NULL && *wr) || (tfs != NULL && *tfs)) {
 +         const struct gl_texture_image *bi = texObj->Image[0][0];
 +         bool dimok = true;
++         bool targetok = true;
 +         const char *d = nv_getenv_cached("MESA_NV_FORCE_TFILTER_DIM");
 +         if (d != NULL && *d) {
 +            const char *x = strchr(d, 'x');
@@ -23824,6 +23831,19 @@ index f87fd5e..9c0b929 100644
 +            }
 +         }
 +         bool texok = true;
++         if (nv_tgt != NULL && *nv_tgt) {
++            targetok = false;
++            if (strstr(nv_tgt, "all") != NULL)
++               targetok = true;
++            else if (strstr(nv_tgt, "3d") != NULL && texObj->Target == GL_TEXTURE_3D)
++               targetok = true;
++            else if (strstr(nv_tgt, "2d") != NULL && texObj->Target == GL_TEXTURE_2D)
++               targetok = true;
++            else if (strstr(nv_tgt, "cube") != NULL && texObj->Target == GL_TEXTURE_CUBE_MAP)
++               targetok = true;
++         } else if (tfs != NULL && *tfs) {
++            targetok = (texObj->Target == GL_TEXTURE_2D);
++         }
 +         if (tft != NULL && *tft) {
 +            const char *q = tft;
 +            texok = false;
@@ -23836,8 +23856,7 @@ index f87fd5e..9c0b929 100644
 +                  q++;
 +            }
 +         }
-+         if (dimok && texok) {
-+            static int nv_ov_log;
++         if (dimok && targetok && texok) {
 +            GLint new_val = param;
 +            bool applied = false;
 +            switch (pname) {
@@ -23875,12 +23894,6 @@ index f87fd5e..9c0b929 100644
 +               break;
 +            }
 +            if (applied && new_val != param) {
-+               if (nv_ov_log < 40) {
-+                  nv_ov_log++;
-+                  fprintf(stderr, "MESA-NV TPSET: tex=%u pname=#x%x app=%d -> %d (%dx%d)\n",
-+                          texObj->Name, (unsigned) pname, (int) param, (int) new_val,
-+                          bi ? (int) bi->Width : 0, bi ? (int) bi->Height : 0);
-+               }
 +               param = new_val;
 +            }
 +         }
@@ -23890,7 +23903,7 @@ index f87fd5e..9c0b929 100644
     switch (pname) {
     case GL_TEXTURE_MIN_LOD:
     case GL_TEXTURE_MAX_LOD:
-@@ -1166,6 +1495,9 @@ _mesa_texture_parameteriv(struct gl_context *ctx,
+@@ -1166,6 +1507,9 @@ _mesa_texture_parameteriv(struct gl_context *ctx,
  {
     GLboolean need_update;
  
@@ -23900,7 +23913,7 @@ index f87fd5e..9c0b929 100644
     switch (pname) {
     case GL_TEXTURE_BORDER_COLOR:
        {
-@@ -1321,6 +1653,28 @@ _mesa_TexParameteriv(GLenum target, GLenum pname, const GLint *params)
+@@ -1321,6 +1665,28 @@ _mesa_TexParameteriv(GLenum target, GLenum pname, const GLint *params)
     if (!texObj)
        return;
  
@@ -23929,7 +23942,7 @@ index f87fd5e..9c0b929 100644
     _mesa_texture_parameteriv(ctx, texObj, pname, params, false);
  }
  
-@@ -2446,6 +2800,17 @@ get_tex_parameterfv(struct gl_context *ctx,
+@@ -2446,6 +2812,17 @@ get_tex_parameterfv(struct gl_context *ctx,
              goto invalid_pname;
           *params = (GLfloat) obj->Sampler.Attrib.CompareFunc;
           break;
@@ -23947,7 +23960,7 @@ index f87fd5e..9c0b929 100644
        case GL_DEPTH_TEXTURE_MODE_ARB:
           /* GL_DEPTH_TEXTURE_MODE_ARB is removed in core-profile and it has
            * never existed in OpenGL ES.
-@@ -2736,6 +3101,17 @@ get_tex_parameteriv(struct gl_context *ctx,
+@@ -2736,6 +3113,17 @@ get_tex_parameteriv(struct gl_context *ctx,
              goto invalid_pname;
           *params = (GLint) obj->Sampler.Attrib.CompareFunc;
           break;
@@ -23965,7 +23978,7 @@ index f87fd5e..9c0b929 100644
        case GL_DEPTH_TEXTURE_MODE_ARB:
           if (!_mesa_is_desktop_gl_compat(ctx))
              goto invalid_pname;
-@@ -2959,6 +3335,23 @@ _mesa_GetTexParameteriv(GLenum target, GLenum pname, GLint *params)
+@@ -2959,6 +3347,23 @@ _mesa_GetTexParameteriv(GLenum target, GLenum pname, GLint *params)
     if (!obj)
        return;
  

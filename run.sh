@@ -125,6 +125,16 @@ apply_common_exports() {
     # The NV->ARB RCP/RSQ finite clamp is Squid-specific. Luna regresses with it,
     # and Tidepool has been verified acceptable without it.
     export MESA_NV_RCP_CLAMP=${MESA_NV_RCP_CLAMP:-0}
+    # DRI3 forced vsync. Users without VRR reported demos whose own WGL swap
+    # control turns vsync off, while VRR made the problem invisible. Value 2
+    # forces interval 1 in our Mesa DRI3 path and selects the normal three-back
+    # buffer flip path. FPS measurement wrappers must override this to 0 with
+    # NV_NO_VSYNC=1 or MESA_NV_VSYNC=0.
+    export MESA_NV_VSYNC=${MESA_NV_VSYNC:-2}
+    if [ -n "${NV_NO_VSYNC:-}" ] && [ "${NV_NO_VSYNC:-}" != "0" ]; then
+        export MESA_NV_VSYNC=0
+        export vblank_mode=0
+    fi
     export MESA_MAXFPS=${MESA_MAXFPS:-60}
     export MESA_NV_IMM_SWZ=${MESA_NV_IMM_SWZ:-1}
     export MESA_NV_ARRAY_ONCE=${MESA_NV_ARRAY_ONCE:-0}
