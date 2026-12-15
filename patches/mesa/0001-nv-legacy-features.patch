@@ -8057,10 +8057,10 @@ index 5822d53..587ccc1 100644
     struct gl_perf_monitor_state PerfMonitor;
 diff --git a/src/mesa/main/nv_combiners.c b/src/mesa/main/nv_combiners.c
 new file mode 100644
-index 0000000..e307043
+index 0000000..04831b1
 --- /dev/null
 +++ b/src/mesa/main/nv_combiners.c
-@@ -0,0 +1,3254 @@
+@@ -0,0 +1,3281 @@
 +/*
 + * GL_NV_register_combiners: implementation by generating a fragment program.
 + *
@@ -8390,33 +8390,58 @@ index 0000000..e307043
 +       * what identifies them reliably is the state reference itself.  Read the
 +       * state token first, and keep the old string form as a fallback.
 +       */
++      unsigned count = 1;
++
 +      if (par->Type == PROGRAM_STATE_VAR) {
 +         const gl_state_index16 *st = par->StateIndexes;
 +
 +         if (st && (st[0] == STATE_FRAGMENT_PROGRAM_ENV ||
-+                    st[0] == STATE_VERTEX_PROGRAM_ENV)) {
++                    st[0] == STATE_VERTEX_PROGRAM_ENV ||
++                    st[0] == STATE_FRAGMENT_PROGRAM_ENV_ARRAY ||
++                    st[0] == STATE_VERTEX_PROGRAM_ENV_ARRAY)) {
 +            idx = st[1];
-+            if (idx != st[2] ||
-+                idx < NV_COMB_ENV_BASE ||
-+                idx >= NV_COMB_ENV_BASE + NV_COMB_MAX_PARAMS)
++            count = st[0] == STATE_FRAGMENT_PROGRAM_ENV ||
++                    st[0] == STATE_VERTEX_PROGRAM_ENV ? 1 : st[2];
++            if (idx < NV_COMB_ENV_BASE ||
++                idx + count > NV_COMB_ENV_BASE + NV_COMB_MAX_PARAMS)
 +               continue;
 +            slot = idx - NV_COMB_ENV_BASE;
 +            env_bind = true;
-+         } else if (st[0] == STATE_FRAGMENT_PROGRAM_LOCAL ||
-+                    st[0] == STATE_VERTEX_PROGRAM_LOCAL) {
++         } else if (st && (st[0] == STATE_FRAGMENT_PROGRAM_LOCAL ||
++                    st[0] == STATE_VERTEX_PROGRAM_LOCAL ||
++                    st[0] == STATE_FRAGMENT_PROGRAM_LOCAL_ARRAY ||
++                    st[0] == STATE_VERTEX_PROGRAM_LOCAL_ARRAY)) {
 +            idx = st[1];
-+            if (idx != st[2] || idx >= NV_COMB_MAX_PARAMS)
++            count = st[0] == STATE_FRAGMENT_PROGRAM_LOCAL ||
++                    st[0] == STATE_VERTEX_PROGRAM_LOCAL ? 1 : st[2];
++            if (idx + count > NV_COMB_MAX_PARAMS)
 +               continue;
 +            slot = idx;
 +         } else {
 +            continue;
 +         }
 +      } else if (par->Name) {
-+         if (sscanf(par->Name, "state.env[%u]", &idx) == 1) {
++         unsigned last = 0;
++
++         if (sscanf(par->Name, "state.env.range[%u..%u]", &idx, &last) == 2) {
++            if (idx < NV_COMB_ENV_BASE ||
++                last < idx ||
++                last + 1 > NV_COMB_ENV_BASE + NV_COMB_MAX_PARAMS)
++               continue;
++            count = last + 1 - idx;
++            slot = idx - NV_COMB_ENV_BASE;
++            env_bind = true;
++         } else if (sscanf(par->Name, "state.env[%u]", &idx) == 1) {
 +            if (idx < NV_COMB_ENV_BASE || idx >= NV_COMB_ENV_BASE + NV_COMB_MAX_PARAMS)
 +               continue;
 +            slot = idx - NV_COMB_ENV_BASE;
 +            env_bind = true;
++         } else if (sscanf(par->Name, "state.local.range[%u..%u]", &idx, &last) == 2 ||
++                    sscanf(par->Name, "program.local.range[%u..%u]", &idx, &last) == 2) {
++            if (last + 1 > NV_COMB_MAX_PARAMS)
++               continue;
++            count = last + 1 - idx;
++            slot = idx;
 +         } else if (sscanf(par->Name, "state.local[%u]", &idx) == 1 ||
 +                    sscanf(par->Name, "program.local[%u]", &idx) == 1) {
 +            if (idx >= NV_COMB_MAX_PARAMS)
@@ -8429,28 +8454,36 @@ index 0000000..e307043
 +         continue;
 +      }
 +
-+      const GLfloat *v = comb_param_value(ctx, c, stages, slot);
-+      gl_constant_value *dst =
-+         plist->ParameterValues + par->ValueOffset;
-+      GLfloat *env = env_bind && idx >= NV_COMB_ENV_BASE &&
-+                     idx < NV_COMB_ENV_BASE + NV_COMB_MAX_PARAMS
-+                     ? ctx->FragmentProgram.Parameters[idx] : NULL;
-+      bool this_changed = false;
++      if (par->ValueOffset + count * 4 > plist->NumParameterValues)
++         continue;
 +
-+      for (int i = 0; i < 4; i++) {
-+         if (dst[i].f != v[i] || (env && env[i] != v[i])) {
-+            this_changed = true;
-+            break;
-+         }
-+      }
++      for (unsigned k = 0; k < count; k++) {
++         const unsigned cur_slot = slot + k;
++         const unsigned cur_idx = idx + k;
++         const GLfloat *v = comb_param_value(ctx, c, stages, cur_slot);
++         gl_constant_value *dst =
++            plist->ParameterValues + par->ValueOffset + k * 4;
++         GLfloat *env = env_bind &&
++                        cur_idx >= NV_COMB_ENV_BASE &&
++                        cur_idx < NV_COMB_ENV_BASE + NV_COMB_MAX_PARAMS
++                        ? ctx->FragmentProgram.Parameters[cur_idx] : NULL;
++         bool this_changed = false;
 +
-+      if (this_changed) {
 +         for (int i = 0; i < 4; i++) {
-+            dst[i].f = v[i];
-+            if (env)
-+               env[i] = v[i];
++            if (dst[i].f != v[i] || (env && env[i] != v[i])) {
++               this_changed = true;
++               break;
++            }
 +         }
-+         changed = true;
++
++         if (this_changed) {
++            for (int i = 0; i < 4; i++) {
++               dst[i].f = v[i];
++               if (env)
++                  env[i] = v[i];
++            }
++            changed = true;
++         }
 +      }
 +   }
 +
@@ -11238,12 +11271,6 @@ index 0000000..e307043
 +_mesa_nv_combiner_stage_parameter(struct gl_context *ctx, GLenum stage,
 +                                  GLenum pname, const GLfloat *params)
 +{
-+   char tb[200];
-+
-+   snprintf(tb, sizeof(tb), "stage=%#x pname=%#x p=(%g %g %g %g)", stage, pname,
-+            (double) params[0], (double) params[1], (double) params[2],
-+            (double) params[3]);
-+
 +   struct gl_nv_combiner *c = &ctx->NV.Combiner;
 +   int s = (int) (stage - GL_COMBINER0_NV);
 +
@@ -16086,10 +16113,10 @@ index 0000000..0c688c9
 +                                                uintptr_t drawable));
 diff --git a/src/mesa/main/nv_program.c b/src/mesa/main/nv_program.c
 new file mode 100644
-index 0000000..ea5e774
+index 0000000..940e551
 --- /dev/null
 +++ b/src/mesa/main/nv_program.c
-@@ -0,0 +1,2750 @@
+@@ -0,0 +1,2757 @@
 +/*
 + * The entry points of GL_NV_vertex_program (plus the NV_vertex_program2,
 + * NV_vertex_program2_option and NV_vertex_program3 add-ons) and of
@@ -16595,6 +16622,13 @@ index 0000000..ea5e774
 +         ctx->FragmentProgram.Enabled = true;
 +      else
 +         ctx->VertexProgram.Enabled = true;
++      /* The ARB bind above may have run while GL_NV_vertex_program had not yet
++       * turned the program on, or may have returned early because the same
++       * program id was already current.  Updating the processing mode here keeps
++       * the NV "bound program is active" rule consistent with the mode that
++       * update_program() expects. */
++      _mesa_update_vertex_processing_mode(ctx);
++      _mesa_update_valid_to_render_state(ctx);
 +      FLUSH_VERTICES(ctx, _NEW_PROGRAM, 0);
 +   }
 +}
@@ -24929,10 +24963,10 @@ index 1d0b970..dc29377 100644
     }
 diff --git a/src/mesa/program/nv_to_arb.c b/src/mesa/program/nv_to_arb.c
 new file mode 100644
-index 0000000..501cc87
+index 0000000..1ae74a3
 --- /dev/null
 +++ b/src/mesa/program/nv_to_arb.c
-@@ -0,0 +1,4191 @@
+@@ -0,0 +1,4304 @@
 +
 +/*
 + * Translation of NVIDIA NV_vertex_program / NV_fragment_program assembly
@@ -25329,6 +25363,7 @@ index 0000000..501cc87
 +   int ninsts, cap_insts;
 +
 +   int max_r, max_h;        /* highest R/H temporary seen          */
++   uint64_t scalar_temps;    /* NV temporaries whose value is scalar (lane x broadcast) */
 +   int max_c;               /* highest absolute c[] index seen     */
 +   int max_rel_off;         /* highest c[A0.x + N] offset seen     */
 +   int max_ar;              /* highest A<n> address register seen  */
@@ -27515,6 +27550,108 @@ index 0000000..501cc87
 +   }
 +}
 +
++/* NV assembly distinguishes vector values from scalar values.  A temporary that
++ * has been produced by a scalar operation (RCP, or an arithmetic operation whose
++ * operands are all scalar) is scalar: using its name without a component
++ * selector broadcasts lane x over the whole vector, even when a later masked
++ * write touched only one component.  Twister's vortex program is the measured
++ * case: the last MUL of the scale chain writes R2.x, and the following
++ * "MUL R3, v[OPOS], R2" must read R2.x, not the stale R2.yzw left by the mask.
++ * Without that, the particle offset multiplies x,y,z,w by different values and
++ * the funnel degenerates into a full-height sheet.
++ *
++ * The translator keeps the old behaviour unless MESA_NV_VP_SCALAR_TEMP is set,
++ * so existing validated programs are untouched.
++ */
++static int
++nv_vp_scalar_temp(void)
++{
++   static int cached = -1;
++
++   if (cached < 0) {
++      const char *e = nv_getenv_cached("MESA_NV_VP_SCALAR_TEMP");
++
++      cached = (e != NULL && *e != 0 && strcmp(e, "0") != 0) ? 1 : 0;
++   }
++   return cached;
++}
++
++static bool
++nv_operand_is_scalar_source(const struct translate_state *ts,
++                            const struct nv_operand *op)
++{
++   if (op->swz_len == 1)
++      return true;
++
++   if (op->kind == OP_TEMP && op->swz_len == 0 &&
++       op->index < NV_FP_TEMPS_BASE &&
++       (ts->scalar_temps & (1ULL << op->index)))
++      return true;
++
++   return false;
++}
++
++static bool
++nv_operand_is_vector_source(const struct translate_state *ts,
++                            const struct nv_operand *op)
++{
++   return !nv_operand_is_scalar_source(ts, op);
++}
++
++static void
++nv_note_scalar_temp(struct translate_state *ts, const struct nv_inst *inst)
++{
++   const struct nv_operand *dst = &inst->dst;
++   bool scalar_result;
++
++   if (dst->kind != OP_TEMP || dst->index >= NV_FP_TEMPS_BASE ||
++       dst->index >= 64u)
++      return;
++
++   /* A write to selected components only does not change the scalar/vector
++    * nature of the register; the value that was already there remains valid for
++    * the untouched lanes, and the next full read of a scalar register still
++    * broadcasts lane x.
++    */
++   if (dst->swz_len != 0 && dst->swz_len != 4)
++      return;
++
++   scalar_result = (inst->op->flags & NVOP_SCALAR) ? true : false;
++
++   if (!scalar_result && inst->nsrc > 0) {
++      bool any_vector = false;
++
++      for (int i = 0; i < inst->nsrc; i++) {
++         if (nv_operand_is_vector_source(ts, &inst->src[i])) {
++            any_vector = true;
++            break;
++         }
++      }
++
++      scalar_result = !any_vector;
++   }
++
++   if (scalar_result)
++      ts->scalar_temps |= 1ULL << dst->index;
++   else
++      ts->scalar_temps &= ~(1ULL << dst->index);
++}
++
++static void
++nv_scalarize_temp_sources(struct translate_state *ts, struct nv_inst *inst)
++{
++   for (int i = 0; i < inst->nsrc; i++) {
++      struct nv_operand *src = &inst->src[i];
++
++      if (src->kind == OP_TEMP && src->swz_len == 0 &&
++          src->index < NV_FP_TEMPS_BASE &&
++          (ts->scalar_temps & (1ULL << src->index))) {
++         src->swz[0] = 'x';
++         src->swz_len = 1;
++      }
++   }
++}
++
 +static int
 +nv_rcp_clamp(void)
 +{
@@ -28251,6 +28388,16 @@ index 0000000..501cc87
 +
 +   materialize_rels(ts, b, &rel);
 +   sgt_as_slt(&rel);
++
++   if (nv_vp_scalar_temp() && rel.dst.kind != OP_FLAGTMP) {
++      /* The register state is per linear instruction sequence; the translator
++       * does not model loops with a real CFG, but NV programs in these demos are
++       * straight-line after branch lowering, and a wrong stale bit is cleared by
++       * the first vector write to the same temporary. */
++      nv_note_scalar_temp(ts, &rel);
++      nv_scalarize_temp_sources(ts, &rel);
++   }
++
 +   inst = &rel;
 +
 +

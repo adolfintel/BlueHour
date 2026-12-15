@@ -25,7 +25,7 @@ sudo pacman -S --needed \
   llvm vulkan-headers vulkan-icd-loader \
   fontconfig freetype2 gnutls libpng lcms2 ncurses \
   libx11 libxcursor libxext libxi libxrandr libxrender libxxf86vm \
-  mingw-w64-gcc nasm
+  mingw-w64-gcc nasm 7zip
 ```
 
 On Debian or Ubuntu, the equivalent package names are roughly:
@@ -35,7 +35,7 @@ sudo apt install git meson ninja-build pkg-config python3 bison flex build-essen
   autoconf patch llvm vulkan-headers libvulkan-dev \
   libfontconfig1-dev libfreetype6-dev libgnutls28-dev libpng-dev liblcms2-dev libncurses-dev \
   libx11-dev libxcursor-dev libxext-dev libxi-dev libxrandr-dev libxrender-dev libxxf86vm-dev \
-  gcc-mingw-w64-i686 nasm
+  gcc-mingw-w64-i686 nasm 7zip
 ```
 
 If your distribution splits development packages differently, install the normal

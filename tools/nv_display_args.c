@@ -395,8 +395,15 @@ static bool get_common(const char *path)
 
          n = tokenize(content, tokens, MAX_TOKENS);
 
-         if (stage == 0 && n >= 2 && parse_int(tokens[0], NULL) &&
-             parse_int(tokens[1], NULL)) {
+         if (stage == 0 && n == 1 && parse_bool(tokens[0], &b)) {
+            /* Squid places the fullscreen flag before the display size. Other
+             * common files place it after the samples line, so this is kept
+             * as an optional pre-size line and does not advance the state.
+             */
+            print_pair("fullscreen", b ? "true" : "false");
+            found = true;
+         } else if (stage == 0 && n >= 2 && parse_int(tokens[0], NULL) &&
+                    parse_int(tokens[1], NULL)) {
             print_pair("width", tokens[0]);
             print_pair("height", tokens[1]);
             found = true;
@@ -1119,8 +1126,19 @@ static bool set_common(char **text, size_t *len,
 
          n = tokenize(content, tokens, MAX_TOKENS);
 
-         if (stage == 0 && n >= 2 && parse_int(tokens[0], NULL) &&
-             parse_int(tokens[1], NULL)) {
+         if (stage == 0 && n == 1 && parse_bool(tokens[0], &b)) {
+            /* See get_common(): Squid has the fullscreen flag before the
+             * display size. This branch must not advance the state, because
+             * the usual width/height line still follows it.
+             */
+            if (fullscreen != NULL) {
+               const char *vals[1] = { fullscreen };
+               if (edit_line_at(text, len, offset, llen, line, vals, 1, &llen))
+                  next = offset + llen;
+            }
+            found_any = true;
+         } else if (stage == 0 && n >= 2 && parse_int(tokens[0], NULL) &&
+                    parse_int(tokens[1], NULL)) {
             if (width != NULL && height != NULL) {
                const char *vals[2] = { width, height };
                if (edit_line_at(text, len, offset, llen, line, vals, 2, &llen))

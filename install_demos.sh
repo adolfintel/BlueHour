@@ -112,6 +112,18 @@ die() { echo "ERROR: $*" >&2; exit 1; }
 # The first column is the run.sh key; the third column uses the same GPU and
 # title shown by run_gui.sh.
 DEMOS=(
+  # Bugs is GeForce4 MX techdemo 19. Despite the folder layout being similar to
+  # Grace, the executable is binaries/BugsGL.exe and it takes no command-line
+  # argument: runme.bat launches it from that directory.
+  "bugs|BugsGL.exe|GeForce4 MX - Bugs"
+  # Twister is GeForce4 MX techdemo 20. The installer places twister.exe directly
+  # under the demo directory; runme.bat only changes into that directory.
+  "twister|twister.exe|GeForce4 MX - Twister"
+  # Chameleon Lite is GeForce4 MX techdemo 21. The shipped distribution here is
+  # an archive, not a Windows installer: the payload root is "Chameleon nV17"
+  # and the executable is binaries/ChameleonGL.exe. It is kept as the Lite variant
+  # beside the better GeForce3 Chameleon variant handled later.
+  "chameleonlite|ChameleonGL.exe|GeForce4 MX - Chameleon (Lite version)"
   # Squid is the GeForce4 Ti techdemo 23. The executable and its display params
   # file live under Squid/binaries.
   "squid|Squid.exe|GeForce4 Ti - Squid"
@@ -176,6 +188,8 @@ SUPPORTED_INSTALLERS=(
   "c223ba2953f8c3249d0aa0a52ea4d7c36a4ee2ea25afd7be9a12a20bead7f676|18437579|geoforms|GeoForms (GeForce 7800 GTX)"
   "bb28a30e9e79734c3ff0cea2e4fee77e0be3622d4139ac8e90e67b189c2cc3d8|106823847|humanhead|Human Head (GeForce 8800 Ultra)"
   "632d51c7a79c573536b093d1fa5f5693328145c981bdeda6210d3a1fcafb4f39|244975325|medusa|Medusa (GeForce GTX 200)"
+  "2f94922bc0de2864edc9369d417b2a18a4dd3c603ea1b2456c5fa26dbda0af58|15181554|bugs|Bugs (GeForce4 MX)"
+  "0b20bfc29fe81c0de56a6e5a1d6731548a393ce40ae22fa4886f6e9463ddd426|32594993|twister|Twister (GeForce4 MX)"
   "9dc66690ff589815c05fd73d3a839dc88a9ad801428a902d4bfa50f6bbf2c035|31026533|wolfman|Wolfman (GeForce4 Ti)"
   "e8cf98e1b5e084d2e45166557632266399cdf22fcb279a0248865b6562cd04a2|46055719|squid|Squid (GeForce4 Ti)"
   "294ece348ae2a7961e837cd450fbf1adffe2e882d22a5300e769dd3a3df41dad|65687900|tidepool|Tidepool (GeForce4 Ti)"
@@ -183,6 +197,56 @@ SUPPORTED_INSTALLERS=(
 )
 
 sha256_of() { sha256sum "$1" 2>/dev/null | cut -d' ' -f1; }
+
+# Distributions that are not Windows installers: the payload is inside an archive.
+# Recognition is by members inside the archive, not by the archive hash: the same
+# demo can be repacked as RAR, ZIP or 7z, so a hash would be brittle.  The fields
+# are: key | label | signature path | archive payload root | prefix target | exe.
+# The signature path is matched case-insensitively after normalizing backslashes.
+SUPPORTED_ARCHIVES=(
+  "chameleonlite|GeForce4 MX - Chameleon (Lite version)|chameleon nv17/binaries/chameleongl.exe|Chameleon nV17|ChameleonLite|ChameleonGL.exe"
+)
+
+find_archive_tool() {
+    local c
+    for c in 7z 7za 7zz; do
+        if command -v "$c" >/dev/null 2>&1; then
+            printf '%s\n' "$c"
+            return 0
+        fi
+    done
+    return 1
+}
+
+if [ -n "${NV_ARCHIVE_TOOL:-}" ]; then
+    ARCHIVE_TOOL=$NV_ARCHIVE_TOOL
+else
+    ARCHIVE_TOOL=$(find_archive_tool || true)
+fi
+
+archive_candidate_find() {
+    find "$1" -maxdepth 3 -type f \
+        \( -iname '*.zip' -o -iname '*.rar' -o -iname '*.7z' \) -print0 2>/dev/null | sort -z
+}
+
+recognize_archive() {  # $1 = archive path; prints the SUPPORTED_ARCHIVES entry
+    local f=$1 list norm entry esig
+    [ -f "$f" ] || return 1
+    [ -n "$ARCHIVE_TOOL" ] || return 1
+
+    list=$("$ARCHIVE_TOOL" l -ba -- "$f" 2>/dev/null) || return 1
+    norm=$(printf '%s\n' "$list" | tr '\\' '/' | tr 'A-Z' 'a-z')
+    [ -n "$norm" ] || return 1
+
+    for entry in "${SUPPORTED_ARCHIVES[@]}"; do
+        IFS='|' read -r _ _ esig _ _ _ <<<"$entry"
+        if printf '%s\n' "$norm" | grep -Fq -- "$esig"; then
+            printf '%s\n' "$entry"
+            return 0
+        fi
+    done
+    return 1
+}
 
 recognize() {  # $1 = installer path; prints "key|label" when the content is known
     local f=$1 h sz e
@@ -221,6 +285,139 @@ prefix_roots() {
         [ -d "$r" ] || continue
         find "$r" -maxdepth 1 -type d -iname '*nvidia*' 2>/dev/null
     done
+}
+
+prefix_target_root() {  # $1 = normalised demo folder name under Nvidia Demos
+    local name=$1 first="" r
+    while IFS= read -r r; do
+        [ -n "$r" ] || continue
+        if [ -z "$first" ]; then first=$r; fi
+        if [ -d "$r/$name" ]; then
+            printf '%s\n' "$r/$name"
+            return 0
+        fi
+    done < <(prefix_roots)
+
+    if [ -n "$first" ]; then
+        printf '%s\n' "$first/$name"
+        return 0
+    fi
+
+    r="$PREFIX/drive_c/Program Files (x86)/Nvidia Corporation/Nvidia Demos"
+    mkdir -p "$r" 2>/dev/null || return 1
+    printf '%s\n' "$r/$name"
+}
+
+target_has_payload() {  # $1 = prefix target folder; $2 = expected executable
+    local t=$1 e=$2
+    [ -d "$t" ] || return 1
+    find "$t" -type f -iname "$e" -print 2>/dev/null | grep -q .
+}
+
+find_archive_payload_root() {  # $1=tmp, $2=payload root name, $3=signature, $4=exe
+    local tmp=$1 root=$2 sig=$3 exe=$4 d f lower dir
+    [ -n "$tmp" ] || return 1
+
+    if [ -n "$root" ]; then
+        while IFS= read -r d; do
+            [ -d "$d" ] || continue
+            while IFS= read -r f; do
+                lower=$(printf '%s' "$f" | tr 'A-Z' 'a-z')
+                case "$lower" in
+                    *"/$sig"*|*"$sig"*) printf '%s\n' "$d"; return 0 ;;
+                esac
+            done < <(find "$d" -type f -iname "$exe" 2>/dev/null)
+        done < <(find "$tmp" -type d -iname "$root" 2>/dev/null | sort)
+    fi
+
+    while IFS= read -r f; do
+        lower=$(printf '%s' "$f" | tr 'A-Z' 'a-z')
+        case "$lower" in
+            *"/$sig"*) printf '%s\n' "${f%/*/*}"; return 0 ;;
+        esac
+        dir=$(dirname "$f")
+        if [ "$(basename "$dir")" = binaries ]; then
+            printf '%s\n' "$(dirname "$dir")"
+            return 0
+        fi
+    done < <(find "$tmp" -type f -iname "$exe" 2>/dev/null)
+    return 1
+}
+
+extract_archive_payload() {
+    local key=$1 archive=$2 label=$3 sig=$4 root=$5 target=$6 exe=$7
+    local base tmp payload target_root fmt ext
+
+    [ -n "$ARCHIVE_TOOL" ] || { say "  archive extraction skipped: no 7z tool available"; return 2; }
+    [ -f "$archive" ] || { say "  archive missing: $archive"; return 2; }
+
+    base=${NV_ARCHIVE_TMP:-$DIR/tmp}
+    mkdir -p "$base" 2>/dev/null || base=${TMPDIR:-/tmp}
+    tmp=$(mktemp -d "$base/nv-install-archive.XXXXXXXX") || {
+        say "  archive extraction failed: cannot create a temporary directory"
+        return 2
+    }
+
+    if ! "$ARCHIVE_TOOL" x -y -o"$tmp" -- "$archive" >/dev/null 2>&1; then
+        say "  archive extraction failed: $archive (encrypted, multi-volume, or unsupported?)"
+        rm -rf "$tmp"
+        return 2
+    fi
+
+    payload=$(find_archive_payload_root "$tmp" "$root" "$sig" "$exe")
+    if [ -z "$payload" ] || [ ! -d "$payload" ]; then
+        say "  archive recognized, but the payload root was not found after extraction"
+        rm -rf "$tmp"
+        return 2
+    fi
+
+    target_root=$(prefix_target_root "$target") || {
+        say "  cannot choose the prefix root for $target"
+        rm -rf "$tmp"
+        return 2
+    }
+    mkdir -p "$target_root" || {
+        say "  cannot create the prefix target: $target_root"
+        rm -rf "$tmp"
+        return 2
+    }
+
+    if ! cp -a "$payload"/. "$target_root"/; then
+        say "  cannot copy the archive payload into: $target_root"
+        rm -rf "$tmp"
+        return 2
+    fi
+
+    ext=$(printf '%s' "${archive##*.}" | tr 'A-Z' 'a-z')
+    case "$ext" in
+        rar)   fmt='rar archive' ;;
+        zip)   fmt='zip archive' ;;
+        7z)    fmt='7z archive' ;;
+        exe)   fmt='self-extracting archive' ;;
+        *)     fmt='archive' ;;
+    esac
+    printf '%s\n' \
+        "nv-legacy archive install information" \
+        "demo_key=$key" \
+        "demo_label=$label" \
+        "archive_name=$(basename "$archive")" \
+        "archive_format=$fmt" \
+        "archive_sha256=$(sha256_of "$archive")" \
+        "signature=$sig" \
+        "payload_root=$root" \
+        "prefix_target=$target" \
+        "expected_exe=$exe" \
+        "extracted_at=$(date -u '+%Y-%m-%dT%H:%M:%SZ')" \
+        > "$target_root/nv-install-archive-info.txt" 2>/dev/null || true
+
+    if [ "${NV_ARCHIVE_KEEP:-0}" = "1" ]; then
+        say "  archive temporary kept: $tmp"
+    else
+        rm -rf "$tmp"
+    fi
+
+    say "  extracted archive payload: $target_root"
+    return 0
 }
 
 find_exe() {  # $1 = executable name; prints every path found, canonical copy FIRST
@@ -418,8 +615,13 @@ collect_installers() {
     INSTALLER_FILES=()
     INSTALLER_KEYS=()
     INSTALLER_LABELS=()
+    INSTALLER_KINDS=()
+    INSTALLER_TARGETS=()
+    INSTALLER_EXES=()
+    INSTALLER_SIGS=()
+    INSTALLER_ROOTS=()
 
-    local f h rec k lbl seen=""
+    local f h rec k lbl seen="" seen_keys="" esig etarget eexe eroot
     [ -d "$INSTALLERS" ] || return 0
 
     while IFS= read -r -d '' f; do
@@ -431,13 +633,46 @@ collect_installers() {
         INSTALLER_FILES+=("$f")
         INSTALLER_KEYS+=("$k")
         INSTALLER_LABELS+=("$(demo_display_name "$k" "$lbl")")
+        INSTALLER_KINDS+=("exe")
+        INSTALLER_TARGETS+=("")
+        INSTALLER_EXES+=("")
+        INSTALLER_SIGS+=("")
+        INSTALLER_ROOTS+=("")
     done < <(find "$INSTALLERS" -maxdepth 3 -type f -iname '*.exe' -print0 2>/dev/null | sort -z)
+
+    if [ -z "$ARCHIVE_TOOL" ] && archive_candidate_find "$INSTALLERS" | grep -qz .; then
+        say "notice: archive candidates are present, but no 7z tool was found (7z, 7za or 7zz)"
+        return 0
+    fi
+
+    while IFS= read -r -d '' f; do
+        rec=$(recognize_archive "$f") || continue
+        h=$(sha256_of "$f")
+        case "$seen" in *"|$h|"*) continue ;; esac
+        seen="$seen|$h|"
+        IFS='|' read -r k lbl esig eroot etarget eexe <<<"$rec"
+        case "$seen_keys" in *"|$k|"*) continue ;; esac
+        seen_keys="$seen_keys|$k|"
+        INSTALLER_FILES+=("$f")
+        INSTALLER_KEYS+=("$k")
+        INSTALLER_LABELS+=("$(demo_display_name "$k" "$lbl")")
+        INSTALLER_KINDS+=("archive")
+        INSTALLER_TARGETS+=("$etarget")
+        INSTALLER_EXES+=("$eexe")
+        INSTALLER_SIGS+=("$esig")
+        INSTALLER_ROOTS+=("$eroot")
+    done < <(archive_candidate_find "$INSTALLERS")
 }
 
 select_installers() {
     SELECTED_FILES=()
     SELECTED_KEYS=()
     SELECTED_LABELS=()
+    SELECTED_KINDS=()
+    SELECTED_TARGETS=()
+    SELECTED_EXES=()
+    SELECTED_SIGS=()
+    SELECTED_ROOTS=()
 
     local i f k lbl name
     for i in "${!INSTALLER_FILES[@]}"; do
@@ -450,6 +685,11 @@ select_installers() {
         SELECTED_FILES+=("$f")
         SELECTED_KEYS+=("$k")
         SELECTED_LABELS+=("$lbl")
+        SELECTED_KINDS+=("${INSTALLER_KINDS[$i]:-exe}")
+        SELECTED_TARGETS+=("${INSTALLER_TARGETS[$i]:-}")
+        SELECTED_EXES+=("${INSTALLER_EXES[$i]:-}")
+        SELECTED_SIGS+=("${INSTALLER_SIGS[$i]:-}")
+        SELECTED_ROOTS+=("${INSTALLER_ROOTS[$i]:-}")
     done
 }
 
@@ -648,6 +888,22 @@ if [ "$ACTION" = list ] || [ "$ACTION" = verify ] || [ "$ACTION" = dry_run ]; th
                     "$(basename "$f")" "$(sha256_of "$f")"
             fi
         done
+
+        if [ -n "$ARCHIVE_TOOL" ]; then
+            while IFS= read -r -d '' f; do
+                rec=$(recognize_archive "$f")
+                if [ -n "$rec" ]; then
+                    IFS='|' read -r k lbl _ _ _ _ <<<"$rec"
+                    disp=$(demo_display_name "$k" "$lbl")
+                    printf '  SCELTO   %-58s -> %-11s %-20s %s\n' "$(basename "$f")" "$k" "$disp" "(estrazione archivio con 7z)"
+                else
+                    printf '  SCARTATO %-58s   archivio non riconosciuto per contenuto; sha256=%s\n' \
+                        "$(basename "$f")" "$(sha256_of "$f")"
+                fi
+            done < <(archive_candidate_find "$INSTALLERS")
+        elif archive_candidate_find "$INSTALLERS" | grep -qz .; then
+            printf '  NOTICE   no archive tool found (7z, 7za or 7zz); archive candidates will not be installed\n'
+        fi
         echo
     fi
     if [ "$ACTION" = dry_run ]; then
@@ -655,7 +911,12 @@ if [ "$ACTION" = list ] || [ "$ACTION" = verify ] || [ "$ACTION" = dry_run ]; th
         collect_installers
         select_installers
         for i in "${!SELECTED_FILES[@]}"; do
-            printf '  %-20s %-8s %s [interattivo]\n' "${SELECTED_LABELS[$i]}" "${SELECTED_KEYS[$i]}" "${SELECTED_FILES[$i]}"
+            kind=${SELECTED_KINDS[$i]:-exe}
+            if [ "$kind" = archive ]; then
+                printf '  %-20s %-8s %s [archivio/7z]\n' "${SELECTED_LABELS[$i]}" "${SELECTED_KEYS[$i]}" "${SELECTED_FILES[$i]}"
+            else
+                printf '  %-20s %-8s %s [interattivo]\n' "${SELECTED_LABELS[$i]}" "${SELECTED_KEYS[$i]}" "${SELECTED_FILES[$i]}"
+            fi
         done
         echo
     fi
@@ -694,7 +955,9 @@ falliti=0
 collect_installers
 select_installers
 scelti=${#SELECTED_FILES[@]}
-total_found=$(find "$INSTALLERS" -maxdepth 3 -type f -iname '*.exe' 2>/dev/null | wc -l)
+total_found=$(find "$INSTALLERS" -maxdepth 3 -type f \
+    \( -iname '*.exe' -o -iname '*.zip' -o -iname '*.rar' -o -iname '*.7z' \) \
+    2>/dev/null | wc -l)
 scartati=$((total_found - ${#INSTALLER_FILES[@]}))
 [ "$scartati" -ge 0 ] || scartati=0
 
@@ -719,20 +982,48 @@ for i in "${!SELECTED_FILES[@]}"; do
     start_pct=$(( (index - 1) * 100 / total ))
     done_pct=$(( index * 100 / total ))
 
-    say "installer: $name"
+    kind=${SELECTED_KINDS[$i]:-exe}
+    atarget=${SELECTED_TARGETS[$i]:-}
+    aexe=${SELECTED_EXES[$i]:-}
+    asign=${SELECTED_SIGS[$i]:-}
+    aroot=${SELECTED_ROOTS[$i]:-}
+
+    if [ "$kind" = archive ]; then
+        say "archive: $name"
+    else
+        say "installer: $name"
+    fi
     progress_update "Installer $index/$total: $dlabel" "$start_pct"
     prima=$(prefix_witness)     # fingerprint of drive_c before this installer runs
 
-    say "  interactive mode: click Next / Install / Finish in the installer window."
-    say "  the default directory used by these techdemos is normally:"
-    say "  C:\\Program Files (x86)\\NVIDIA Corporation\\NVidia demos\\<name>"
-    "$WINE" "$file"
-    rc=$?
-    # Force the whole Wine session down between installers.  Some old setup payloads
-    # leave helper processes behind, for example IKernel.exe, and the next installer
-    # can fail because the previous setup is still sitting in the background.
-    "$WINE" wineserver -k -w 2>/dev/null
-    say "  installer exited RC=$rc - which proves nothing, so the files are checked below"
+    if [ "$kind" = archive ]; then
+        target_root=$(prefix_target_root "$atarget") || target_root=""
+        if [ -n "$target_root" ] && target_has_payload "$target_root" "$aexe"; then
+            say "  archive already installed in the prefix: $target_root"
+            progress_update "Completed: $dlabel" "$done_pct"
+            continue
+        fi
+
+        extract_archive_payload "$dkey" "$file" "$dlabel" "$asign" "$aroot" "$atarget" "$aexe"
+        rc=$?
+        if [ "$rc" -ne 0 ]; then
+            falliti=$((falliti+1))
+            progress_update "Completed: $dlabel" "$done_pct"
+            continue
+        fi
+        say "  archive exited RC=$rc - which proves nothing, so the files are checked below"
+    else
+        say "  interactive mode: click Next / Install / Finish in the installer window."
+        say "  the default directory used by these techdemos is normally:"
+        say "  C:\\Program Files (x86)\\NVIDIA Corporation\\NVidia demos\\<name>"
+        "$WINE" "$file"
+        rc=$?
+        # Force the whole Wine session down between installers.  Some old setup payloads
+        # leave helper processes behind, for example IKernel.exe, and the next installer
+        # can fail because the previous setup is still sitting in the background.
+        "$WINE" wineserver -k -w 2>/dev/null
+        say "  installer exited RC=$rc - which proves nothing, so the files are checked below"
+    fi
 
     dopo=$(prefix_witness)
     if [ "$(witness_changed "$prima" "$dopo")" = uguale ]; then
@@ -753,6 +1044,7 @@ for i in "${!SELECTED_FILES[@]}"; do
     if [ -n "$exp" ]; then
         if [ -n "$(find_exe "$exp")" ]; then
             say "  verificato: $exp presente nel prefisso"
+
         else
             say "  FALLITO: $name e' uscito con RC=$rc ma $exp NON risulta nel prefisso"
             falliti=$((falliti+1))

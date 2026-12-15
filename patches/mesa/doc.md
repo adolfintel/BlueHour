@@ -216,6 +216,16 @@ comparing with our output. The long archaeology lives in `docs/`; the invariant 
 * `nv_combiners.c` turns the combiner graph into a fragment program. Constants default to
  exact literals: program constants (`MESA_NV_COMB_PARAMS`) made the composite come out
  black, and 8-bit-quantised literals made fade-in flicker.
+* The parameter path must follow Mesa's parameter merging, not only the names written
+ in the generated text. Adjacent `program.env[226]` and `program.env[227]` parameters
+ can be parsed as one `STATE_FRAGMENT_PROGRAM_ENV_ARRAY` entry named
+ `state.env.range[226..227]`. Recognising only the single `ENV` state token leaves
+ the pair unwritten: BugsGL draws its insects with a live per-stage constant colour
+ and the constant part becomes black. `comb_set_param_values()` now writes every
+ slot of the range and updates the corresponding context env parameters.
+ Measured on BugsGL 2026-12-14: the literal path builds 35163 generated combiner
+ programs in the 20 s sample, while `MESA_NV_COMB_PARAMS=1` builds 9; with the
+ range written the per-stage lighting and the secondary-colour term are both live.
 
 **Textures, formats, layouts**
 
