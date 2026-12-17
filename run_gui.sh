@@ -31,9 +31,14 @@ zen_escape() {
     printf '%s' "${s//&/&&}"
 }
 
-# Chronological GPU families: GeForce FX, GeForce 6800, GeForce 7800, GeForce 8800.
-# The rows are not installed-filtered here; build_rows skips missing executables.
+# Chronological GPU families: GeForce3, GeForce4, GeForce FX,
+# GeForce 6800, GeForce 7800, GeForce 8800 and later.  The rows are not
+# installed-filtered here; build_rows skips missing executables.
 ORDER=(
+    zoltar zoltar-enhanced
+    chameleon chameleon-enhanced chameleon-dx
+    hair blobbydino inferno inferno-enhanced bumpyshiny
+
     bugs bugs-enhanced
     twister twister-enhanced
     chameleonlite
@@ -41,17 +46,17 @@ ORDER=(
     squid squid-enhanced
     tidepool tidepool-enhanced
     wolfman wolfman-enhanced
+
     blobby blobby-enhanced
     ogre ogre-enhanced
-
-    truck truck-enhanced
     dawn dawn-enhanced
     dawnultra dawnultra-enhanced
     toys toys-enhanced
+    truck truck-enhanced
+    gas
     vulcan vulcan-enhanced
     dusk
     duskultra duskultra-enhanced
-    gas
 
     nalu nalu-enhanced
     cs cs-enhanced
@@ -64,9 +69,11 @@ ORDER=(
     adrianne adrianne-config
     froggy froggy-config
     froggylite froggylite-config
-    humanhead humanhead-config
     cascades cascades-config
     smoke smoke-enhanced
+
+    humanhead humanhead-config
+
     medusa medusa-config
 )
 

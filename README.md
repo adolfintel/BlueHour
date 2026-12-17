@@ -19,7 +19,15 @@ Here's a prebuilt binary package that should work on almost all distros: [Downlo
 If you prefer, you can also [build it yourself](docs/quickstart.md).
 
 ## Currently supported demos
-Blue Hour currently supports 26 techdemos. All demos run faithfully with their original graphics, for some demos (marked with a ⭐) we were also able to provide an "Enhanced" version with features such as widescreen, native resolution, unlocked framerates, antialiasing and anisotropic filtering; these features are fully optional.
+Blue Hour currently supports 32 techdemos. All demos run faithfully with their original graphics, for some demos (marked with a ⭐) we were also able to provide an "Enhanced" version with features such as widescreen, native resolution, unlocked framerates, antialiasing and anisotropic filtering; these features are fully optional.
+
+### GeForce 3 era (~2001)
+* Zoltar the Magnificent ⭐
+* Chameleon (DirectX and OpenGL versions) ⭐
+* Inferno ⭐
+* Hair
+* Bumpy Shiny Patch
+* Blobby Dino
 
 ### GeForce 4 MX era (~2002)
 * Bugs ⭐

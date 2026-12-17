@@ -68,7 +68,7 @@ if [ -n "${NV_DEMO_INSTALLERS:-}" ]; then
     INSTALLERS_USER_SET=1
 else
     INSTALLERS=""
-    for cand in "$DIR/techdemo_installers" "$DIR/../techdemo_installers" "$HOME/techdemo_installers" "$HOME/techdemo gf4" "$HOME/techdemo gf8" "$HOME/techdemo geforce 200"; do
+    for cand in "$DIR/techdemo_installers" "$DIR/../techdemo_installers" "$HOME/techdemo_installers" "$HOME/techdemo gf3" "$HOME/techdemo gf4" "$HOME/techdemo gf8" "$HOME/techdemo geforce 200"; do
         if [ -d "$cand" ]; then INSTALLERS=$(cd "$cand" && pwd); break; fi
     done
     [ -n "$INSTALLERS" ] || INSTALLERS="$DIR/techdemo_installers"
@@ -133,7 +133,25 @@ DEMOS=(
   # Wolfman is the GeForce4 Ti techdemo 25. The installer labels it Wolfman, but
   # the installed folder is Werewolf and the executable is FurViewerGL.exe.
   "wolfman|FurViewerGL.exe|GeForce4 Ti - Wolfman"
-  # Grace is the oldest demo supported here (GeForce4 Ti, 2002): OpenGL plus GLUT and
+  # Zoltar is GeForce3 techdemo 13. The installer uses InstallShield and places
+  # the payload under bin/, with shipped launchers like zoltar_1024x768.bat.
+  "zoltar|Zoltar.exe|GeForce3 - Zoltar the Magnificent"
+  # Chameleon is GeForce3 techdemo 14. The installer installs the full version,
+  # which contains both ChameleonDX.exe and ChameleonGL.exe. The GL product uses
+  # the NV legacy OpenGL/Mesa path; the DX product uses the patched DXVK D3D8 path.
+  "chameleon|ChameleonGL.exe|GeForce3 - Chameleon (OpenGL)"
+  "chameleon-dx|ChameleonDX.exe|GeForce3 - Chameleon (Direct3D)"
+  # Hair is GeForce3 techdemo 16. The distribution here is a RAR archive, not a
+  # Windows installer. It contains vtxprog_curve.exe and glut32.dll under Hair/.
+  "hair|vtxprog_curve.exe|GeForce3 - Hair"
+  # Blobby Dinosaur is another GeForce3 vtxprog demo. The payload folder installed
+  # by InstallShield is "Blobby Dinosaur" and the executable is vtxprog_warp.exe.
+  "blobbydino|vtxprog_warp.exe|GeForce3 - Blobby Dinosaur"
+  # Inferno is GeForce3 techdemo 17. Unlike the installer-based demos, this
+  # distribution is a RAR containing one self-contained Inferno/inferno17.exe.
+  "inferno|inferno17.exe|GeForce3 - Inferno"
+  "bumpyshiny|bumpy_shiny_patch.exe|Bumpy Shiny Patch (OpenGL)"
+  # Grace is the oldest GeForce4 Ti demo supported here (2002): OpenGL plus GLUT and
   # .vxp vertex-program files, no Cg runtime. Its executable is GraceGL.exe, not Grace.exe.
   "grace|GraceGL.exe|GeForce4 Ti - Grace"
   "gas|GasStation.exe|GeForce FX 5900 - Last Chance Gas"
@@ -190,11 +208,13 @@ SUPPORTED_INSTALLERS=(
   "632d51c7a79c573536b093d1fa5f5693328145c981bdeda6210d3a1fcafb4f39|244975325|medusa|Medusa (GeForce GTX 200)"
   "2f94922bc0de2864edc9369d417b2a18a4dd3c603ea1b2456c5fa26dbda0af58|15181554|bugs|Bugs (GeForce4 MX)"
   "0b20bfc29fe81c0de56a6e5a1d6731548a393ce40ae22fa4886f6e9463ddd426|32594993|twister|Twister (GeForce4 MX)"
+  "8efd46a78cee09f27d481a8eddc6860156dd7e3ab52f0bff181d23c089b8721d|1346740|blobbydino|Blobby Dinosaur (GeForce3)"
   "9dc66690ff589815c05fd73d3a839dc88a9ad801428a902d4bfa50f6bbf2c035|31026533|wolfman|Wolfman (GeForce4 Ti)"
   "e8cf98e1b5e084d2e45166557632266399cdf22fcb279a0248865b6562cd04a2|46055719|squid|Squid (GeForce4 Ti)"
   "294ece348ae2a7961e837cd450fbf1adffe2e882d22a5300e769dd3a3df41dad|65687900|tidepool|Tidepool (GeForce4 Ti)"
   "28299164e452a41e2d9e2b5c3e6968bd62955c3750c61628d1de4d333f831983|22458833|grace|Grace (GeForce4 Ti)"
-)
+  "9fcc33cf1ccb5136b5372e72bbc0cadb8fd488d08e1d1a27d17ce121e2e258bd|195288435|zoltar|Zoltar the Magnificent (GeForce3)"
+  "d350471b337b207a0fb3b67abbff912ca4d5d1d984f8cf6ea6fe9512e4f5819c|47477688|chameleon|Chameleon (GeForce3)")
 
 sha256_of() { sha256sum "$1" 2>/dev/null | cut -d' ' -f1; }
 
@@ -205,6 +225,9 @@ sha256_of() { sha256sum "$1" 2>/dev/null | cut -d' ' -f1; }
 # The signature path is matched case-insensitively after normalizing backslashes.
 SUPPORTED_ARCHIVES=(
   "chameleonlite|GeForce4 MX - Chameleon (Lite version)|chameleon nv17/binaries/chameleongl.exe|Chameleon nV17|ChameleonLite|ChameleonGL.exe"
+  "hair|GeForce3 - Hair|hair/vtxprog_curve.exe|Hair|Hair|vtxprog_curve.exe"
+  "inferno|GeForce3 - Inferno|inferno/inferno17.exe|Inferno|Inferno|inferno17.exe"
+  "bumpyshiny|Bumpy Shiny Patch (OpenGL, register combiners, texture shaders)|demos/opengl/bin/release/bumpy_shiny_patch.exe|*|BumpyShinyPatch|bin/release/bumpy_shiny_patch.exe"
 )
 
 find_archive_tool() {
@@ -272,11 +295,15 @@ prefix_roots() {
         "$PREFIX/drive_c/Program Files (x86)/NVIDIA Corporation/Nvidia Demos" \
         "$PREFIX/drive_c/Program Files (x86)/NVIDIA Corporation/NVIDIA Demos" \
         "$PREFIX/drive_c/Program Files (x86)/NVIDIA Corporation/NVidia demos" \
+        "$PREFIX/drive_c/Program Files (x86)/nvidia corporation/nvidia demos" \
+        "$PREFIX/drive_c/Program Files (x86)/nvidia corporation/Nvidia Demos" \
         "$PREFIX/drive_c/Program Files/Nvidia Corporation/Nvidia Demos" \
         "$PREFIX/drive_c/Program Files/Nvidia Corporation/NVIDIA Demos" \
         "$PREFIX/drive_c/Program Files/NVIDIA Corporation/Nvidia Demos" \
         "$PREFIX/drive_c/Program Files/NVIDIA Corporation/NVIDIA Demos" \
-        "$PREFIX/drive_c/Program Files/NVIDIA Corporation/NVidia demos"
+        "$PREFIX/drive_c/Program Files/NVIDIA Corporation/NVidia demos" \
+        "$PREFIX/drive_c/Program Files/nvidia corporation/nvidia demos" \
+        "$PREFIX/drive_c/Program Files/nvidia corporation/Nvidia Demos"
     do
         [ -d "$r" ] && printf '%s\n' "$r"
     done
@@ -317,6 +344,17 @@ target_has_payload() {  # $1 = prefix target folder; $2 = expected executable
 find_archive_payload_root() {  # $1=tmp, $2=payload root name, $3=signature, $4=exe
     local tmp=$1 root=$2 sig=$3 exe=$4 d f lower dir
     [ -n "$tmp" ] || return 1
+
+    # A `*` payload root means the archive's top-level tree must be preserved as
+    # a whole. Bumpy Shiny Patch keeps MEDIA next to DEMOS, and its data-path
+    # search walks up from the executable into that sibling tree.
+    if [ "$root" = '*' ]; then
+        find "$tmp" -type f -ipath "*$sig" -print -quit 2>/dev/null | grep -q . && {
+            printf '%s\n' "$tmp"
+            return 0
+        }
+        return 1
+    fi
 
     if [ -n "$root" ]; then
         while IFS= read -r d; do
@@ -474,6 +512,7 @@ matches() {  # $1 installer filename, $2 --only filter; true when this installer
             dusk)    [[ $f == *dusk* ]] ;;
             duskultra) [[ $f == *dusk*ultra* || $f == *duskultra* ]] ;;
             dawn)    [[ $f == *dawn* ]] ;;
+            blobbydino) [[ $f == *blobby*dinosaur* || $f == *dinosaur* ]] ;;
             blobby)  [[ $f == *blobby* ]] ;;
             truck)   [[ $f == *truck* || $f == *time*machine* ]] ;;
             toys)    [[ $f == *toys* ]] ;;
@@ -486,6 +525,11 @@ matches() {  # $1 installer filename, $2 --only filter; true when this installer
             cascades) [[ $f == *cascades* ]] ;;
             ogre)     [[ $f == *ogre* ]] ;;
             geoforms) [[ $f == *geo*forms* || $f == *geoforms* ]] ;;
+            zoltar) [[ $f == *zoltar* ]] ;;
+            chameleon|chameleon-dx) [[ $f == *chameleon* && $f != *mark* ]] ;;
+            hair) [[ $f == *hair* ]] ;;
+            inferno) [[ $f == *inferno* ]] ;;
+            bumpyshiny) [[ $f == *bumpy*shiny* ]] ;;
             humanhead) [[ $f == *human*head* || $f == *humanhead* ]] ;;
             *)       return 1 ;;
         esac
@@ -501,19 +545,23 @@ matches_key() {   # $1 = chiave riconosciuta dalla tabella, $2 = valore di --onl
     [ "$k" = "$u" ] && return 0
     # froggylite is not a separate installer: the larger Froggy installer provides
     # the FroggyLite payload. Allow --only froggylite to select the Froggy installer.
-    [ "$k" = froggy ] && [ "$u" = froggylite ]
+    [ "$k" = froggy ] && [ "$u" = froggylite ] && return 0
+    # The full GeForce3 Chameleon installer installs both ChameleonGL.exe and
+    # ChameleonDX.exe. Allow either product key to select that installer.
+    [ "$k" = chameleon ] && [ "$u" = chameleon-dx ]
 }
 
 demo_for_installer() {
     local f=$(printf '%s' "$1" | tr 'A-Z' 'a-z')
     local key
-    for key in gas vulcan dusk duskultra dawn blobby truck toys cs timbury nalu smoke adrianne froggy froggylite cascades ogre geoforms humanhead; do
+    for key in gas vulcan dusk duskultra dawn blobbydino blobby truck toys cs timbury nalu smoke adrianne froggy froggylite cascades ogre geoforms humanhead zoltar chameleon hair inferno blobbydino bumpyshiny; do
         case "$key" in
             gas)     [[ $f == *gas* ]] && { echo gas; return; } ;;
             vulcan)  [[ $f == *vulcan* ]] && { echo vulcan; return; } ;;
             duskultra) [[ $f == *dusk*ultra* || $f == *duskultra* ]] && { echo duskultra; return; } ;;
             dusk)    [[ $f == *dusk* ]] && { echo dusk; return; } ;;
             dawn)    [[ $f == *dawn* ]] && { echo dawn; return; } ;;
+            blobbydino) [[ $f == *blobby*dinosaur* || $f == *dinosaur* ]] && { echo blobbydino; return; } ;;
             blobby)  [[ $f == *blobby* ]] && { echo blobby; return; } ;;
             truck)   [[ $f == *truck* || $f == *time*machine* ]] && { echo truck; return; } ;;
             toys)    [[ $f == *toys* ]] && { echo toys; return; } ;;
@@ -526,6 +574,11 @@ demo_for_installer() {
             cascades) [[ $f == *cascades* ]] && { echo cascades; return; } ;;
             ogre) [[ $f == *ogre* ]] && { echo ogre; return; } ;;
             geoforms) [[ $f == *geo*forms* || $f == *geoforms* ]] && { echo geoforms; return; } ;;
+            zoltar) [[ $f == *zoltar* ]] && { echo zoltar; return; } ;;
+            chameleon|chameleon-dx) [[ $f == *chameleon* && $f != *mark* ]] && { echo chameleon; return; } ;;
+            hair) [[ $f == *hair* ]] && { echo hair; return; } ;;
+            inferno) [[ $f == *inferno* ]] && { echo inferno; return; } ;;
+            bumpyshiny) [[ $f == *bumpy*shiny* ]] && { echo bumpyshiny; return; } ;;
             humanhead) [[ $f == *human*head* || $f == *humanhead* ]] && { echo humanhead; return; } ;;
         esac
     done
@@ -1217,6 +1270,48 @@ if [ -n "$first_geoforms" ]; then
         say "  GeoForms DXVK installed next to geoforms.exe"
     else
         say "  FAILED: GeoForms runtime files were not completed; run.sh geoforms may not start"
+        falliti=$((falliti+1))
+    fi
+fi
+
+# The full GeForce3 Chameleon installer provides both ChameleonGL.exe and
+# ChameleonDX.exe. ChameleonDX.exe imports d3d8.dll, so the DX variant uses the
+# patched DXVK D3D8 module. The OpenGL product needs no runtime copy step.
+setup_chameleon_runtime() {
+    local exe=$1 bin dll src
+    bin=$(cd "$(dirname "$exe")" && pwd)
+    [ -d "$NV_DXVK_DIR" ] || {
+        echo "  ERROR: DXVK 32-bit directory not found: $NV_DXVK_DIR" >&2
+        return 1
+    }
+
+    for dll in d3d8.dll d3d9.dll dxgi.dll; do
+        src="$NV_DXVK_DIR/$dll"
+        [ -f "$src" ] || {
+            echo "  ERROR: missing DXVK DLL: $src" >&2
+            return 1
+        }
+        if [ -f "$bin/$dll" ] && [ ! -f "$bin/$dll.before_chameleon_setup" ]; then
+            cp -f "$bin/$dll" "$bin/$dll.before_chameleon_setup"
+        fi
+        cp -f "$src" "$bin/$dll"
+    done
+
+    if [ ! -f "$bin/dxvk.conf" ]; then
+        cat > "$bin/dxvk.conf" <<'NV_CHAMELEON_DXVKCONF'
+dxgi.customVendorId = 10de
+dxgi.customDeviceId = 0320
+dxgi.customDeviceDesc = "NVIDIA GeForce3"
+dxvk.maxFrameRate = 60
+NV_CHAMELEON_DXVKCONF
+    fi
+}
+first_chameleon_dx=$(find_exe ChameleonDX.exe | head -1)
+if [ -n "$first_chameleon_dx" ]; then
+    if setup_chameleon_runtime "$first_chameleon_dx"; then
+        say "  Chameleon DX runtime: patched DXVK D3D8 modules installed next to ChameleonDX.exe"
+    else
+        say "  FAILED: Chameleon DX runtime files were not completed; run.sh chameleon-dx may not start"
         falliti=$((falliti+1))
     fi
 fi

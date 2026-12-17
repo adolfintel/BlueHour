@@ -81,11 +81,15 @@ for cand in \
     "$WINEPREFIX/drive_c/Program Files (x86)/NVIDIA Corporation/Nvidia Demos" \
     "$WINEPREFIX/drive_c/Program Files (x86)/NVIDIA Corporation/NVIDIA Demos" \
     "$WINEPREFIX/drive_c/Program Files (x86)/NVIDIA Corporation/NVidia demos" \
+    "$WINEPREFIX/drive_c/Program Files (x86)/nvidia corporation/nvidia demos" \
+    "$WINEPREFIX/drive_c/Program Files (x86)/nvidia corporation/Nvidia Demos" \
     "$WINEPREFIX/drive_c/Program Files/Nvidia Corporation/Nvidia Demos" \
     "$WINEPREFIX/drive_c/Program Files/Nvidia Corporation/NVIDIA Demos" \
     "$WINEPREFIX/drive_c/Program Files/NVIDIA Corporation/Nvidia Demos" \
     "$WINEPREFIX/drive_c/Program Files/NVIDIA Corporation/NVIDIA Demos" \
-    "$WINEPREFIX/drive_c/Program Files/NVIDIA Corporation/NVidia demos"
+    "$WINEPREFIX/drive_c/Program Files/NVIDIA Corporation/NVidia demos" \
+    "$WINEPREFIX/drive_c/Program Files/nvidia corporation/nvidia demos" \
+    "$WINEPREFIX/drive_c/Program Files/nvidia corporation/Nvidia Demos"
 do
     if [ -d "$cand" ]; then DEMO_ROOT=$cand; break; fi
 done
@@ -143,6 +147,11 @@ apply_common_exports() {
     # =0 or =off to either one for an A/B run.
     export WINE_NV_PBUFFER_RT_BGRA=${WINE_NV_PBUFFER_RT_BGRA:-1}
     export WINE_NV_PROGRAM_PARAM_CACHE=${WINE_NV_PROGRAM_PARAM_CACHE:-1}
+    # Fixed-function material compatibility measured on the GeForce 9800 reference:
+    # Zoltar sends GL_SHININESS=134.4 and 166.4, the old NVIDIA path reports an error
+    # but uses an exponent clamped to the reported max (128). This mode clamps positive
+    # out-of-range shininess values without rejecting the rest of the material state.
+    export MESA_NV_SHININESS_CLAMP=${MESA_NV_SHININESS_CLAMP:-1}
     export MESA_SHADER_CACHE_DISABLE=true        # a stale cache hides shader fixes
     export WINE_NV_FSHACK=${WINE_NV_FSHACK:-1}   # scaled and centered presentation
     # WINE_NV_FSHACK=0 selects native-surface presentation, the gamescope path documented

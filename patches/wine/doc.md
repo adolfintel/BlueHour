@@ -240,6 +240,8 @@ Fullscreen hack
 | `WINE_NV_FSHACK_VP=0` | on | recompute the application viewport from the client surface |
 | `WINE_NV_FSHACK_MOUSE=0` | on when the hack is on | translate pointer coordinates through the fit rectangle |
 | `WINE_NV_FSHACK_MOUSE_FIT=contain|stretch|off` | contain | when `WINE_NV_FSHACK_MOUSE=1`, match pointer mapping to the visible presentation fit: contain uses the letterboxed rectangle, stretch fills the client rectangle, off disables the mouse FSHack |
+| `WINE_NV_FILTER_FOCUS_OUT=1` | off | drop X11 `FocusOut` before Wine turns it into a loss of activation; used by Inferno, whose custom engine corrupts its capture/physics state when the window loses focus after a click. It filters an already real event; it does not synthesize input |
+| `WINE_NV_MOUSE_CLAMP_WINDOW=1` | off | clamp absolute pointer coordinates from MotionNotify/Button events into the receiving window rectangle; used by Inferno after a click when the cursor leaves the window, without injecting any event |
 | `WINE_NV_WINDOW_MAXIMIZE=0|no|off|1|yes` | off | opt-in presentation hint: ask the window manager to start managed top-level windows maximized and without decorations; used by `smoke-enhanced` for Box, not a synthetic input and not FSHack |
 | `WINE_NV_FSHACK_NOGRAB=1` | off in code, **on in run.sh** | refuse pointer grab/clip (raw-delta warping corrupts input) |
 | `WINE_NV_FSHACK_NORAW=1` | off | suppress raw pointer events (measured worse) |
@@ -287,6 +289,7 @@ pbuffers, render textures, float formats
 | `WINE_NV_LATE_DEPTH_CONTENT=1`, `WINE_NV_LATE_DEPTH_DRAWER_CTX=1` | off | where the late depth content comes from |
 | `WINE_NV_MAP_ONCE` | product default: on (`0|no` opts out) | map each vertex buffer once instead of once per draw |
 | `WINE_NV_SWAP_HINT_STUB=0|1` | on | return a no-op `glAddSwapHintRectWIN` entry point from `wglGetProcAddress` when a legacy app asks for `GL_WIN_swap_hint`. Tidepool asserts at startup if the name resolves to `NULL`. The extension only supplies an advisory damage rectangle to the old driver swap path; Wine/GLX/Zink does not need it, so the function is intentionally empty. `0`, `off`, or `none` restores the upstream `NULL` answer for A/B |
+| `WINE_NV_WGL_PROC_ALIAS=0|1` | on | alias legacy misspelled WGL entry-point requests. The measured case is Hair requesting `glGetVertexAttribPointerNV` while the official name is `glGetVertexAttribPointervNV`; Hair treats the NULL as "GL_NV_vertex_program extension not found" and exits. The alias resolves to the real Wine/Mesa function, not a stub. `0`, `off`, or `none` restores the upstream NULL answer |
 | `WINE_NV_SWAP_INTERVAL=<int>` | off | force the window WGL swap interval regardless of what the application requests; Nalu enhanced uses `0` to remove the era vsync wait |
 | `WINE_NV_TRACK_CACHE=0\|no\|off` | product default: on | answer repeated `glGetTrackMatrixivNV` queries in the Wine `opengl32` thunk; invalidate on `glTrackMatrixNV`; avoids the WoW64 round trip for Nalu's Cg runtime |
 | `WINE_NV_PBUFFER_RT_SUBIMAGE=1` | off | refresh an already correctly sized colour render-texture level with `glTexSubImage2D` instead of reallocating it at every delivery |

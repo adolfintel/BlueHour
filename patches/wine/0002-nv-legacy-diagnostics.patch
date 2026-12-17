@@ -270,7 +270,7 @@ index f50e7ec..cbe81c1 100644
      if (HandleToULong( client_context ) == (UINT)-1)
      {
 diff --git a/dlls/opengl32/wgl.c b/dlls/opengl32/wgl.c
-index 3cfc921..c664e3f 100644
+index c7a5cb6..b1484ef 100644
 --- a/dlls/opengl32/wgl.c
 +++ b/dlls/opengl32/wgl.c
 @@ -38,6 +38,29 @@
@@ -410,7 +410,7 @@ index 3cfc921..c664e3f 100644
      }
  
      return TRUE;
-@@ -2614,8 +2694,16 @@ PROC WINAPI wglGetProcAddress( LPCSTR name )
+@@ -2640,8 +2720,16 @@ PROC WINAPI wglGetProcAddress( LPCSTR name )
           * above all, whether Wine manages to resolve it: cgGL.dll asks for the NV setters of the current
           * vertex attributes (glVertexAttrib2dvNV/3dvNV/4dvNV, verified in its strings) and the demo
           * depends on them for g_scale/g_translate of the composite pass. */
@@ -427,7 +427,7 @@ index 3cfc921..c664e3f 100644
          WARN( "Function %s unknown\n", name );
          return NULL;
      }
-@@ -3485,6 +3573,9 @@ const GLubyte * WINAPI glGetString( GLenum name )
+@@ -3511,6 +3599,9 @@ const GLubyte * WINAPI glGetString( GLenum name )
  const char * WINAPI wglGetExtensionsStringARB( HDC hdc )
  {
      static int done;
@@ -437,7 +437,7 @@ index 3cfc921..c664e3f 100644
      TRACE( "hdc %p\n", hdc );
      return wgl_extensions;
  }
-@@ -3492,6 +3583,9 @@ const char * WINAPI wglGetExtensionsStringARB( HDC hdc )
+@@ -3518,6 +3609,9 @@ const char * WINAPI wglGetExtensionsStringARB( HDC hdc )
  const char * WINAPI wglGetExtensionsStringEXT(void)
  {
      static int done;
@@ -3573,10 +3573,28 @@ index 3ed8498..d1c4d72 100644
              if (force && !strcmp( force, "primary" ))
              {
 diff --git a/dlls/winex11.drv/event.c b/dlls/winex11.drv/event.c
-index 23e535a..e463aae 100644
+index fc85e69..491bc49 100644
 --- a/dlls/winex11.drv/event.c
 +++ b/dlls/winex11.drv/event.c
-@@ -966,6 +966,26 @@ static BOOL X11DRV_ReparentNotify( HWND hwnd, XEvent *xev )
+@@ -806,6 +806,17 @@ static BOOL X11DRV_FocusOut( HWND hwnd, XEvent *xev )
+ 
+     if (nv_filter_focus_out())
+     {
++        /* nvdbg:begin */
++        {
++            static unsigned nv_fo_filtered;
++            if (nv_fo_filtered < 10)
++            {
++                FIXME( "nvlegacy FOCUS-OUT filtered: hwnd=%p window=%lx detail=%s mode=%s\n",
++                       hwnd, event->window, focus_details[event->detail], focus_modes[event->mode] );
++                nv_fo_filtered++;
++            }
++        }
++        /* nvdbg:end */
+         return TRUE;
+     }
+ 
+@@ -990,6 +1001,26 @@ static BOOL X11DRV_ReparentNotify( HWND hwnd, XEvent *xev )
  /***********************************************************************
   *		X11DRV_ConfigureNotify
   */
@@ -3603,7 +3621,7 @@ index 23e535a..e463aae 100644
  
  static BOOL X11DRV_ConfigureNotify( HWND hwnd, XEvent *xev )
  {
-@@ -978,6 +998,20 @@ static BOOL X11DRV_ConfigureNotify( HWND hwnd, XEvent *xev )
+@@ -1002,6 +1033,20 @@ static BOOL X11DRV_ConfigureNotify( HWND hwnd, XEvent *xev )
      if (!hwnd) return FALSE;
      if (!(data = get_win_data( hwnd ))) return FALSE;
  
@@ -3663,7 +3681,7 @@ index cf11eba..254124e 100644
              }
          }
 diff --git a/dlls/winex11.drv/mouse.c b/dlls/winex11.drv/mouse.c
-index 12f2d68..221eb74 100644
+index 5bb9cc3..d4071d7 100644
 --- a/dlls/winex11.drv/mouse.c
 +++ b/dlls/winex11.drv/mouse.c
 @@ -633,6 +633,9 @@ static BOOL grab_clipping_window( const RECT *clip )
@@ -3826,10 +3844,28 @@ index 12f2d68..221eb74 100644
 +        }
 +    }
 +    /* nvdbg:end */
-     return dst;
- }
+     /* nv-legacy (FEATURE): clamp legacy absolute pointer input to the receiving
+      * window. NVIDIA-era demos such as Inferno crash when a click inside the window
+      * is followed by the cursor leaving it: the application keeps a captured pointer
+@@ -1178,6 +1258,17 @@ static POINT map_event_coords( HWND hwnd, Window window, Window event_root, POIN
+                 if (dst.x >= r.right) dst.x = r.right - 1;
+                 if (dst.y >= r.bottom) dst.y = r.bottom - 1;
  
-@@ -1157,6 +1237,19 @@ static void send_mouse_input( HWND hwnd, POINT pos, UINT flags, UINT data, UINT
++                /* nvdbg:begin */
++                {
++                    static unsigned nv_clamped;
++                    if (nv_clamped < 10)
++                    {
++                        FIXME( "nvlegacy MOUSE-CLAMP: hwnd=%p rect=%s -> %d,%d\n",
++                               hwnd, wine_dbgstr_rect( &r ), dst.x, dst.y );
++                        nv_clamped++;
++                    }
++                }
++                /* nvdbg:end */
+             }
+         }
+     }
+@@ -1189,6 +1280,19 @@ static void send_mouse_input( HWND hwnd, POINT pos, UINT flags, UINT data, UINT
  {
      INPUT input = { .type = INPUT_MOUSE };
  
@@ -3849,7 +3885,7 @@ index 12f2d68..221eb74 100644
  
      if ((flags & MOUSEEVENTF_ABSOLUTE) || pos.x || pos.y) flags |= MOUSEEVENTF_MOVE;
  
-@@ -2295,6 +2388,18 @@ static POINT map_raw_event_coords( XIRawEvent *event, POINT *raw )
+@@ -2327,6 +2431,18 @@ static POINT map_raw_event_coords( XIRawEvent *event, POINT *raw )
      {
          x->value = y->value = 0;
          thread_data->raw_x = thread_data->raw_y = 0;
@@ -3868,7 +3904,7 @@ index 12f2d68..221eb74 100644
      }
  
      TRACE( "event %f,%f value %f,%f input %s, raw %s\n", x_value, y_value, x->value, y->value,
-@@ -2324,9 +2429,25 @@ static BOOL X11DRV_RawMotion( XGenericEventCookie *xev )
+@@ -2356,9 +2472,25 @@ static BOOL X11DRV_RawMotion( XGenericEventCookie *xev )
      }
  
      pt = map_raw_event_coords( event, raw.data );
@@ -3894,7 +3930,7 @@ index 12f2d68..221eb74 100644
          return TRUE;
      }
  
-@@ -2371,6 +2492,9 @@ static BOOL X11DRV_RawButtonEvent( XGenericEventCookie *cookie )
+@@ -2403,6 +2535,9 @@ static BOOL X11DRV_RawButtonEvent( XGenericEventCookie *cookie )
      /* nvlegacy */
      if (nv_fshack_noraw())
      {

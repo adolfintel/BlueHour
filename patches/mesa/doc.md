@@ -60,6 +60,7 @@ separable so that a build without it can be proven to behave identically.
 | extension | status | notes |
 |-----------|--------|-------|
 | `NV_vertex_program`, `NV_vertex_program1_1`, `NV_vertex_program2`, `NV_vertex_program2_option`, `NV_vertex_program3` | **implemented** | programs are validated and translated to ARB assembly; `glExecuteProgramNV`, `glBindProgramNV`, `glProgramStringNV`, `glTrackMatrixNV`, `glVertexAttrib*NV`, `glCombinerInputParameterListNV` and friends are live |
+| `NV_vertex_program` matrix tracking | **fix** | `glTrackMatrixNV` accepts the ordinary GL enums (`GL_MODELVIEW`, `GL_PROJECTION`, `GL_TEXTURE`) as well as the explicit `*_MATRIX` aliases. Inferno tracks `GL_MODELVIEW` into vertex-program parameters `c[4..7]`; the previous silent identity fallback corrupted fog and matrix-driven vertex parameters. |
 | `NV_fragment_program`, `NV_fragment_program_option`, `NV_fragment_program2` | **implemented** | same translator, `glProgramStringARB`-style binding, named parameters |
 | `NV_register_combiners`, `NV_register_combiners2` | **implemented** | `src/mesa/main/nv_combiners.c` builds a fragment program from the combiner graph; per-stage constants through `glCombinerStageParameterfvNV` |
 | `NV_occlusion_query` | **implemented** | `glBeginOcclusionQueryNV` / `glEndOcclusionQueryNV` on top of the driver query objects |
@@ -199,6 +200,21 @@ comparing with our output. The long archaeology lives in `docs/`; the invariant 
  now allocates the vertex-program `c[]` view for `c[0]` to `c[95]` whenever relative
  addressing is used, while keeping the spec's zero result for true out-of-range
  addresses.
+
+* **Semicolon-separated NV program lines** (`nv_to_arb.c`). The old GeForce3 demo
+ compiler can emit the whole body of a `!!VP1.0` program on one physical line:
+ `MOV ...; DP3 ...; ...; END`. The line parser used to decode the first instruction
+ and silently discard the rest, making the program fail later as invalid at draw
+ time. Blobby Dinosaur's six vertex programs all have that shape. The parser now
+ splits top-level statements on `;` while leaving comments out of the code segment.
+
+* **Correct NV `EXP` lowering** (`nv_to_arb.c`). `EXP` was previously treated as
+ `EX2`, but NV_vertex_program section 2.14.1.10.15 defines it as
+ `x = 2^floor(t.x)`, `y = frac(t.x)`, `z = 2^t.x` (implementation approximation), and
+ `w = 1`. Blobby Dinosaur's Taylor-based deformers read the fractional component, so
+ the previous broadcast `EX2` made Ripple/Wave/Pulsate static and Twist black. The
+ translator now emits FLR, fractional ADD, `EX2(floor)` for x, and direct `EX2(t.x)`
+ for z; the compact oracle `vp_exp_compact` checks both line splitting and semantics.
 
 **Negative result kept on purpose** (so it does not have to be rediscovered)
 
@@ -349,13 +365,17 @@ Programs and the translator
 
 | knob | default | effect |
 |------|---------|--------|
-| `MESA_NV_ATTR_MAP=<bits>` | 0 | maps NV `v[]` onto conventional ARB inputs; 1 = all, bit0 position, bit1 normal, ... (run.sh: 1 for Blobby, 0 for Dusk) |
-| `MESA_NV_RCP_CLAMP=1` | 0 | clamps translated `RCP`/`RSQ` scalar results to +/-1e+37; opt-in for Squid because the global clamp regresses Luna programs (confs/squid*.conf) |
+| `MESA_NV_ATTR_MAP=<bits>` | 0 | maps NV `v[]` (and its symbolic `v[OPOS]`, `v[NRML]`, `v[COL0]`, `v[TEXn]` mnemonics) onto conventional ARB inputs; 1 = all, bit0 position, bit1 normal, ... (run.sh: 1 for Blobby and Inferno, 0 for Dusk) |
+| `MESA_NV_VP_ZERO_SECONDARY=1` | off | forces a generated NV vertex program that never writes `o[COL1]` to emit `result.color.secondary = {0,0,0,0}`; the default register-combiner final stage otherwise reads an undefined secondary varying. Inferno's terrain uses this |
+| `MESA_NV_IMMEDIATE_FLUSH=1` | off | calls `_mesa_flush()` after `glEnd()`, presenting each immediate-mode draw before the following pair. Inferno's GeForce3 sky dome changes state between consecutive triangle-strip `glBegin/glEnd` calls; without the flush the register-combiner primary-alpha map is applied to the wrong strips and the sky flashes |
+| `MESA_NV_RCP_CLAMP=1` | 0 | clamps translated `RCP`/`RSQ` scalar results to +/-1e+37; opt-in for Squid and Inferno because the global clamp regresses Luna programs (confs/squid*.conf, confs/inferno.conf) |
 | `MESA_NV_VSYNC=0|1|2` | 0 | forces GLX/DRI3 swap interval: 1 = reject interval 0, 2 = force exactly 1; in flip mode DRI3 chooses three back buffers (run.sh default global 2) |
 | `MESA_NV_IMM_SWZ=0` | 1 | component-selector folding for NV immediates; set 0 to fall back to the old path |
 | `MESA_NV_CMP_NEG0=1` | off | re-emits the negated predicate (produces `-0.0`) |
 | `MESA_NV_CMP_SENSE=1` | off | emits the translated `CMP` with a positive condition instead of the default negated one (A/B only) |
 | `MESA_NV_PROGRAM_REMAP=0` | on | disables the NV->ARB program remap |
+| `MESA_NV_FORCE_COLOR_SUM=1` | off | forces the GL_NV_vertex_program rule that color sum is active while a vertex program writes COL1/BFC1, even if the application did not enable `GL_COLOR_SUM_EXT` and `GL_LIGHTING` is disabled. Hair's Banks-style specular is written to `o[COL1]`; without this, Mesa drops the secondary color |
+| `MESA_NV_SHININESS_CLAMP=1` | off | compatibility mode for the fixed-function material shininess handling used by legacy GeForce3 demos. Zoltar's Phong highlights otherwise spread over the model; enabling the clamp restores the narrower specular lobe expected by the old NV driver |
 | `MESA_NV_REPLACE=<id:old:new[,...]>` | off | textual substitutions in the ARB program text: both the text our translator produced and the text the application uploaded directly in ARB form |
 | `MESA_NV_ARB_ENV_SHIFT=<n>` | off | shift direct `env[i]` accesses in ARB vertex programs down by `n` when `i` is in `[n,n+4)`; Adrianne's Cg programs place the global viewProj in `env[24..27]`, while the Cg parameter writes land in `env[0..3]` |
 | `MESA_NV_ARB_ENV_SHIFT_IDS=<list\|all>` | all | optional ARB program-id allow-list for the shift above; useful in A/B, not used by the launcher because program ids move between runs |
@@ -368,12 +388,15 @@ Programs and the translator
 | `MESA_NV_TEXSHADER_LOWER=1` | off | lower `GL_TEXTURE_SHADER_NV` conventional and dependent stages inside generated register-combiner fragment programs: simple 1D/2D/rectangle samples, dot products, dependent 2D samples, cube directions, and cube reflection samples. Conventional 1D/2D/rectangle accesses use the projective coordinate: 1D uses `s/q`, 2D and rectangles use `(s/q,t/q)`, matching the NV_texture_shader program list and the 9800 `tc_2d_q` oracle. Grace uses it; without it `GL_SHADER_CONSISTENT_NV` stays false for chains Mesa cannot reproduce |
 | `MESA_NV_TEXSHADER_LOWER_OPS=<list\|all>` | `all` when lowering is enabled | limits the lowering allow-list to selected operations, for A/B isolation of `DOT_PRODUCT_NV`, `DOT_PRODUCT_TEXTURE_2D_NV`, `DOT_PRODUCT_REFLECT_CUBE_MAP_NV`, cube sampling, or other dependent stages |
 | `MESA_NV_POINT_SIZE_TARGET_SCALE=<W>x<H>:<sx>:<sy>[,...]` | off | scales point sprites for exact declared viewport sizes. NV vertex programs that write `o[PSIZ]` are lowered through a temporary and a hidden env parameter, multiplied by `max(sx,sy)`; zink also rescales point-sprite coordinates by `max/sx` and `max/sy` so the visible shape follows the declared axis factors. Grace enhanced uses it for the main viewport, 512x512 floor reflection, and 256x256 reflection targets |
+| `MESA_NV_TEXSHADER_FIXED_COMBINE=1` | off | synthesizes the register-combiner output for a dependent `GL_NV_texture_shader` chain even when the application never enables `GL_REGISTER_COMBINERS_NV`. The original NV hardware ran the texture-shader chain through the combiner datapath; this path passes the final texture-shader RGBA result to conventional output. Bumpy Shiny Patch uses it |
+| `MESA_NV_TEX_TARGET_SAMPLER=1` | off | makes a generated combiner sampler use the texture object bound to the target named by the instruction even when that conventional target was never enabled. Without it, a cube map bound only with `glBindTexture` remains invisible to the sampler atom and the cube lookup samples the empty default. Bumpy Shiny Patch uses it |
 | `MESA_NV_TEXSHADER_DOT_DEBUG=1`, `_SWAPXY=1`, `_COORD=<mode>` | off | diagnostic A/B paths inside the dependent texture-shader lowering: print the computed dependent coordinate instead of sampling it, swap `s` and `t`, or apply a fixed coordinate transform |
 | `MESA_NV_PATCH_BITE_FP`, `_TH`, `_FIND` | off | targeted patches of one translated program (the "bite" pass) |
 | `MESA_NV_KILL_FP=<ids>`, `MESA_NV_KILL_VP=<ids>` | off | make the given programs a no-op. `MESA_NV_KILL_FP` now covers programs uploaded through `glProgramStringARB` as well as `glLoadProgramNV`; Box of Smoke was diagnosed through that ARB path |
 | `MESA_NV_SHOW_TEX=<ids>`, `MESA_NV_SHOW_VAR=<ids>` | off | report texture / variable use of the given programs |
 | `MESA_NV_PARAM_SCOPE=<ctx\\|program\\|shared>` | ctx | where NV program parameters live |
 | `MESA_NV_VP_C_LOCAL=1` | off | read `Cc` in vertex programs from local parameters |
+| `MESA_NV_VP_SCALAR_TEMP=1` | off | makes the NV-to-ARB translator keep scalar vertex-program temporaries as separate scalar registers instead of collapsing them into vector temporaries. Twister's dust-particle offsets otherwise scale as vectors and the particle deformation breaks |
 | `MESA_NV_TXP_SHADOW=0` | on | projective/shadow `TXP` translation used by Nalu's soft shadows |
 | `MESA_NV_TEX_ANISO=<value>` | off | forces a minimum sampler anisotropy level when the application did not request one; larger explicit application values remain in force. Legacy Dusk and Time Machine set `16` |
 | `MESA_NV_TEX_SHADOW` | product default: on (`0` or `no` opts out; Toys overrides it to `0`) | also turns NON-projective `TEX` fetches into shadow fetches: on NV hardware of the era the comparison lived in the texture, so a plain fetch from a depth map with `GL_TEXTURE_COMPARE_REF_TO_TEXTURE` returned 0/1, not the depth. Mad Mod Mike's Cg receivers use plain fetches, so they need it |
@@ -398,6 +421,7 @@ Programs and the translator
 | `MESA_NV_TEX_SGIX_SHADOW=0` | on | accepts the legacy `GL_SGIX_shadow` texture parameter names (`GL_TEXTURE_COMPARE_SGIX` and `GL_TEXTURE_COMPARE_OPERATOR_SGIX`) and maps them onto the ARB depth-compare sampler state. Wolfman's 512x512 shadow map uses the SGIX spelling; without it `glTexParameter` raises `GL_INVALID_ENUM` and the depth compare never reaches the sampler. The same mapping also tells the register-combiner lowering to fetch such depth textures with `SHADOW2D`, so the legacy compare operator is respected |
 | `MESA_NV_ADVERTISE_NV4=0` | **on** | advertises `GL_NV_gpu_program4`, `GL_NV_vertex_program4` and `GL_NV_fragment_program4` in the extension string, count and enumeration. The Cg runtime behind the GeForce 8 demos uses `gp4vp`/`gp4fp` only when the family is visible; Mesa parses that assembly directly. Measured 2026-11-24: Adrianne needs it, and the 14-demo content sweep did not regress |
 | `MESA_NV_ADVERTISE_NV_TF=0` | **on** | advertises `GL_NV_transform_feedback` and `GL_NV_transform_feedback2`. Froggy initializes its skin stream-out through these entry points and reports `Could not initialize transform feedback extention` when they are absent |
+| `MESA_NV_ADVERTISE_NV_VP=1` | off | advertises the legacy `GL_NV_vertex_program*` tokens. Some GeForce3 demos probe the extension string and then use the NV entry points; Hair needs it. It stays opt-in because an application can switch to the NV path merely because the token appears |
 | `MESA_NV_NVTF_REAL=0` | **on** | makes the NV_transform_feedback bridge open and close Mesa's real EXT_transform_feedback sequence. The mapping follows table X.2 of the Khronos specification. Measured 2026-11-25: Froggy's `glEndTransformFeedbackNV` faults unless the end path reads the assembly program's separate linked transform-feedback record |
 | `MESA_NV_SHARED_MUTEX_RECURSIVE=0` | **on** | lets `Shared->Mutex` re-entry succeed when the same thread already holds it. The NV assembly state atoms can create another shader variant while holding the mutex; Froggy deadlocks without the holder check |
 | `MESA_NV_TRACE_EXTXFB=1` | off | traces Mesa's EXT_transform_feedback begin path: source program, linked output record, buffer bindings, flush and stream-output installation. The bridge-level NV calls are traced separately with `MESA_NV_TRACE_NVTF` |
@@ -443,7 +467,7 @@ Textures, formats, swapchain, render targets
 | `MESA_NV_DEPTH_Z24S8=0` | **on** | prefer `Z24_UNORM_S8_UINT` for depth render textures |
 | `MESA_NV_TEX3D_LAYOUT=<auto|vtc|identity|dmaj|split4|split4c|bands|sheets>` | vtc when unset | Default forces the Khronos `GL_NV_texture_compression_vtc` 4x4x4 block order for legacy compressed 3D uploads. `auto` restores the measured heuristic; `identity` disables reordering. `vtc` has the same formula as the older `split4c` candidate. |
 | `MESA_NV_TEX3D_INBLOCK`, `MESA_NV_TEX3D_DEPTH_MAJOR` | auto | in-block order / depth-major volumes; the depth-major value takes `0`/`off`/`no` to disable, `auto` (default) to decide by the continuity score, `all` or `1` to always apply the best candidate, or a comma-separated list of texture ids |
-| `MESA_NV_HILO_Z=<on|off>` | on | signed HILO textures, the historical normal-map format of the NV era, are stored with three signed components: the third one is reconstructed the way the NV sampler does it, so a program fetching them into a three-component destination gets a real z instead of zero (Luna's hero suit was black for this); `off` restores the two-channel storage for an A/B. Unsigned HILO textures (`GL_HILO_NV`, `GL_HILO8_NV`, `GL_HILO16_NV`) are also expanded at upload into RGBA: their H and L components are stored in R and G. This is not controlled by `MESA_NV_HILO_Z`; without it Mad Mod Mike's cube remap table stays incomplete and the sampler fetches the black fallback. |
+| `MESA_NV_HILO_Z=<on|off>` | on | signed HILO textures, the historical normal-map format of the NV era, are stored with three signed components: the third one is reconstructed the way the NV sampler does it, so a program fetching them into a three-component destination gets a real z instead of zero (Luna's hero suit was black for this); `off` restores the two-channel storage for an A/B. Unsigned HILO textures (`GL_HILO_NV`, `GL_HILO8_NV`, `GL_HILO16_NV`) are also expanded at upload into RGBA: their H and L components are stored in R and G. This is not controlled by `MESA_NV_HILO_Z`; without it Mad Mod Mike's cube remap table stays incomplete and the sampler fetches the black fallback. The generic pixel-format validator also recognizes these legacy NV HILO source formats, including `GL_HILO_NV` with `GL_SHORT`, so Bumpy Shiny Patch can upload its dynamic normal map. |
 | `MESA_NV_MIPMAP_3D=0` | **on** | generate mipmaps for compressed non-2D textures |
 | `MESA_NV_TEXALPHA255=1` | off | force DXT alpha to 255 |
 | `MESA_NV_TEXALPHA_QUANT`, `_KILL255`, `_PATTERN`, `_BUMP=<n>`, `_BUMP_DIM`, `_COUNT`, `_DIM`, `_WANTED` | off | the family of A/B switches for DXT alpha uploads |
