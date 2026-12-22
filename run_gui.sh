@@ -12,8 +12,10 @@ CONF_DIR=$DIR/confs
 # Match run.sh: the launcher selects a prefix with NV_WINEPREFIX. The inherited
 # WINEPREFIX value may point at the sandbox default and is not enough here.
 NV_WINEPREFIX=${NV_WINEPREFIX:-$DIR/wineprefix}
+# shellcheck source=tools/nv_demo_paths.sh
+. "$DIR/tools/nv_demo_paths.sh"
 GUI_TITLE='NVIDIA legacy techdemos'
-GUI_TEXT='Select a demo to launch.'
+GUI_TEXT='Installed demos'
 
 if ! command -v zenity >/dev/null 2>&1; then
     printf 'zenity is required for run_gui.sh. Install it, or use ./run.sh directly.\n' >&2
@@ -31,17 +33,36 @@ zen_escape() {
     printf '%s' "${s//&/&&}"
 }
 
-# Chronological GPU families: GeForce3, GeForce4, GeForce FX,
-# GeForce 6800, GeForce 7800, GeForce 8800 and later.  The rows are not
-# installed-filtered here; build_rows skips missing executables.
+# Chronological GPU families: Riva TNT/TNT2, GeForce 256, GeForce 2, GeForce 3,
+# GeForce4, GeForce FX, GeForce 6800, GeForce 7800, GeForce 8800 and later.
+# The rows are not installed-filtered here; build_rows skips missing executables.
 ORDER=(
+    # Riva TNT/TNT2 Demo Suite.
+    zoom ring bee bike
+    principles3d principles3d-enhanced monument-hand monument-pond monument-stone
+
+    # GeForce 256 family.
+    bubble bubble-enhanced
+    grass grass-enhanced
+    crystalball crystalball-enhanced
+    boxster firetruck scorpion wanda
+
+    lightning lightning-enhanced
+    grove grove-enhanced grove9 grove9-enhanced
+    cave cave-config
+    pond pond-enhanced
+    gothic gothic-config
+    creature creature-enhanced
+    toysoldiers toysoldiers-enhanced
+    principles principles-enhanced
+
     zoltar zoltar-enhanced
-    chameleon chameleon-enhanced chameleon-dx
+    chameleon chameleon-enhanced chameleondx chameleonms chameleonms-enhanced
     hair blobbydino inferno inferno-enhanced bumpyshiny
 
     bugs bugs-enhanced
     twister twister-enhanced
-    chameleonlite
+    chameleon-nv17
     grace grace-enhanced
     squid squid-enhanced
     tidepool tidepool-enhanced
@@ -91,26 +112,12 @@ build_rows() {
         [ -n "$exec_path" ] || continue
 
         installed=0
-        for root in \
-            "$NV_WINEPREFIX/drive_c/Program Files (x86)/Nvidia Corporation/Nvidia Demos" \
-            "$NV_WINEPREFIX/drive_c/Program Files (x86)/Nvidia Corporation/NVIDIA Demos" \
-            "$NV_WINEPREFIX/drive_c/Program Files (x86)/NVIDIA Corporation/Nvidia Demos" \
-            "$NV_WINEPREFIX/drive_c/Program Files (x86)/NVIDIA Corporation/NVIDIA Demos" \
-            "$NV_WINEPREFIX/drive_c/Program Files (x86)/NVIDIA Corporation/NVidia demos" \
-            "$NV_WINEPREFIX/drive_c/Program Files/Nvidia Corporation/Nvidia Demos" \
-            "$NV_WINEPREFIX/drive_c/Program Files/Nvidia Corporation/NVIDIA Demos" \
-            "$NV_WINEPREFIX/drive_c/Program Files/NVIDIA Corporation/Nvidia Demos" \
-            "$NV_WINEPREFIX/drive_c/Program Files/NVIDIA Corporation/NVIDIA Demos" \
-            "$NV_WINEPREFIX/drive_c/Program Files/NVIDIA Corporation/NVidia demos"
-        do
-            if [ -f "$root/$exec_path" ]; then
-                installed=1
-                break
-            fi
-        done
+        while IFS= read -r root; do
+            [ -n "$root" ] && [ -f "$root/$exec_path" ] && { installed=1; break; }
+        done < <(nv_demo_existing_roots "$NV_WINEPREFIX")
 
         if [ "$installed" -eq 0 ]; then
-            root=$(find "$NV_WINEPREFIX/drive_c/Program Files" -maxdepth 4 -type d -iname 'Nvidia Demos' 2>/dev/null | head -n 1)
+            root=$(nv_demo_first_root "$NV_WINEPREFIX")
             [ -n "$root" ] && [ -f "$root/$exec_path" ] && installed=1
         fi
 

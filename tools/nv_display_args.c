@@ -11,7 +11,7 @@
      get <file>
      set <file> [--width N] [--height N] [--render-width N] [--render-height N]
                  [--samples N] [--fullscreen true|false]
-                 [--format auto|common|displayargs|cascades|candidate|grace]
+                 [--format auto|common|displayargs|cascades|candidate|grace|toysetup|creaturesetup]
      modes [--list] [--test WxH[@FREQ]] [--set WxH[@FREQ]] [--restore]
 */
 
@@ -24,7 +24,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define MAX_TOKENS 16
+#define MAX_TOKENS 64
 
 enum fmt {
    FMT_UNKNOWN = 0,
@@ -34,7 +34,9 @@ enum fmt {
    FMT_CANDIDATE,
    FMT_DEMOPARAMS,
    FMT_CS,
-   FMT_GRACE
+   FMT_GRACE,
+   FMT_TOYSETUP,
+   FMT_CREATURESETUP
 };
 
 static bool parse_bool(const char *s, bool *out);
@@ -64,6 +66,59 @@ static bool parse_bool(const char *s, bool *out)
    }
 
    return false;
+}
+
+static bool toysetup_is_tail(char **tokens, int n, bool *fullscreen,
+                             int *width, int *height, int *depth,
+                             int *stencil, bool *second_flag)
+{
+   if (n < 6 || tokens == NULL)
+      return false;
+
+   if (!parse_bool(tokens[n - 6], fullscreen))
+      return false;
+
+   if (!parse_bool(tokens[n - 5], second_flag))
+      return false;
+
+   if (!parse_int(tokens[n - 4], width))
+      return false;
+
+   if (!parse_int(tokens[n - 3], height))
+      return false;
+
+   if (!parse_int(tokens[n - 2], depth))
+      return false;
+
+   if (!parse_int(tokens[n - 1], stencil))
+      return false;
+
+   return true;
+}
+
+static bool creaturesetup_is_tail(char **tokens, int n, bool *fullscreen,
+                                  int *width, int *height, int *depth,
+                                  bool *second_flag)
+{
+   if (n < 5 || tokens == NULL)
+      return false;
+
+   if (!parse_bool(tokens[n - 5], fullscreen))
+      return false;
+
+   if (!parse_bool(tokens[n - 4], second_flag))
+      return false;
+
+   if (!parse_int(tokens[n - 3], width))
+      return false;
+
+   if (!parse_int(tokens[n - 2], height))
+      return false;
+
+   if (!parse_int(tokens[n - 1], depth))
+      return false;
+
+   return true;
 }
 
 static bool parse_int(const char *s, int *out)
@@ -194,6 +249,78 @@ static enum fmt detect_format(const char *text)
          return FMT_GRACE;
    }
 
+   {
+      const char *q = text;
+      bool toy_found = false;
+
+      while (*q != 0) {
+         const char *eol = strchr(q, '\n');
+         size_t llen = eol == NULL ? strlen(q) : (size_t)(eol - q);
+         char *content = dup_range(q, llen);
+         char *comment;
+         char *tokens[MAX_TOKENS];
+         int n;
+         bool fs, second;
+         int w, h, depth, stencil;
+
+         if (content == NULL)
+            return FMT_UNKNOWN;
+
+         comment = strstr(content, "//");
+         if (comment != NULL)
+            *comment = 0;
+
+         n = tokenize(content, tokens, MAX_TOKENS);
+         if (toysetup_is_tail(tokens, n, &fs, &w, &h, &depth, &stencil, &second)) {
+            free(content);
+            toy_found = true;
+            break;
+         }
+
+         free(content);
+         q = eol == NULL ? q + llen : eol + 1;
+      }
+
+      if (toy_found)
+         return FMT_TOYSETUP;
+   }
+
+   {
+      const char *q = text;
+      bool creature_found = false;
+
+      while (*q != 0) {
+         const char *eol = strchr(q, '\n');
+         size_t llen = eol == NULL ? strlen(q) : (size_t)(eol - q);
+         char *content = dup_range(q, llen);
+         char *comment;
+         char *tokens[MAX_TOKENS];
+         int n;
+         bool fs, second;
+         int w, h, depth;
+
+         if (content == NULL)
+            return FMT_UNKNOWN;
+
+         comment = strstr(content, "//");
+         if (comment != NULL)
+            *comment = 0;
+
+         n = tokenize(content, tokens, MAX_TOKENS);
+         if (creaturesetup_is_tail(tokens, n, &fs, &w, &h, &depth, &second)) {
+            free(content);
+            creature_found = true;
+            break;
+         }
+
+         free(content);
+         q = eol == NULL ? q + llen : eol + 1;
+      }
+
+      if (creature_found)
+         return FMT_CREATURESETUP;
+   }
+
    p = text;
    while (*p != 0) {
       const char *eol = strchr(p, '\n');
@@ -247,6 +374,8 @@ static const char *fmt_name(enum fmt f)
    case FMT_DEMOPARAMS: return "demoparams";
    case FMT_CS: return "cs";
    case FMT_GRACE: return "grace";
+   case FMT_TOYSETUP: return "toysetup";
+   case FMT_CREATURESETUP: return "creaturesetup";
    case FMT_COMMON: return "common";
    default: return "unknown";
    }
@@ -651,6 +780,107 @@ static bool get_cs(const char *path)
    return found;
 }
 
+static bool get_toysetup(const char *path)
+{
+   char *text = read_file(path, NULL);
+   char *p;
+
+   if (text == NULL)
+      return false;
+
+   p = text;
+   while (*p != 0) {
+      char *eol = strchr(p, '\n');
+      size_t llen = eol == NULL ? strlen(p) : (size_t)(eol - p);
+      char *content = dup_range(p, llen);
+      char *comment;
+      char *tokens[MAX_TOKENS];
+      int n;
+      bool fs, second;
+      int w, h, depth, stencil;
+      char buf[64];
+
+      if (content == NULL) {
+         free(text);
+         return false;
+      }
+
+      comment = strstr(content, "//");
+      if (comment != NULL)
+         *comment = 0;
+
+      n = tokenize(content, tokens, MAX_TOKENS);
+      if (toysetup_is_tail(tokens, n, &fs, &w, &h, &depth, &stencil, &second)) {
+         snprintf(buf, sizeof(buf), "%d", w); print_pair("width", buf);
+         snprintf(buf, sizeof(buf), "%d", h); print_pair("height", buf);
+         snprintf(buf, sizeof(buf), "%d", depth); print_pair("depth", buf);
+         snprintf(buf, sizeof(buf), "%d", stencil); print_pair("stencil", buf);
+         print_pair("fullscreen", fs ? "true" : "false");
+         print_pair("second_flag", second ? "true" : "false");
+
+         free(content);
+         free(text);
+         return true;
+      }
+
+      free(content);
+      p = eol == NULL ? p + llen : eol + 1;
+   }
+
+   free(text);
+   return false;
+}
+
+static bool get_creaturesetup(const char *path)
+{
+   char *text = read_file(path, NULL);
+   char *p;
+
+   if (text == NULL)
+      return false;
+
+   p = text;
+   while (*p != 0) {
+      char *eol = strchr(p, '\n');
+      size_t llen = eol == NULL ? strlen(p) : (size_t)(eol - p);
+      char *content = dup_range(p, llen);
+      char *comment;
+      char *tokens[MAX_TOKENS];
+      int n;
+      bool fs, second;
+      int w, h, depth;
+      char buf[64];
+
+      if (content == NULL) {
+         free(text);
+         return false;
+      }
+
+      comment = strstr(content, "//");
+      if (comment != NULL)
+         *comment = 0;
+
+      n = tokenize(content, tokens, MAX_TOKENS);
+      if (creaturesetup_is_tail(tokens, n, &fs, &w, &h, &depth, &second)) {
+         snprintf(buf, sizeof(buf), "%d", w); print_pair("width", buf);
+         snprintf(buf, sizeof(buf), "%d", h); print_pair("height", buf);
+         snprintf(buf, sizeof(buf), "%d", depth); print_pair("depth", buf);
+         print_pair("fullscreen", fs ? "true" : "false");
+         print_pair("second_flag", second ? "true" : "false");
+
+         free(content);
+         free(text);
+         return true;
+      }
+
+      free(content);
+      p = eol == NULL ? p + llen : eol + 1;
+   }
+
+   free(text);
+   return false;
+}
+
 static int get_cmd(const char *path, enum fmt forced)
 {
    enum fmt fmt = forced;
@@ -677,6 +907,10 @@ static int get_cmd(const char *path, enum fmt forced)
       return get_cs(path) ? 0 : 1;
    case FMT_GRACE:
       return get_grace(path) ? 0 : 1;
+   case FMT_TOYSETUP:
+      return get_toysetup(path) ? 0 : 1;
+   case FMT_CREATURESETUP:
+      return get_creaturesetup(path) ? 0 : 1;
    case FMT_CANDIDATE:
       return parse_candidate(path) ? 0 : 1;
    case FMT_COMMON:
@@ -1512,6 +1746,214 @@ static bool set_cs(char **text, size_t *len,
    return found_any;
 }
 
+static bool set_toysetup(char **text, size_t *len,
+                         const char *width, const char *height,
+                         const char *fullscreen)
+{
+   size_t offset = 0;
+   bool found_any = false;
+
+   while (offset < *len) {
+      char *line;
+      size_t llen;
+      size_t next;
+      char *content;
+      char *comment;
+      char *tokens[MAX_TOKENS];
+      int n;
+      bool fs, second;
+      int w, h, depth, stencil;
+
+      if (!line_at(*text, *len, offset, &line, &llen, &next))
+         return false;
+
+      if (!is_line_comment(line)) {
+         content = dup_range(line, llen);
+         if (content == NULL) {
+            free(line);
+            return false;
+         }
+
+         comment = strstr(content, "//");
+         if (comment != NULL)
+            *comment = 0;
+
+         n = tokenize(content, tokens, MAX_TOKENS);
+         if (toysetup_is_tail(tokens, n, &fs, &w, &h, &depth, &stencil, &second)) {
+            const char *src_comment = strstr(line, "//");
+            size_t out_len;
+            char *out;
+            int i;
+            bool edited = false;
+
+            out_len = strlen(line) + 64;
+            if (width != NULL) out_len += strlen(width);
+            if (height != NULL) out_len += strlen(height);
+            if (fullscreen != NULL) out_len += strlen(fullscreen);
+            out = malloc(out_len);
+            if (out == NULL) {
+               free(content);
+               free(line);
+               return false;
+            }
+
+            out[0] = 0;
+            for (i = 0; i < n; i++) {
+               const char *tok = tokens[i];
+
+               if (i == n - 6 && fullscreen != NULL) {
+                  tok = fullscreen;
+                  edited = true;
+               } else if (i == n - 4 && width != NULL) {
+                  tok = width;
+                  edited = true;
+               } else if (i == n - 3 && height != NULL) {
+                  tok = height;
+                  edited = true;
+               }
+
+               if (i > 0)
+                  strcat(out, " ");
+               strcat(out, tok);
+            }
+
+            if (src_comment != NULL && out[0] != 0) {
+               strcat(out, " ");
+               strcat(out, src_comment);
+            }
+
+            if (edited) {
+               if (!replace_at(text, len, offset, llen, out)) {
+                  free(out);
+                  free(content);
+                  free(line);
+                  return false;
+               }
+               free(out);
+               next = offset + strlen(*text + offset);
+               /* The replacement is on one line. Skip to its next newline. */
+               {
+                  char *nl = strchr(*text + offset, '\n');
+                  next = nl == NULL ? *len : (size_t)(nl - *text) + 1;
+               }
+               found_any = true;
+            }
+         }
+
+         free(content);
+      }
+
+      offset = next;
+      free(line);
+   }
+
+   return found_any;
+}
+
+static bool set_creaturesetup(char **text, size_t *len,
+                              const char *width, const char *height,
+                              const char *fullscreen)
+{
+   size_t offset = 0;
+   bool found_any = false;
+
+   while (offset < *len) {
+      char *line;
+      size_t llen;
+      size_t next;
+      char *content;
+      char *comment;
+      char *tokens[MAX_TOKENS];
+      int n;
+      bool fs, second;
+      int w, h, depth;
+
+      if (!line_at(*text, *len, offset, &line, &llen, &next))
+         return false;
+
+      if (!is_line_comment(line)) {
+         content = dup_range(line, llen);
+         if (content == NULL) {
+            free(line);
+            return false;
+         }
+
+         comment = strstr(content, "//");
+         if (comment != NULL)
+            *comment = 0;
+
+         n = tokenize(content, tokens, MAX_TOKENS);
+         if (creaturesetup_is_tail(tokens, n, &fs, &w, &h, &depth, &second)) {
+            const char *src_comment = strstr(line, "//");
+            size_t out_len;
+            char *out;
+            int i;
+            bool edited = false;
+
+            out_len = strlen(line) + 64;
+            if (width != NULL) out_len += strlen(width);
+            if (height != NULL) out_len += strlen(height);
+            if (fullscreen != NULL) out_len += strlen(fullscreen);
+            out = malloc(out_len);
+            if (out == NULL) {
+               free(content);
+               free(line);
+               return false;
+            }
+
+            out[0] = 0;
+            for (i = 0; i < n; i++) {
+               const char *tok = tokens[i];
+
+               if (i == n - 5 && fullscreen != NULL) {
+                  tok = fullscreen;
+                  edited = true;
+               } else if (i == n - 3 && width != NULL) {
+                  tok = width;
+                  edited = true;
+               } else if (i == n - 2 && height != NULL) {
+                  tok = height;
+                  edited = true;
+               }
+
+               if (i > 0)
+                  strcat(out, " ");
+               strcat(out, tok);
+            }
+
+            if (src_comment != NULL && out[0] != 0) {
+               strcat(out, " ");
+               strcat(out, src_comment);
+            }
+
+            if (edited) {
+               if (!replace_at(text, len, offset, llen, out)) {
+                  free(out);
+                  free(content);
+                  free(line);
+                  return false;
+               }
+               free(out);
+               next = offset + strlen(*text + offset);
+               /* The replacement is on one line. Skip to its next newline. */
+               {
+                  char *nl = strchr(*text + offset, '\n');
+                  next = nl == NULL ? *len : (size_t)(nl - *text) + 1;
+               }
+               found_any = true;
+            }
+         }
+
+         free(content);
+      }
+
+      offset = next;
+      free(line);
+   }
+
+   return found_any;
+}
+
 static bool set_file(const char *path, enum fmt fmt,
                      const char *width, const char *height,
                      const char *rw, const char *rh,
@@ -1543,6 +1985,12 @@ static bool set_file(const char *path, enum fmt fmt,
       break;
    case FMT_GRACE:
       ok = set_grace(&text, &len, width, height, samples, fullscreen);
+      break;
+   case FMT_TOYSETUP:
+      ok = set_toysetup(&text, &len, width, height, fullscreen);
+      break;
+   case FMT_CREATURESETUP:
+      ok = set_creaturesetup(&text, &len, width, height, fullscreen);
       break;
    case FMT_CASCADES:
    case FMT_COMMON:
@@ -1596,6 +2044,10 @@ static enum fmt parse_format_name(const char *s)
       return FMT_CS;
    if (_stricmp(s, "grace") == 0)
       return FMT_GRACE;
+   if (_stricmp(s, "toysetup") == 0)
+      return FMT_TOYSETUP;
+   if (_stricmp(s, "creaturesetup") == 0)
+      return FMT_CREATURESETUP;
    return FMT_UNKNOWN;
 }
 
@@ -1839,7 +2291,7 @@ static void usage(void)
       "             [--samples N] [--scene-target WxH[@SAMPLES]]\n"
       "             [--reflection-target WxH[@SAMPLES]]\n"
       "             [--fullscreen true|false]\n"
-      "             [--format auto|common|displayargs|cascades|candidate|demoparams|cs|grace]\n"
+      "             [--format auto|common|displayargs|cascades|candidate|demoparams|cs|grace|toysetup|creaturesetup]\n"
       "  modes [--list] [--test WxH[@FREQ]] [--set WxH[@FREQ]] [--restore]\n");
 }
 

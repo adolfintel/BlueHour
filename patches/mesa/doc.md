@@ -354,6 +354,17 @@ comparing with our output. The long archaeology lives in `docs/`; the invariant 
  same program, clamping cube directions into [0,1] and choosing the wrong cube face. The
  lab probes `body_fixed_cube_only` and `cube_diag_two_units` show the failure against the
  9800 reference; they pass after this mapping.
+* Legacy `GL_CLAMP` texture wrap modes are no longer turned into coordinate saturation for
+ cube-map samplers. The state tracker previously set `gl_clamp` for any sampler unit whose
+ wrap s/t/r was `GL_CLAMP`, and the ARB/program lowering then saturated the texture
+ coordinate itself. For a cube map that coordinate is the direction vector, not a 2D s/t
+ coordinate, so clamping x and y to `[0,1]` destroyed negative face selection. GeForce2
+ Lightning uses `GL_CLAMP` on its cube face map in the register-combiner shadow/light pass;
+ the local replay overbrightened the NVIDIA plate and selected the wrong faces. Replaying
+ the reference trace at call 391104 now matches the 9800 reference with RMSE about 0.001
+ (previously about 0.135). The lab probe `tools/nv_lab/probes/nv_lightning_pass.c`, mode
+ `glsl_face_nx`, proves the face-color regression directly: the fixed cube sampler selects
+ NEGATIVE_X green instead of POSITIVE_Z magenta.
 
 ### 2.4 Behaviour knobs
 
@@ -399,6 +410,8 @@ Programs and the translator
 | `MESA_NV_VP_SCALAR_TEMP=1` | off | makes the NV-to-ARB translator keep scalar vertex-program temporaries as separate scalar registers instead of collapsing them into vector temporaries. Twister's dust-particle offsets otherwise scale as vectors and the particle deformation breaks |
 | `MESA_NV_TXP_SHADOW=0` | on | projective/shadow `TXP` translation used by Nalu's soft shadows |
 | `MESA_NV_TEX_ANISO=<value>` | off | forces a minimum sampler anisotropy level when the application did not request one; larger explicit application values remain in force. Legacy Dusk and Time Machine set `16` |
+| `MESA_NV_CUBE_LEGACY_MIRROR=1` | off | replaces cube-map face-edge wrap modes with mirrored repeat for `GL_TEXTURE_CUBE_MAP` and `GL_TEXTURE_CUBE_MAP_ARRAY`. GeForce2-era Lightning sets legacy `GL_CLAMP` on its 32x32 cube maps and the real hardware samples across cube face edges; the normal non-seamless sampler path clamps them and draws a wide false shadow across the NVIDIA plate. The 9800 video and the interactive hardware trace both match when this compatibility rule is active |
+| `MESA_NV_EXT_VERTEX_WEIGHTING=1` | off | advertises and accepts the discontinued `GL_EXT_vertex_weighting` entry points and the second modelview stack (`MODELVIEW0_EXT`/`MODELVIEW1_EXT`, current vertex weight, vertex weight array). Small Pond (`NvWavesGL.exe`) calls `glVertexWeightPointerEXT()` without checking the extension; without it the demo aborts with `invalid enumerant`. This compatibility shim keeps the legacy calls valid, but it does not implement the full two-modelview skinning transform, so it stays opt-in per profile and is enabled by `pond` |
 | `MESA_NV_TEX_SHADOW` | product default: on (`0` or `no` opts out; Toys overrides it to `0`) | also turns NON-projective `TEX` fetches into shadow fetches: on NV hardware of the era the comparison lived in the texture, so a plain fetch from a depth map with `GL_TEXTURE_COMPARE_REF_TO_TEXTURE` returned 0/1, not the depth. Mad Mod Mike's Cg receivers use plain fetches, so they need it |
 | `MESA_NV_TEX_SCALAR_FORCE_ONE=1` | off | Cg `f1tex*` one-channel fetches arrive as ARB `TEX R.x, coord, texture[N], target`. This rule replaces the whole scalar read with exactly `1.0` and does not emit the texture read. The two filters below restrict which scalar reads are replaced |
 | `MESA_NV_TEX_SCALAR_PROGRAMS=<needle[,...]>` | all programs | optional substring filter over the program text. Cg programs leave `# source file: ...`, so a rule can be limited to one named shader. Froggy does not need this in production, but it remains useful as a narrow A/B or safety net |
@@ -455,7 +468,7 @@ Raster, vertex state, bitmaps
 | `MESA_NV_LEGACY_SHADOW_SWAP=0` | **on** | compare function arriving in the compare-mode field |
 | `MESA_NV_ARB_TEX_SHADOW` | product default: on | mark a plain ARB `TEX 2D` as a shadow fetch when the Cg debug comments declare `sampler2DSHADOW` on that unit. `=0` or `no` opts out |
 | `MESA_NV_LEGACY_BUFFERS=1` | off | legacy buffer bindings (set by run.sh for `BugLooker.exe`) |
-| `MESA_NV_ARRAY_ONCE=1` | off | upload each vertex array only once (Vulcan experiment; correctness then relies on the sampling self-check) |
+| `MESA_NV_ARRAY_ONCE=1` | off | upload each vertex array only once (Vulcan experiment; correctness then relies on the sampling self-check). Never enable it for `TREE9.EXE`/Grove9: the pointer-keyed cache repeatedly allocates client arrays and the experiment froze the desktop under VRAM pressure |
 
 Textures, formats, swapchain, render targets
 

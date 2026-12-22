@@ -2574,6 +2574,48 @@ index 0000000..4e790bf
 +wglFreeMemoryNV(void *pointer);
 +
 +#endif /* NV_ARRAY_RANGE_H */
+diff --git a/src/mesa/glapi/glapi/gen/EXT_vertex_weighting.xml b/src/mesa/glapi/glapi/gen/EXT_vertex_weighting.xml
+new file mode 100644
+index 0000000..2ef1a73
+--- /dev/null
++++ b/src/mesa/glapi/glapi/gen/EXT_vertex_weighting.xml
+@@ -0,0 +1,36 @@
++<?xml version="1.0"?>
++<!DOCTYPE OpenGLAPI SYSTEM "gl_API.dtd">
++
++<OpenGLAPI>
++
++<category name="GL_EXT_vertex_weighting" number="188">
++
++    <enum name="MODELVIEW1_STACK_DEPTH_EXT"            value="0x8502"/>
++    <enum name="MODELVIEW1_MATRIX_EXT"                 value="0x8506"/>
++    <enum name="VERTEX_WEIGHTING_EXT"                  value="0x8509"/>
++    <enum name="MODELVIEW1_EXT"                        value="0x850A"/>
++    <enum name="CURRENT_VERTEX_WEIGHT_EXT"             value="0x850B"/>
++    <enum name="VERTEX_WEIGHT_ARRAY_EXT"               value="0x850C"/>
++    <enum name="VERTEX_WEIGHT_ARRAY_SIZE_EXT"          value="0x850D"/>
++    <enum name="VERTEX_WEIGHT_ARRAY_TYPE_EXT"          value="0x850E"/>
++    <enum name="VERTEX_WEIGHT_ARRAY_STRIDE_EXT"        value="0x850F"/>
++    <enum name="VERTEX_WEIGHT_ARRAY_POINTER_EXT"       value="0x8510"/>
++
++    <function name="VertexWeightfEXT">
++        <param name="weight" type="GLfloat"/>
++    </function>
++
++    <function name="VertexWeightfvEXT">
++        <param name="weight" type="const GLfloat *"/>
++    </function>
++
++    <function name="VertexWeightPointerEXT">
++        <param name="size" type="GLint"/>
++        <param name="type" type="GLenum"/>
++        <param name="stride" type="GLsizeiptr"/>
++        <param name="pointer" type="const GLvoid *"/>
++    </function>
++
++</category>
++
++</OpenGLAPI>
 diff --git a/src/mesa/glapi/glapi/gen/NVX_conditional_render.xml b/src/mesa/glapi/glapi/gen/NVX_conditional_render.xml
 new file mode 100644
 index 0000000..d3b7196
@@ -3139,7 +3181,7 @@ index 0000000..ed46196
 +
 +</OpenGLAPI>
 diff --git a/src/mesa/glapi/glapi/gen/gl_API.xml b/src/mesa/glapi/glapi/gen/gl_API.xml
-index dcce935..b966c0f 100644
+index dcce935..90a8944 100644
 --- a/src/mesa/glapi/glapi/gen/gl_API.xml
 +++ b/src/mesa/glapi/glapi/gen/gl_API.xml
 @@ -9726,7 +9726,7 @@
@@ -3359,7 +3401,15 @@ index dcce935..b966c0f 100644
          <param name="pname" type="GLenum"/>
          <param name="params" type="const GLint *"/>
      </function>
-@@ -11133,4 +11133,20 @@
+@@ -11123,6 +11123,7 @@
+ <xi:include href="EXT_external_objects.xml" xmlns:xi="http://www.w3.org/2001/XInclude"/>
+ <xi:include href="EXT_external_objects_fd.xml" xmlns:xi="http://www.w3.org/2001/XInclude"/>
+ <xi:include href="EXT_external_objects_win32.xml" xmlns:xi="http://www.w3.org/2001/XInclude"/>
++<xi:include href="EXT_vertex_weighting.xml" xmlns:xi="http://www.w3.org/2001/XInclude"/>
+ 
+ <xi:include href="NV_viewport_swizzle.xml" xmlns:xi="http://www.w3.org/2001/XInclude"/>
+ 
+@@ -11133,4 +11134,20 @@
  
  <xi:include href="EXT_mesh_shader.xml" xmlns:xi="http://www.w3.org/2001/XInclude"/>
  
@@ -3381,10 +3431,10 @@ index dcce935..b966c0f 100644
 +
  </OpenGLAPI>
 diff --git a/src/mesa/glapi/glapi/gen/static_data.py b/src/mesa/glapi/glapi/gen/static_data.py
-index 42396ff..1c49662 100644
+index 42396ff..f8f35aa 100644
 --- a/src/mesa/glapi/glapi/gen/static_data.py
 +++ b/src/mesa/glapi/glapi/gen/static_data.py
-@@ -1666,6 +1666,78 @@ all_functions = [
+@@ -1666,6 +1666,81 @@ all_functions = [
      "GetnHistogramARB",
      "GetnMinmaxARB",
      "GetnSeparableFilterARB",
@@ -3421,6 +3471,9 @@ index 42396ff..1c49662 100644
 +    "FlushPixelDataRangeNV",
 +    "VertexArrayRangeNV",
 +    "FlushVertexArrayRangeNV",
++    "VertexWeightfEXT",
++    "VertexWeightfvEXT",
++    "VertexWeightPointerEXT",
 +    "PointParameteriNV",
 +    "PointParameterivNV",
 +    "GenProgramsNV",
@@ -3483,6 +3536,18 @@ index 87702d1..e7e27c5 100644
 +  dependencies : [dep_thread, idep_mesautil, idep_compiler, idep_nir_headers],
    build_by_default : false,
  )
+diff --git a/src/mesa/glapi/meson.build b/src/mesa/glapi/meson.build
+index 5136477..235471a 100644
+--- a/src/mesa/glapi/meson.build
++++ b/src/mesa/glapi/meson.build
+@@ -107,6 +107,7 @@ glapi_xml_py_deps = files(
+   'glapi/gen/EXT_texture_storage.xml',
+   'glapi/gen/EXT_transform_feedback.xml',
+   'glapi/gen/EXT_vertex_attrib_64bit.xml',
++  'glapi/gen/EXT_vertex_weighting.xml',
+   'glapi/gen/EXT_window_rectangles.xml',
+   'glapi/gen/GL3x.xml',
+   'glapi/gen/GL4x.xml',
 diff --git a/src/mesa/main/api_arrayelt.c b/src/mesa/main/api_arrayelt.c
 index b5cfb94..45e0c4e 100644
 --- a/src/mesa/main/api_arrayelt.c
@@ -5947,10 +6012,18 @@ index d9a8bee..0b5d933 100644
  /*@}*/
  
 diff --git a/src/mesa/main/consts_exts.h b/src/mesa/main/consts_exts.h
-index b25923e..66c8a02 100644
+index b25923e..14db54f 100644
 --- a/src/mesa/main/consts_exts.h
 +++ b/src/mesa/main/consts_exts.h
-@@ -274,6 +274,26 @@ struct gl_extensions
+@@ -218,6 +218,7 @@ struct gl_extensions
+    GLboolean EXT_transform_feedback;
+    GLboolean EXT_timer_query;
+    GLboolean EXT_vertex_array_bgra;
++   GLboolean EXT_vertex_weighting;
+    GLboolean EXT_window_rectangles;
+    GLboolean OES_copy_image;
+    GLboolean OES_primitive_bounding_box;
+@@ -274,6 +275,26 @@ struct gl_extensions
     GLboolean NV_conditional_render;
     GLboolean NV_copy_depth_to_color;
     GLboolean NV_copy_image;
@@ -6224,7 +6297,7 @@ index bc32ed8..997e073 100644
     if (ctx->RenderMode == GL_RENDER) {
        /* Truncate, to satisfy conformance tests (matches SGI's OpenGL). */
 diff --git a/src/mesa/main/enable.c b/src/mesa/main/enable.c
-index 9af858a..377498f 100644
+index 9af858a..4fedc39 100644
 --- a/src/mesa/main/enable.c
 +++ b/src/mesa/main/enable.c
 @@ -35,7 +35,9 @@
@@ -6262,7 +6335,20 @@ index 9af858a..377498f 100644
     switch (cap) {
        case GL_VERTEX_ARRAY:
           vao_state(ctx, vao, VERT_ATTRIB_POS, state);
-@@ -137,6 +157,21 @@ client_state(struct gl_context *ctx, struct gl_vertex_array_object* vao,
+@@ -127,6 +147,12 @@ client_state(struct gl_context *ctx, struct gl_vertex_array_object* vao,
+          vao_state(ctx, vao, VERT_ATTRIB_COLOR1, state);
+          break;
+ 
++      case GL_VERTEX_WEIGHT_ARRAY_EXT:
++         if (!_mesa_has_EXT_vertex_weighting(ctx))
++            goto invalid_enum_error;
++         ctx->NV.VertexWeighting.ArrayEnabled = state;
++         return;
++
+       case GL_POINT_SIZE_ARRAY_OES:
+          if (ctx->VertexProgram.PointSizeEnabled != state) {
+             FLUSH_VERTICES(ctx, ctx->st->lower_point_size ? _NEW_PROGRAM : 0,
+@@ -137,6 +163,21 @@ client_state(struct gl_context *ctx, struct gl_vertex_array_object* vao,
           vao_state(ctx, vao, VERT_ATTRIB_POINT_SIZE, state);
           break;
  
@@ -6284,7 +6370,7 @@ index 9af858a..377498f 100644
        /* GL_NV_primitive_restart */
        case GL_PRIMITIVE_RESTART_NV:
           if (!_mesa_has_NV_primitive_restart(ctx))
-@@ -322,10 +357,11 @@ get_texcoord_unit(struct gl_context *ctx)
+@@ -322,10 +363,11 @@ get_texcoord_unit(struct gl_context *ctx)
   * \return GL_TRUE if state is changing or GL_FALSE if no change
   */
  static GLboolean
@@ -6298,7 +6384,7 @@ index 9af858a..377498f 100644
     if (!texUnit)
        return GL_FALSE;
  
-@@ -340,6 +376,12 @@ enable_texture(struct gl_context *ctx, GLboolean state, GLbitfield texBit)
+@@ -340,6 +382,12 @@ enable_texture(struct gl_context *ctx, GLboolean state, GLbitfield texBit)
     return GL_TRUE;
  }
  
@@ -6311,7 +6397,7 @@ index 9af858a..377498f 100644
  
  /**
   * Helper function to enable or disable GL_MULTISAMPLE, skipping the check for
-@@ -480,9 +522,59 @@ _mesa_set_framebuffer_srgb(struct gl_context *ctx, GLboolean state)
+@@ -480,9 +528,59 @@ _mesa_set_framebuffer_srgb(struct gl_context *ctx, GLboolean state)
   * are effectivly present before updating. Notifies the driver via
   * dd_function_table::Enable.
   */
@@ -6371,7 +6457,7 @@ index 9af858a..377498f 100644
     switch (cap) {
        case GL_ALPHA_TEST:
           if (!_mesa_is_desktop_gl_compat(ctx) && !_mesa_is_gles1(ctx))
-@@ -1151,6 +1243,20 @@ _mesa_set_enable(struct gl_context *ctx, GLenum cap, GLboolean state)
+@@ -1151,6 +1249,20 @@ _mesa_set_enable(struct gl_context *ctx, GLenum cap, GLboolean state)
           ctx->Transform.RasterPositionUnclipped = state;
           break;
  
@@ -6392,7 +6478,7 @@ index 9af858a..377498f 100644
        /* GL_ARB_point_sprite */
        case GL_POINT_SPRITE:
           if (!(_mesa_is_desktop_gl_compat(ctx) &&
-@@ -1165,7 +1271,9 @@ _mesa_set_enable(struct gl_context *ctx, GLenum cap, GLboolean state)
+@@ -1165,7 +1277,9 @@ _mesa_set_enable(struct gl_context *ctx, GLenum cap, GLboolean state)
           break;
  
        case GL_VERTEX_PROGRAM_ARB:
@@ -6403,7 +6489,7 @@ index 9af858a..377498f 100644
              goto invalid_enum_error;
           if (ctx->VertexProgram.Enabled == state)
              return;
-@@ -1230,7 +1338,9 @@ _mesa_set_enable(struct gl_context *ctx, GLenum cap, GLboolean state)
+@@ -1230,7 +1344,9 @@ _mesa_set_enable(struct gl_context *ctx, GLenum cap, GLboolean state)
           break;
  
        case GL_FRAGMENT_PROGRAM_ARB:
@@ -6414,7 +6500,7 @@ index 9af858a..377498f 100644
              goto invalid_enum_error;
           if (ctx->FragmentProgram.Enabled == state)
              return;
-@@ -1239,6 +1349,33 @@ _mesa_set_enable(struct gl_context *ctx, GLenum cap, GLboolean state)
+@@ -1239,6 +1355,33 @@ _mesa_set_enable(struct gl_context *ctx, GLenum cap, GLboolean state)
           _mesa_update_valid_to_render_state(ctx);
           break;
  
@@ -6448,7 +6534,22 @@ index 9af858a..377498f 100644
        /* GL_EXT_depth_bounds_test */
        case GL_DEPTH_BOUNDS_TEST_EXT:
           if (!_mesa_has_EXT_depth_bounds_test(ctx))
-@@ -1444,6 +1581,7 @@ invalid_enum_error:
+@@ -1426,6 +1569,14 @@ _mesa_set_enable(struct gl_context *ctx, GLenum cap, GLboolean state)
+          _mesa_update_valid_to_render_state(ctx);
+          break;
+ 
++      case GL_VERTEX_WEIGHTING_EXT:
++         if (!_mesa_has_EXT_vertex_weighting(ctx))
++            goto invalid_enum_error;
++         if (ctx->NV.VertexWeighting.Enabled != state) {
++            ctx->NV.VertexWeighting.Enabled = state;
++         }
++         return;
++
+       default:
+          goto invalid_enum_error;
+    }
+@@ -1444,6 +1595,7 @@ invalid_enum_error:
  void GLAPIENTRY
  _mesa_Enable( GLenum cap )
  {
@@ -6456,7 +6557,7 @@ index 9af858a..377498f 100644
     GET_CURRENT_CONTEXT(ctx);
  
     _mesa_set_enable( ctx, cap, GL_TRUE );
-@@ -1457,6 +1595,7 @@ _mesa_Enable( GLenum cap )
+@@ -1457,6 +1609,7 @@ _mesa_Enable( GLenum cap )
  void GLAPIENTRY
  _mesa_Disable( GLenum cap )
  {
@@ -6464,7 +6565,7 @@ index 9af858a..377498f 100644
     GET_CURRENT_CONTEXT(ctx);
  
     _mesa_set_enable( ctx, cap, GL_FALSE );
-@@ -1947,6 +2086,12 @@ _mesa_IsEnabled( GLenum cap )
+@@ -1947,6 +2100,12 @@ _mesa_IsEnabled( GLenum cap )
              goto invalid_enum_error;
           return ctx->Transform.RasterPositionUnclipped;
  
@@ -6477,7 +6578,7 @@ index 9af858a..377498f 100644
        /* GL_ARB_point_sprite */
        case GL_POINT_SPRITE:
           if (!(_mesa_is_desktop_gl_compat(ctx) &&
-@@ -1956,7 +2101,9 @@ _mesa_IsEnabled( GLenum cap )
+@@ -1956,7 +2115,9 @@ _mesa_IsEnabled( GLenum cap )
           return ctx->Point.PointSprite;
  
        case GL_VERTEX_PROGRAM_ARB:
@@ -6488,7 +6589,7 @@ index 9af858a..377498f 100644
              goto invalid_enum_error;
           return ctx->VertexProgram.Enabled;
        case GL_VERTEX_PROGRAM_POINT_SIZE_ARB:
-@@ -1985,10 +2132,22 @@ _mesa_IsEnabled( GLenum cap )
+@@ -1985,10 +2146,22 @@ _mesa_IsEnabled( GLenum cap )
           return ctx->Stencil.TestTwoSide;
  
        case GL_FRAGMENT_PROGRAM_ARB:
@@ -6552,7 +6653,7 @@ index 58e152e..49fc48b 100644
        if (do_output) {
           mesa_log_if_debug(MESA_LOG_ERROR, s2);
 diff --git a/src/mesa/main/extensions.c b/src/mesa/main/extensions.c
-index ad9617d..bbb2564 100644
+index ad9617d..99dc569 100644
 --- a/src/mesa/main/extensions.c
 +++ b/src/mesa/main/extensions.c
 @@ -30,6 +30,7 @@
@@ -6563,7 +6664,7 @@ index ad9617d..bbb2564 100644
  
  #include "util/glheader.h"
  
-@@ -294,6 +295,36 @@ _mesa_init_extensions(struct gl_extensions *extensions)
+@@ -294,6 +295,45 @@ _mesa_init_extensions(struct gl_extensions *extensions)
     extensions->MESA_framebuffer_flip_y = GL_TRUE;
  
     extensions->NV_copy_image = GL_TRUE;
@@ -6597,10 +6698,19 @@ index ad9617d..bbb2564 100644
 +   extensions->NV_fragment_program_option = GL_TRUE;
 +   extensions->NV_fragment_program2 = GL_TRUE;
 +
++   /* GL_EXT_vertex_weighting was removed from NVIDIA drivers in the GeForce FX
++    * era. Some NRender-era demos (notably NvWavesGL/Small Pond) call its
++    * entry points unconditionally. This compatibility shim accepts the legacy
++    * API and the second modelview stack; advertise it only for profiles that
++    * explicitly ask for it, so unrelated applications do not see a partial
++    * implementation. */
++   if (nv_getenv_cached("MESA_NV_EXT_VERTEX_WEIGHTING"))
++      extensions->EXT_vertex_weighting = GL_TRUE;
++
     extensions->NV_fog_distance = GL_TRUE;
     extensions->NV_texture_env_combine4 = GL_TRUE;
     extensions->NV_texture_rectangle = GL_TRUE;
-@@ -351,6 +382,54 @@ extension_compare(const void *p1, const void *p2)
+@@ -351,6 +391,54 @@ extension_compare(const void *p1, const void *p2)
   * Construct the GL_EXTENSIONS string.  Called the first time that
   * glGetString(GL_EXTENSIONS) is called.
   */
@@ -6655,7 +6765,7 @@ index ad9617d..bbb2564 100644
  GLubyte*
  _mesa_make_extension_string(struct gl_context *ctx)
  {
-@@ -391,6 +470,19 @@ _mesa_make_extension_string(struct gl_context *ctx)
+@@ -391,6 +479,19 @@ _mesa_make_extension_string(struct gl_context *ctx)
        if (unrecognized_extensions.names[k])
           length += 1 + strlen(unrecognized_extensions.names[k]); /* +1 for space */
  
@@ -6675,7 +6785,7 @@ index ad9617d..bbb2564 100644
     exts = calloc(align_uintptr(length + 1, 4), sizeof(char));
     if (exts == NULL) {
        return NULL;
-@@ -427,7 +519,24 @@ _mesa_make_extension_string(struct gl_context *ctx)
+@@ -427,7 +528,24 @@ _mesa_make_extension_string(struct gl_context *ctx)
           strcat(exts, " ");
        }
     }
@@ -6701,7 +6811,7 @@ index ad9617d..bbb2564 100644
     return (GLubyte *) exts;
  }
  
-@@ -452,6 +561,12 @@ _mesa_get_extension_count(struct gl_context *ctx)
+@@ -452,6 +570,12 @@ _mesa_get_extension_count(struct gl_context *ctx)
        if (unrecognized_extensions.names[k])
           ctx->Extensions.Count++;
     }
@@ -6714,7 +6824,7 @@ index ad9617d..bbb2564 100644
     return ctx->Extensions.Count;
  }
  
-@@ -481,5 +596,26 @@ _mesa_get_enabled_extension(struct gl_context *ctx, GLuint index)
+@@ -481,5 +605,26 @@ _mesa_get_enabled_extension(struct gl_context *ctx, GLuint index)
              ++n;
        }
     }
@@ -6742,7 +6852,7 @@ index ad9617d..bbb2564 100644
     return NULL;
  }
 diff --git a/src/mesa/main/extensions_table.h b/src/mesa/main/extensions_table.h
-index ecfc6cd..c0a137e 100644
+index ecfc6cd..a34b5b7 100644
 --- a/src/mesa/main/extensions_table.h
 +++ b/src/mesa/main/extensions_table.h
 @@ -352,6 +352,13 @@ EXT(EXT_texture_sRGB_RG8                    , EXT_texture_sRGB_RG8
@@ -6759,7 +6869,15 @@ index ecfc6cd..c0a137e 100644
  EXT(EXT_texture_snorm                       , EXT_texture_snorm                      , GLL, GLC,  x ,  x , 2009)
  EXT(EXT_texture_storage                     , dummy_true                             , GLL, GLC,  x , ES2, 2009)
  EXT(EXT_texture_storage_compression         , dummy_true                             ,  x ,  x ,  x ,  30, 2021)
-@@ -417,6 +424,24 @@ EXT(NV_conservative_raster_pre_snap         , NV_conservative_raster_pre_snap
+@@ -364,6 +371,7 @@ EXT(EXT_unpack_subimage                     , dummy_true
+ EXT(EXT_vertex_array                        , dummy_true                             , GLL,  x ,  x ,  x , 1995)
+ EXT(EXT_vertex_array_bgra                   , EXT_vertex_array_bgra                  , GLL, GLC,  x ,  x , 2008)
+ EXT(EXT_vertex_attrib_64bit                 , ARB_vertex_attrib_64bit                ,  32, GLC,  x ,  x , 2010)
++EXT(EXT_vertex_weighting                    , EXT_vertex_weighting                   , GLL,  x ,  x ,  x , 1999)
+ EXT(EXT_window_rectangles                   , EXT_window_rectangles                  , GLL, GLC,  x ,  30, 2016)
+ 
+ EXT(GREMEDY_string_marker                   , GREMEDY_string_marker                  , GLL, GLC,  x ,  x , 2007)
+@@ -417,6 +425,24 @@ EXT(NV_conservative_raster_pre_snap         , NV_conservative_raster_pre_snap
  EXT(NV_conservative_raster_pre_snap_triangles, NV_conservative_raster_pre_snap_triangles, GLL, GLC, ES1, ES2, 2015)
  EXT(NV_copy_depth_to_color                  , NV_copy_depth_to_color                 , GLL,  x ,  x ,  x,  2001)
  EXT(NV_copy_image                           , NV_copy_image                          , GLL, GLC,  x ,  x,  2009)
@@ -7805,7 +7923,7 @@ index 014106c..058458a 100644
           if (!_mesa_is_desktop_gl_compat(ctx) && !_mesa_is_gles1(ctx))
              goto invalid_target;
 diff --git a/src/mesa/main/matrix.c b/src/mesa/main/matrix.c
-index 8e771f7..5e56425 100644
+index 8e771f7..13f7ec5 100644
 --- a/src/mesa/main/matrix.c
 +++ b/src/mesa/main/matrix.c
 @@ -36,6 +36,7 @@
@@ -7816,7 +7934,18 @@ index 8e771f7..5e56425 100644
  
  #include "context.h"
  #include "enums.h"
-@@ -89,6 +90,23 @@ get_named_matrix_stack(struct gl_context *ctx, GLenum mode, const char* caller)
+@@ -53,6 +54,10 @@ get_named_matrix_stack(struct gl_context *ctx, GLenum mode, const char* caller)
+    switch (mode) {
+    case GL_MODELVIEW:
+       return &ctx->ModelviewMatrixStack;
++   case GL_MODELVIEW1_EXT:
++      if (_mesa_has_EXT_vertex_weighting(ctx))
++         return &ctx->Modelview1MatrixStack;
++      return NULL;
+    case GL_PROJECTION:
+       return &ctx->ProjectionMatrixStack;
+    case GL_TEXTURE:
+@@ -89,6 +94,23 @@ get_named_matrix_stack(struct gl_context *ctx, GLenum mode, const char* caller)
              return &ctx->ProgramMatrixStack[m];
        }
        FALLTHROUGH;
@@ -7840,7 +7969,7 @@ index 8e771f7..5e56425 100644
     default:
        break;
     }
-@@ -143,6 +161,7 @@ static void matrix_frustum(struct gl_matrix_stack* stack,
+@@ -143,6 +165,7 @@ static void matrix_frustum(struct gl_matrix_stack* stack,
   * the top matrix of the current matrix stack and sets
   * __struct gl_contextRec::NewState.
   */
@@ -7848,7 +7977,7 @@ index 8e771f7..5e56425 100644
  void GLAPIENTRY
  _mesa_Frustum( GLdouble left, GLdouble right,
                 GLdouble bottom, GLdouble top,
-@@ -154,9 +173,11 @@ _mesa_Frustum( GLdouble left, GLdouble right,
+@@ -154,9 +177,11 @@ _mesa_Frustum( GLdouble left, GLdouble right,
  			         (GLfloat) bottom, (GLfloat) top,
  			         (GLfloat) nearval, (GLfloat) farval,
                    "glFrustum");
@@ -7860,6 +7989,23 @@ index 8e771f7..5e56425 100644
  void GLAPIENTRY
  _mesa_MatrixFrustumEXT( GLenum matrixMode,
                          GLdouble left, GLdouble right,
+@@ -1020,6 +1045,8 @@ void _mesa_init_matrix( struct gl_context * ctx )
+    /* Initialize matrix stacks */
+    init_matrix_stack(&ctx->ModelviewMatrixStack, MAX_MODELVIEW_STACK_DEPTH,
+                      _NEW_MODELVIEW);
++   init_matrix_stack(&ctx->Modelview1MatrixStack, MAX_MODELVIEW_STACK_DEPTH,
++                     _NEW_MODELVIEW);
+    init_matrix_stack(&ctx->ProjectionMatrixStack, MAX_PROJECTION_STACK_DEPTH,
+                      _NEW_PROJECTION);
+    for (i = 0; i < ARRAY_SIZE(ctx->TextureMatrixStack); i++)
+@@ -1047,6 +1074,7 @@ void _mesa_free_matrix_data( struct gl_context *ctx )
+    GLuint i;
+ 
+    free_matrix_stack(&ctx->ModelviewMatrixStack);
++   free_matrix_stack(&ctx->Modelview1MatrixStack);
+    free_matrix_stack(&ctx->ProjectionMatrixStack);
+    for (i = 0; i < ARRAY_SIZE(ctx->TextureMatrixStack); i++)
+       free_matrix_stack(&ctx->TextureMatrixStack[i]);
 diff --git a/src/mesa/main/mipmap.c b/src/mesa/main/mipmap.c
 index d7dfa13..7951e63 100644
 --- a/src/mesa/main/mipmap.c
@@ -7945,7 +8091,7 @@ index d7dfa13..7951e63 100644
        generate_mipmap_compressed(ctx, target, texObj, srcImage, maxLevel);
     } else {
 diff --git a/src/mesa/main/mtypes.h b/src/mesa/main/mtypes.h
-index 5822d53..85ee97c 100644
+index 5822d53..9e90cff 100644
 --- a/src/mesa/main/mtypes.h
 +++ b/src/mesa/main/mtypes.h
 @@ -41,6 +41,7 @@
@@ -8097,7 +8243,7 @@ index 5822d53..85ee97c 100644
     struct gl_program *DefaultVertexProgram;
     struct gl_program *DefaultFragmentProgram;
     /*@}*/
-@@ -3260,6 +3356,182 @@ struct gl_dispatch
+@@ -3260,6 +3356,197 @@ struct gl_dispatch
   * Think of this as a base class from which device drivers will derive
   * sub classes.
   */
@@ -8196,6 +8342,21 @@ index 5822d53..85ee97c 100644
 +      const void *Pointer;
 +   } VertexArrayRange;
 +
++   /** GL_EXT_vertex_weighting. This is the legacy two-modelview skinning
++       * extension used by NRender-era demos. The state is kept separately
++       * from the core arrays because the fixed-function backend in this Mesa
++       * version does not consume it yet; the entry points exist so that
++       * applications such as NvWavesGL do not call null OpenGL pointers. */
++   struct {
++      GLboolean Enabled;
++      GLboolean ArrayEnabled;
++      GLfloat Weight;
++      GLint Size;
++      GLenum Type;
++      GLsizeiptr Stride;
++      const void *Pointer;
++   } VertexWeighting;
++
 +   /**
 +       * GL_NV_vertex_program: mirror of the registers holding the current values v[0..15], written by
 +       * glVertexAttrib*NvNV. They are CONTEXT registers (not the ARB generic attributes): in Nalu
@@ -8280,7 +8441,15 @@ index 5822d53..85ee97c 100644
  struct gl_context
  {
     /** State possibly shared with other contexts in the address space */
-@@ -3466,6 +3738,9 @@ struct gl_context
+@@ -3347,6 +3634,7 @@ struct gl_context
+    /** \name The various 4x4 matrix stacks */
+    /*@{*/
+    struct gl_matrix_stack ModelviewMatrixStack;
++   struct gl_matrix_stack Modelview1MatrixStack;   /* GL_EXT_vertex_weighting */
+    struct gl_matrix_stack ProjectionMatrixStack;
+    struct gl_matrix_stack TextureMatrixStack[MAX_TEXTURE_UNITS];
+    struct gl_matrix_stack ProgramMatrixStack[MAX_PROGRAM_MATRICES];
+@@ -3466,6 +3754,9 @@ struct gl_context
  
     struct gl_query_state Query;  /**< occlusion, timer queries */
  
@@ -11916,10 +12085,10 @@ index 0000000..88bceb0
 +#endif /* NV_COMBINERS_H */
 diff --git a/src/mesa/main/nv_extensions.c b/src/mesa/main/nv_extensions.c
 new file mode 100644
-index 0000000..45ab2af
+index 0000000..ab2d13a
 --- /dev/null
 +++ b/src/mesa/main/nv_extensions.c
-@@ -0,0 +1,4087 @@
+@@ -0,0 +1,4143 @@
 +/*
 + * Support for the legacy NVIDIA OpenGL extensions that Mesa implements in the
 + * core (i.e. driver independently): GL_NV_fence, GL_NV_occlusion_query,
@@ -16006,6 +16175,62 @@ index 0000000..45ab2af
 +   FLUSH_VERTICES(ctx, _NEW_PROGRAM_CONSTANTS | _NEW_POINT, GL_POINT_BIT);
 +   ST_SET_STATES(ctx->NewDriverState,
 +                 ctx->DriverFlags.NewShaderConstants[MESA_SHADER_VERTEX]);
++}
++
++void GLAPIENTRY
++_mesa_VertexWeightfEXT(GLfloat weight)
++{
++   GET_CURRENT_CONTEXT(ctx);
++
++   if (!_mesa_has_EXT_vertex_weighting(ctx)) {
++      _mesa_error(ctx, GL_INVALID_OPERATION, "glVertexWeightfEXT(not supported)");
++      return;
++   }
++
++   ctx->NV.VertexWeighting.Weight = weight;
++}
++
++
++void GLAPIENTRY
++_mesa_VertexWeightfvEXT(const GLfloat *weight)
++{
++   GET_CURRENT_CONTEXT(ctx);
++
++   if (!_mesa_has_EXT_vertex_weighting(ctx)) {
++      _mesa_error(ctx, GL_INVALID_OPERATION, "glVertexWeightfvEXT(not supported)");
++      return;
++   }
++
++   if (!weight) {
++      _mesa_error(ctx, GL_INVALID_VALUE, "glVertexWeightfvEXT(weight=NULL)");
++      return;
++   }
++
++   ctx->NV.VertexWeighting.Weight = weight[0];
++}
++
++
++void GLAPIENTRY
++_mesa_VertexWeightPointerEXT(GLint size, GLenum type, GLsizeiptr stride,
++                             const void *pointer)
++{
++   GET_CURRENT_CONTEXT(ctx);
++
++   if (!_mesa_has_EXT_vertex_weighting(ctx)) {
++      _mesa_error(ctx, GL_INVALID_OPERATION, "glVertexWeightPointerEXT(not supported)");
++      return;
++   }
++
++   if (size != 1 || type != GL_FLOAT) {
++      _mesa_error(ctx, GL_INVALID_VALUE, "glVertexWeightPointerEXT(size=%d type=%s)",
++                  size, _mesa_enum_to_string(type));
++      return;
++   }
++
++   ctx->NV.VertexWeighting.Size = size;
++   ctx->NV.VertexWeighting.Type = type;
++   ctx->NV.VertexWeighting.Stride = stride;
++   ctx->NV.VertexWeighting.Pointer = pointer;
 +}
 diff --git a/src/mesa/main/nv_extensions.h b/src/mesa/main/nv_extensions.h
 new file mode 100644
@@ -32986,7 +33211,7 @@ index 086a914..0a26c9b 100644
     cso_set_rasterizer(st->cso_context, raster);
  }
 diff --git a/src/mesa/state_tracker/st_atom_sampler.c b/src/mesa/state_tracker/st_atom_sampler.c
-index 4302b9e..cb7f204 100644
+index 4302b9e..db4538a 100644
 --- a/src/mesa/state_tracker/st_atom_sampler.c
 +++ b/src/mesa/state_tracker/st_atom_sampler.c
 @@ -33,6 +33,7 @@
@@ -32997,7 +33222,7 @@ index 4302b9e..cb7f204 100644
  #include "main/glformats.h"
  #include "main/samplerobj.h"
  #include "main/teximage.h"
-@@ -96,6 +97,58 @@ st_convert_sampler(const struct st_context *st,
+@@ -96,6 +97,76 @@ st_convert_sampler(const struct st_context *st,
  
     sampler->lod_bias += tex_unit_lod_bias;
  
@@ -33053,10 +33278,28 @@ index 4302b9e..cb7f204 100644
 +      }
 +   }
 +
++   /* nv-legacy (FEATURE): MESA_NV_CUBE_LEGACY_MIRROR=1 forces cube-map face-edge
++    * wrap modes to mirrored repeat. GeForce2-era NVIDIA hardware sampled cube maps
++    * across face edges in a way that our non-seamless sampler path does not reproduce
++    * when the legacy application set GL_CLAMP. Lightning uses GL_CLAMP on its 32x32
++    * cube maps in the register-combiner shadow/light passes. With the app's normal
++    * clamp modes the electric-ray pass draws a wide false shadow across the NVIDIA
++    * plate. The 9800 video and interactive trace show no such shadow; forcing mirrored
++    * face-edge wrap on cube samplers reproduces the hardware result. The knob is opt-in
++    * and affects only GL_TEXTURE_CUBE_MAP and GL_TEXTURE_CUBE_MAP_ARRAY.
++    */
++   if (nv_getenv_cached("MESA_NV_CUBE_LEGACY_MIRROR") != NULL &&
++       (texobj->Target == GL_TEXTURE_CUBE_MAP ||
++        texobj->Target == GL_TEXTURE_CUBE_MAP_ARRAY)) {
++      sampler->wrap_s = PIPE_TEX_WRAP_MIRROR_REPEAT;
++      sampler->wrap_t = PIPE_TEX_WRAP_MIRROR_REPEAT;
++      sampler->wrap_r = PIPE_TEX_WRAP_MIRROR_REPEAT;
++   }
++
     /* Check that only wrap modes using the border color have the first bit
      * set.
      */
-@@ -179,8 +232,17 @@ st_convert_sampler(const struct st_context *st,
+@@ -179,8 +250,17 @@ st_convert_sampler(const struct st_context *st,
        GLenum texBaseFormat = _mesa_base_tex_image(texobj)->_BaseFormat;
  
        if (texBaseFormat == GL_DEPTH_COMPONENT ||
@@ -33075,7 +33318,7 @@ index 4302b9e..cb7f204 100644
     }
  }
  
-@@ -241,15 +303,41 @@ update_shader_samplers(struct st_context *st,
+@@ -241,15 +321,41 @@ update_shader_samplers(struct st_context *st,
     for (unit = 0; samplers_used; unit++, samplers_used >>= 1) {
        struct pipe_sampler_state *sampler = samplers + unit;
        unsigned tex_unit = prog->SamplerUnits[unit];
@@ -33122,7 +33365,7 @@ index 4302b9e..cb7f204 100644
        } else {
           states[unit] = NULL;
 diff --git a/src/mesa/state_tracker/st_atom_shader.c b/src/mesa/state_tracker/st_atom_shader.c
-index 51ce170..c675efd 100644
+index 51ce170..3043ed6 100644
 --- a/src/mesa/state_tracker/st_atom_shader.c
 +++ b/src/mesa/state_tracker/st_atom_shader.c
 @@ -38,10 +38,12 @@
@@ -33158,7 +33401,7 @@ index 51ce170..c675efd 100644
  static void
  update_gl_clamp(struct st_context *st, struct gl_program *prog, uint32_t *gl_clamp)
  {
-@@ -86,24 +101,29 @@ update_gl_clamp(struct st_context *st, struct gl_program *prog, uint32_t *gl_cla
+@@ -86,24 +101,40 @@ update_gl_clamp(struct st_context *st, struct gl_program *prog, uint32_t *gl_cla
     unsigned unit;
     /* same as st_atom_sampler.c */
     for (unit = 0; samplers_used; unit++, samplers_used >>= 1) {
@@ -33195,6 +33438,17 @@ index 51ce170..c675efd 100644
 +      if (!texobj || texobj->Target == GL_TEXTURE_BUFFER)
 +         continue;
 +
++      /* GL_CLAMP on a cube map is a legacy wrap mode for the per-face s/t
++       * coordinates; it must not pre-clamp the cube direction before the face
++       * selection. The sampler itself handles cube wrapping. Without this rule,
++       * a cube sampler whose wrap_s/wrap_t are GL_CLAMP gets its x/y directions
++       * saturated to [0,1], and negative faces sample the wrong face. GeForce2
++       * Lightning uses GL_CLAMP on the cube face map and the electric-ray shadow
++       * pass becomes wrong. */
++      if (texobj->Target == GL_TEXTURE_CUBE_MAP ||
++          texobj->Target == GL_TEXTURE_CUBE_MAP_ARRAY)
++         continue;
++
 +      msamp = _mesa_get_samplerobj(st->ctx, tex_unit);
 +      if (is_wrap_gl_clamp(msamp->Attrib.WrapS))
 +         gl_clamp[0] |= BITFIELD64_BIT(unit);
@@ -33205,7 +33459,7 @@ index 51ce170..c675efd 100644
     }
  }
  
-@@ -172,7 +192,6 @@ st_update_fp( struct st_context *st )
+@@ -172,7 +203,6 @@ st_update_fp( struct st_context *st )
              struct gl_texture_object *tex_obj =
                  _mesa_get_tex_unit(st->ctx, fp->SamplerUnits[i])->_Current;
              GLenum16 baseFormat = _mesa_base_tex_image(tex_obj)->_BaseFormat;
@@ -33213,7 +33467,7 @@ index 51ce170..c675efd 100644
              if (baseFormat == GL_DEPTH_COMPONENT ||
                  baseFormat == GL_DEPTH_STENCIL)
                 key.depth_textures |= BITFIELD_BIT(i);
-@@ -182,9 +201,9 @@ st_update_fp( struct st_context *st )
+@@ -182,9 +212,9 @@ st_update_fp( struct st_context *st )
        key.external = st_get_external_sampler_key(st, fp);
        update_gl_clamp(st, st->ctx->FragmentProgram._Current, key.gl_clamp);
  
@@ -33225,7 +33479,7 @@ index 51ce170..c675efd 100644
     }
  
     _mesa_reference_program(st->ctx, &st->fp, fp);
-@@ -205,6 +224,10 @@ st_update_vp( struct st_context *st )
+@@ -205,6 +235,10 @@ st_update_vp( struct st_context *st )
      */
     struct gl_program *vp = st->ctx->VertexProgram._Current;
  
@@ -33236,7 +33490,7 @@ index 51ce170..c675efd 100644
     if (!vp) {
        _mesa_reference_program(st->ctx, &st->vp, NULL);
        cso_set_vertex_shader_handle(st->cso_context, NULL);
-@@ -212,14 +235,21 @@ st_update_vp( struct st_context *st )
+@@ -212,14 +246,21 @@ st_update_vp( struct st_context *st )
     }
  
     if (st->shader_has_one_variant[MESA_SHADER_VERTEX] &&
@@ -33259,7 +33513,7 @@ index 51ce170..c675efd 100644
  
        /* When this is true, we will add an extra input to the vertex
         * shader translation (for edgeflags), an extra output with
-@@ -237,6 +267,9 @@ st_update_vp( struct st_context *st )
+@@ -237,6 +278,9 @@ st_update_vp( struct st_context *st )
                            VARYING_SLOT_BFC0 |
                            VARYING_SLOT_BFC1));
  
@@ -33269,7 +33523,7 @@ index 51ce170..c675efd 100644
        if (!st->ctx->GeometryProgram._Current &&
            !st->ctx->TessEvalProgram._Current) {
           /* _NEW_POINT */
-@@ -247,17 +280,33 @@ st_update_vp( struct st_context *st )
+@@ -247,17 +291,33 @@ st_update_vp( struct st_context *st )
              key.lower_ucp = st->ctx->Transform.ClipPlanesEnabled;
        }
  
@@ -33305,7 +33559,7 @@ index 51ce170..c675efd 100644
  }
  
  
-@@ -272,7 +321,10 @@ st_update_common_program(struct st_context *st, struct gl_program *prog,
+@@ -272,7 +332,10 @@ st_update_common_program(struct st_context *st, struct gl_program *prog,
  
     _mesa_reference_program(st->ctx, dst, prog);
  
@@ -33317,7 +33571,7 @@ index 51ce170..c675efd 100644
        return prog->variants->driver_shader;
  
     struct st_common_variant_key key;
-@@ -281,6 +333,7 @@ st_update_common_program(struct st_context *st, struct gl_program *prog,
+@@ -281,6 +344,7 @@ st_update_common_program(struct st_context *st, struct gl_program *prog,
     memset(&key, 0, sizeof(key));
  
     key.st = st->screen->caps.shareable_shaders ? NULL : st;
@@ -33325,7 +33579,7 @@ index 51ce170..c675efd 100644
  
     if (pipe_shader == MESA_SHADER_GEOMETRY ||
         pipe_shader == MESA_SHADER_TESS_EVAL) {
-@@ -303,9 +356,9 @@ st_update_common_program(struct st_context *st, struct gl_program *prog,
+@@ -303,9 +367,9 @@ st_update_common_program(struct st_context *st, struct gl_program *prog,
  
     update_gl_clamp(st, prog, key.gl_clamp);
  

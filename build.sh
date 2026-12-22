@@ -18,6 +18,7 @@
 #   ./build.sh --mesa-only         Mesa only
 #   ./build.sh --wine-only         Wine only
 #   ./build.sh --dxvk-only         the patched 32-bit DXVK DLLs only
+#   ./build.sh --tools-only        build the helper tools required by install/run
 #   ./build.sh --no-dxvk           do not build DXVK
 #   ./build.sh --fresh             re-clone the sources from scratch
 #   ./build.sh --reconfigure       re-apply the build options (meson/configure)
@@ -108,6 +109,21 @@ DXVK_SUBMODULE_DXBC_SPIRV=${DXVK_SUBMODULE_DXBC_SPIRV:-43d274a81abd3196725b2e6f9
 DXVK_SUBMODULE_LIBDISPLAY_INFO=${DXVK_SUBMODULE_LIBDISPLAY_INFO:-e31831929007a7b46c4150a43597a2ba73d0db76}
 DXVK_SUBMODULE_DXBC_SPIRV_SPIRV_HEADERS=${DXVK_SUBMODULE_DXBC_SPIRV_SPIRV_HEADERS:-c8ad050fcb29e42a2f57d9f59e97488f465c436d}
 
+# D7VK is a D3D7/D3D6/D3D5/D3D3 translation layer based on DXVK. Toy Soldiers
+# (GeForce2 techdemo 11) needs it because Wine's native Direct3D7 path freezes
+# after a few frames. It is cloned recursively from WinterSnowfall/d7vk and is
+# not built by the normal Mesa+Wine+DXVK default; ask for it with --d7vk.
+D7VK_URL=${D7VK_URL:-https://github.com/WinterSnowfall/d7vk}
+D7VK_REF=${D7VK_REF:-devel}
+D7VK_DEFAULT_BRANCH=${D7VK_DEFAULT_BRANCH:-devel}
+D7VK_SEEN_COMMIT=${D7VK_SEEN_COMMIT:-${D7VK_COMMIT_VISTO:-73b8daf0afc884113c176c578d36f0c4c427a53a}}
+D7VK_SUBMODULE_INCLUDE_DIRECTX=${D7VK_SUBMODULE_INCLUDE_DIRECTX:-9df86f2341616ef1888ae59919feaa6d4fad693d}
+D7VK_SUBMODULE_INCLUDE_SPIRV=${D7VK_SUBMODULE_INCLUDE_SPIRV:-04f10f650d514df88b76d25e83db360142c7b174}
+D7VK_SUBMODULE_INCLUDE_VULKAN=${D7VK_SUBMODULE_INCLUDE_VULKAN:-6802bb4733b63ed5efd3adb308a6c885ef180ea1}
+D7VK_SUBMODULE_DXBC_SPIRV=${D7VK_SUBMODULE_DXBC_SPIRV:-2ecf5bc90a18faf8ed54d2e54f5bb973fdfc445f}
+D7VK_SUBMODULE_LIBDISPLAY_INFO=${D7VK_SUBMODULE_LIBDISPLAY_INFO:-e31831929007a7b46c4150a43597a2ba73d0db76}
+D7VK_SUBMODULE_DXBC_SPIRV_SPIRV_HEADERS=${D7VK_SUBMODULE_DXBC_SPIRV_SPIRV_HEADERS:-c8ad050fcb29e42a2f57d9f59e97488f465c436d}
+
 # The Mesa patches are applied in fileName order:
 #   0001-nv-legacy-features.patch    the NV features (what makes the demos work)
 #   0002-nv-legacy-diagnostics.patch tracing/dumping/experimental switches
@@ -125,6 +141,9 @@ WINE_PATCH_DIR="$DIR/patches/wine"
 # tools/make_nv_dxvk_patches.py.
 DXVK_PATCH_DIR="$DIR/patches/dxvk"
 DXVK_WITH_DIAG=${DXVK_WITH_DIAG:-1}
+# D7VK has one features series and no diagnostics layer for now:
+#   0001-nv-legacy-features.patch  Toy Soldiers cube guards + signed stage1
+D7VK_PATCH_DIR="$DIR/patches/d7vk"
 # OPTIONAL series: probes and pure experiments, not needed to run the demos.
 # It is applied only when asked for (--wine-diag or WINE_WITH_DIAG=1), so the
 # default build stays minimal.  Note: the main series cannot be reduced further:
@@ -169,12 +188,15 @@ if [ -d "$SRC/dxvk-src" ] || [ ! -d "$SRC/dxvk" ]; then
 else
     DXVK_SRC=${DXVK_SRC:-$SRC/dxvk}
 fi
+D7VK_SRC=${D7VK_SRC:-$SRC/d7vk-src}
 MESA_BUILD=${MESA_BUILD:-$OUT/work-mesa}
 MESA_PREFIX=${MESA_PREFIX:-$OUT/mesa}
 WINE_BUILD=${WINE_BUILD:-$OUT/work-wine}
 WINE_PREFIX=${WINE_PREFIX:-$OUT/wine}
 DXVK_BUILD=${DXVK_BUILD:-$OUT/work-dxvk}
 DXVK_PREFIX=${DXVK_PREFIX:-$OUT/dxvk}
+D7VK_BUILD=${D7VK_BUILD:-$OUT/work-d7vk}
+D7VK_PREFIX=${D7VK_PREFIX:-$OUT/d7vk}
 
 MESA_DRIVERS=${MESA_DRIVERS:-zink}
 MESA_VULKAN=${MESA_VULKAN:-}
@@ -194,8 +216,8 @@ WINE_ARCHS=${WINE_ARCHS:-i386,x86_64}
 WINE_EXTRA_CONFIGURE=${WINE_EXTRA_CONFIGURE:-}
 DXVK_BUILDTYPE=${DXVK_BUILDTYPE:-debugoptimized}
 DXVK_EXTRA_OPTS=${DXVK_EXTRA_OPTS:-}
-DXVK_BUILDTYPE=${DXVK_BUILDTYPE:-debugoptimized}
-DXVK_EXTRA_OPTS=${DXVK_EXTRA_OPTS:-}
+D7VK_BUILDTYPE=${D7VK_BUILDTYPE:-debugoptimized}
+D7VK_EXTRA_OPTS=${D7VK_EXTRA_OPTS:-}
 # JOBS: the default is every core (nproc), which is 32 on this machine.
 #
 # This used to be capped by the memory the host had available, and the reason was real, so
@@ -236,6 +258,8 @@ fi
 DO_MESA=1
 DO_WINE=1
 DO_DXVK=1
+DO_D7VK=0
+ONLY_TOOLS=0
 CONFIGURE_ONLY=0
 NO_PATCHES=0
 RECONFIGURE=0
@@ -290,10 +314,14 @@ pristine_tree() {
 
 while [ $# -gt 0 ]; do
     case "$1" in
-        --mesa-only)      DO_WINE=0; DO_DXVK=0 ;;
-        --wine-only)      DO_MESA=0; DO_DXVK=0 ;;
-        --dxvk-only)      DO_MESA=0; DO_WINE=0; DO_DXVK=1 ;;
+        --mesa-only)      DO_WINE=0; DO_DXVK=0; DO_D7VK=0 ;;
+        --wine-only)      DO_MESA=0; DO_DXVK=0; DO_D7VK=0 ;;
+        --dxvk-only)      DO_MESA=0; DO_WINE=0; DO_DXVK=1; DO_D7VK=0 ;;
+        --tools-only)     DO_MESA=0; DO_WINE=0; DO_DXVK=0; DO_D7VK=0; ONLY_TOOLS=1 ;;
         --no-dxvk)        DO_DXVK=0 ;;
+        --d7vk)           DO_D7VK=1 ;;
+        --d7vk-only)      DO_MESA=0; DO_WINE=0; DO_DXVK=0; DO_D7VK=1 ;;
+        --no-d7vk)        DO_D7VK=0 ;;
         --configure-only) CONFIGURE_ONLY=1 ;;
         --reconfigure)    RECONFIGURE=1 ;;
         --wine-diag)      WINE_WITH_DIAG=1 ;;
@@ -310,8 +338,8 @@ while [ $# -gt 0 ]; do
         --no-patches)     NO_PATCHES=1 ;;
         --clean-wine|--pulisci-wine)   CLEAN_WINE=1 ;;
         --fresh)          FRESH=1 ;;
-        --src)            [ $# -ge 2 ] || die "--src needs a directory"; SRC=$2; MESA_SRC=$SRC/mesa; WINE_SRC=$SRC/wine; DXVK_SRC=$SRC/dxvk-src; shift ;;
-        --out)            [ $# -ge 2 ] || die "--out needs a directory"; OUT=$2; MESA_BUILD=$OUT/work-mesa; WINE_BUILD=$OUT/work-wine; DXVK_BUILD=$OUT/work-dxvk; MESA_PREFIX=$OUT/mesa; WINE_PREFIX=$OUT/wine; DXVK_PREFIX=$OUT/dxvk; OUT_EXPLICIT=1; shift ;;
+        --src)            [ $# -ge 2 ] || die "--src needs a directory"; SRC=$2; MESA_SRC=$SRC/mesa; WINE_SRC=$SRC/wine; DXVK_SRC=$SRC/dxvk-src; D7VK_SRC=$SRC/d7vk-src; shift ;;
+        --out)            [ $# -ge 2 ] || die "--out needs a directory"; OUT=$2; MESA_BUILD=$OUT/work-mesa; WINE_BUILD=$OUT/work-wine; DXVK_BUILD=$OUT/work-dxvk; D7VK_BUILD=$OUT/work-d7vk; MESA_PREFIX=$OUT/mesa; WINE_PREFIX=$OUT/wine; DXVK_PREFIX=$OUT/dxvk; D7VK_PREFIX=$OUT/d7vk; OUT_EXPLICIT=1; shift ;;
         -h|--help)        sed -n '2,/^set -eu$/p' "$0" | sed '$d'; exit 0 ;;
         *) echo "unknown option: $1" >&2; exit 2 ;;
     esac
@@ -332,9 +360,11 @@ if [ "$BUILD_MODE" = release ] && [ "$OUT_EXPLICIT" != 1 ] && [ "$OUT" = "$DIR/b
     MESA_BUILD=$OUT/work-mesa
     WINE_BUILD=$OUT/work-wine
     DXVK_BUILD=$OUT/work-dxvk
+    D7VK_BUILD=$OUT/work-d7vk
     MESA_PREFIX=$OUT/mesa
     WINE_PREFIX=$OUT/wine
     DXVK_PREFIX=$OUT/dxvk
+    D7VK_PREFIX=$OUT/d7vk
     say "release mode: writing to $OUT (pass --out or NV_BUILD to choose another place)"
 fi
 
@@ -1160,6 +1190,216 @@ build_dxvk() {
     say "installed: $DXVK_PREFIX/x32"
 }
 
+# ---------------------------------------------------------------------------
+# D7VK
+# ---------------------------------------------------------------------------
+# D7VK is not part of the OpenGL stack. It is here because GeForce2 Toy Soldiers
+# is a DirectDraw/Direct3D7 demo whose native Wine path freezes after a few
+# frames. D7VK proxies Wine's DirectDraw surfaces through a Vulkan-backed D3D9
+# layer and exposes D3D7. It is a separate project from DXVK and is not built
+# by the default full toolchain unless --d7vk is requested.
+
+d7vk_is_dirty() {
+    local src=$1
+    [ -d "$src/.git" ] || return 1
+    if [ -n "$(cd "$src" && git status --porcelain --untracked-files=no 2>/dev/null)" ]; then
+        return 0
+    fi
+    if ! (cd "$src" && git submodule foreach --quiet --recursive 'test -z "$(git status --porcelain --untracked-files=no)"') >/dev/null 2>&1; then
+        return 0
+    fi
+    return 1
+}
+
+d7vk_restore_pristine() {
+    local src=$1
+    [ -d "$src/.git" ] || return 0
+    if [ "$NO_PATCHES" = "1" ]; then
+        return 0
+    fi
+    if d7vk_is_dirty "$src"; then
+        say "D7VK source is dirty: restoring the pristine base because patches/d7vk is the source of truth"
+        (cd "$src" && git reset -q --hard HEAD) || die "D7VK git reset failed in $src"
+        (cd "$src" && git submodule update --init --recursive) ||
+            die "D7VK submodule restore failed in $src"
+        (cd "$src" && git submodule foreach --quiet --recursive 'git reset -q --hard HEAD') || true
+    fi
+}
+
+fetch_d7vk_src() {
+    local dest=$D7VK_SRC
+    if [ "$FRESH" = "1" ] && [ -d "$dest" ]; then
+        say "removing $dest (--fresh)"
+        rm -rf "$dest"
+    fi
+
+    if [ -d "$dest/.git" ]; then
+        have=$(git_head "$dest")
+        if [ -z "$have" ] || [ "$have" = "(not git)" ]; then
+            say "  ERROR: $dest has .git but no valid HEAD (interrupted clone?)"
+            die "delete $dest and try again, or use --fresh"
+        fi
+        say "source already present: $dest (HEAD $have)"
+        if [ "$have" != "$D7VK_SEEN_COMMIT" ]; then
+            if d7vk_is_dirty "$dest"; then
+                say "  notice: the tree has local changes: NOT resetting it (use --fresh for the pinned D7VK commit)"
+            else
+                say "  HEAD differs from the pinned D7VK commit: trying to move it to $D7VK_SEEN_COMMIT"
+                (cd "$dest" && git fetch origin "$D7VK_SEEN_COMMIT" && git checkout -q FETCH_HEAD) ||
+                (cd "$dest" && git fetch origin "$D7VK_DEFAULT_BRANCH" && git checkout -q "$D7VK_SEEN_COMMIT") ||
+                    say "  notice: the update did not work, using the current tree"
+                (cd "$dest" && git submodule update --init --recursive) ||
+                    die "git submodule update failed in $dest"
+            fi
+        fi
+    else
+        if [ -d "$dest" ] && [ ! -d "$dest/.git" ] && [ -n "$(ls -A "$dest" 2>/dev/null)" ]; then
+            say "  ERROR: $dest exists, is not empty and is not a git repository"
+            die "delete $dest (or use --fresh), or point at a tree you already have: D7VK_SRC=/path/to/d7vk"
+        fi
+        mkdir -p "$(dirname "$dest")"
+        say "recursive clone $D7VK_URL (ref $D7VK_DEFAULT_BRANCH, then pinned commit $D7VK_SEEN_COMMIT) -> $dest"
+        git clone --branch "$D7VK_DEFAULT_BRANCH" --recurse-submodules "$D7VK_URL" "$dest" ||
+            die "clone failed: $D7VK_URL $D7VK_DEFAULT_BRANCH"
+        (cd "$dest" && git checkout -q "$D7VK_SEEN_COMMIT" && git submodule update --init --recursive) ||
+        (cd "$dest" && git fetch origin "$D7VK_SEEN_COMMIT" && git checkout -q FETCH_HEAD && git submodule update --init --recursive) ||
+            say "  WARNING: cannot check out D7VK_SEEN_COMMIT $D7VK_SEEN_COMMIT; continuing with $D7VK_DEFAULT_BRANCH"
+    fi
+
+    head=$(git_head "$dest")
+    say "  HEAD: $head  $(cd "$dest" && git log -1 --format='%ad %s' --date=short 2>/dev/null)"
+    if [ -n "$D7VK_SEEN_COMMIT" ] && [ "$head" != "$D7VK_SEEN_COMMIT" ]; then
+        say "  WARNING: HEAD $head differs from $D7VK_SEEN_COMMIT (the commit the patch was proven against)"
+    fi
+
+    (cd "$dest" && git submodule update --init --recursive) ||
+        die "git submodule update failed in $dest"
+    d7vk_verify_submodule_pin "$dest" include/native/directx "$D7VK_SUBMODULE_INCLUDE_DIRECTX" || return 1
+    d7vk_verify_submodule_pin "$dest" include/spirv "$D7VK_SUBMODULE_INCLUDE_SPIRV" || return 1
+    d7vk_verify_submodule_pin "$dest" include/vulkan "$D7VK_SUBMODULE_INCLUDE_VULKAN" || return 1
+    d7vk_verify_submodule_pin "$dest" subprojects/dxbc-spirv "$D7VK_SUBMODULE_DXBC_SPIRV" || return 1
+    d7vk_verify_submodule_pin "$dest" subprojects/dxbc-spirv/submodules/spirv_headers "$D7VK_SUBMODULE_DXBC_SPIRV_SPIRV_HEADERS" || return 1
+    d7vk_verify_submodule_pin "$dest" subprojects/libdisplay-info "$D7VK_SUBMODULE_LIBDISPLAY_INFO" || return 1
+}
+
+d7vk_verify_submodule_pin() {
+    local dest=$1 path=$2 expected=$3 actual
+    [ -n "$path" ] && [ -n "$expected" ] || return 0
+    actual=$(cd "$dest" && git -C "$path" rev-parse HEAD 2>/dev/null) || {
+        say "  ERROR: D7VK submodule is missing: $path"
+        return 1
+    }
+    if [ "$actual" != "$expected" ]; then
+        say "  D7VK submodule $path is at $actual, expected $expected"
+        (cd "$dest" && git -C "$path" fetch origin "$expected" && git checkout -q FETCH_HEAD) ||
+            (cd "$dest" && git submodule update --init --checkout "$path") || return 1
+        actual=$(cd "$dest" && git -C "$path" rev-parse HEAD 2>/dev/null) || return 1
+        if [ "$actual" != "$expected" ]; then
+            say "  ERROR: cannot pin D7VK submodule $path to $expected"
+            return 1
+        fi
+    fi
+    return 0
+}
+
+d7vk_configure_options() {
+    local cross_file=$D7VK_SRC/build-win32.txt
+    D7VK_OPTS=()
+    [ -f "$cross_file" ] || die "D7VK cross file missing: $cross_file"
+    D7VK_OPTS+=( --cross-file "$cross_file" )
+    D7VK_OPTS+=( "--buildtype=$D7VK_BUILDTYPE" )
+    D7VK_OPTS+=( -Denable_dxgi=true -Denable_ddraw=true )
+    D7VK_OPTS+=( -Denable_d3d8=true -Denable_d3d9=true )
+    D7VK_OPTS+=( -Denable_d3d10=false -Denable_d3d11=false )
+    if [ "$BUILD_MODE" = release ]; then
+        D7VK_OPTS+=( -Dstrip=true -Db_ndebug=true )
+    elif [ "$BUILD_MODE" = debug ]; then
+        D7VK_OPTS+=( -Ddebug=true -Dstrip=false -Db_ndebug=false )
+    fi
+    D7VK_OPTS+=( "-Dc_link_args=-static-libstdc++ -static-libgcc" )
+    D7VK_OPTS+=( "-Dcpp_link_args=-static-libstdc++ -static-libgcc -lm" )
+    if [ -n "$D7VK_EXTRA_OPTS" ]; then
+        eval "D7VK_OPTS+=( $D7VK_EXTRA_OPTS )"
+    fi
+}
+
+install_d7vk_dlls() {
+    local f dest
+    mkdir -p "$D7VK_PREFIX/x32"
+    local dlls=(
+        src/dxgi/dxgi.dll
+        src/d3d8/d3d8.dll
+        src/ddraw/ddraw.dll
+    )
+    local copied=0 missing=()
+    for f in "${dlls[@]}"; do
+        if [ -f "$D7VK_BUILD/$f" ]; then
+            cp -f "$D7VK_BUILD/$f" "$D7VK_PREFIX/x32/$(basename "$f")"
+            if command -v i686-w64-mingw32-strip >/dev/null 2>&1; then
+                i686-w64-mingw32-strip --strip-unneeded "$D7VK_PREFIX/x32/$(basename "$f")" 2>/dev/null || true
+            fi
+            copied=$((copied+1))
+        else
+            missing+=("$f")
+        fi
+    done
+    [ "$copied" = 3 ] || say "D7VK: copied $copied DLLs, missing: ${missing[*]}"
+    [ "$copied" -gt 0 ] || die "no D7VK DLLs were copied: the build did not produce ddraw.dll"
+    if [ "$copied" = 3 ]; then
+        say "D7VK: copied 3 32-bit DLLs into $D7VK_PREFIX/x32"
+    fi
+}
+
+build_d7vk() {
+    command -v meson >/dev/null || die "meson is not installed"
+    command -v ninja >/dev/null || die "ninja is not installed"
+    command -v i686-w64-mingw32-gcc >/dev/null ||
+        die "i686-w64-mingw32-gcc is required to build the 32-bit D7VK DLLs used by Toy Soldiers"
+
+    fetch_d7vk_src
+
+    if [ "$NO_PATCHES" != "1" ]; then
+        d7vk_restore_pristine "$D7VK_SRC"
+        d7vk_series=()
+        for p in "$D7VK_PATCH_DIR"/*.patch; do
+            [ -e "$p" ] || die "no patch in $D7VK_PATCH_DIR"
+            d7vk_series+=("$p")
+        done
+        dxvk_clean_series_newfiles "$D7VK_SRC" "${d7vk_series[@]}"
+        apply_series_strict "$D7VK_SRC" "${d7vk_series[@]}"
+    fi
+
+    d7vk_configure_options
+    opts_key=$(printf '%s\n' "${D7VK_OPTS[@]}")
+    stamp="$D7VK_BUILD/nv-build-opts.stamp"
+    if [ -f "$D7VK_BUILD/build.ninja" ] && [ "$RECONFIGURE" = "0" ] \
+       && [ -f "$stamp" ] && [ "$(cat "$stamp")" = "$opts_key" ]; then
+        say "D7VK: work dir already configured with the requested options: $D7VK_BUILD"
+    elif [ -f "$D7VK_BUILD/build.ninja" ]; then
+        if [ -f "$stamp" ] && [ "$(cat "$stamp")" != "$opts_key" ]; then
+            say "D7VK: the requested mode has options different from the configured ones: reconfiguring"
+        fi
+        meson setup --reconfigure "${D7VK_OPTS[@]}" "$D7VK_BUILD" "$D7VK_SRC" || die "meson reconfigure failed"
+        printf '%s' "$opts_key" > "$stamp"
+    else
+        mkdir -p "$D7VK_BUILD"
+        meson setup "${D7VK_OPTS[@]}" "$D7VK_BUILD" "$D7VK_SRC" || die "meson setup failed"
+        printf '%s' "$opts_key" > "$stamp"
+    fi
+
+    if [ "$CONFIGURE_ONLY" = "1" ]; then
+        say "D7VK: setup completed (--configure-only)"
+        return 0
+    fi
+
+    verify_work_dir_source D7VK "$D7VK_BUILD" "$D7VK_SRC" || die "D7VK source and work dir do not agree"
+    touch "$D7VK_BUILD/.nv-build-start" 2>/dev/null || true
+    say "D7VK: ninja -j $JOBS"
+    ninja -C "$D7VK_BUILD" -j "$JOBS"
+    install_d7vk_dlls
+    say "installed: $D7VK_PREFIX/x32"
+}
+
 # realign_annotated_tree: after a features-only build the annotated source tree is
 # left as "pristine + 0001", i.e. partial.  That is a trap, because the series are
 # generated FROM that tree: measured 2026-11-04 at 07:27, with the partial tree
@@ -1283,20 +1523,79 @@ strip_installed() {
 }
 
 
+nv_tool_needs_rebuild() {
+    local target=$1
+    local file
+
+    shift
+    [ -f "$target" ] || return 0
+    for file in "$@"; do
+        [ -f "$file" ] || continue
+        if [ "$file" -nt "$target" ]; then
+            return 0
+        fi
+    done
+    return 1
+}
+
+
 build_product_tools() {
     local script="$DIR/tools/nv_display_args_build.sh"
     local source="$DIR/tools/nv_display_args.c"
     local exe="$DIR/tools/nv_display_args.exe"
 
-    [ -f "$script" ] || return 0
-    [ -f "$source" ] || return 0
+    local tim_build="$DIR/tools/nv_timbury_race_winmm_build.py"
+    local tim_cave="$DIR/tools/nv_timbury_race_winmm_cave.nasm"
+    local tim_dll="$DIR/tools/nv_timbury_race_winmm.dll"
 
-    if [ ! -x "$exe" ] || [ "$source" -nt "$exe" ] || [ "$script" -nt "$exe" ]; then
-        if command -v i686-w64-mingw32-gcc >/dev/null 2>&1; then
+    local shim_src="$DIR/tools/nv_d3dx10_shim.c"
+    local shim_def="$DIR/tools/nv_d3dx10_shim.def"
+    local shim_dll="$DIR/tools/nv_d3dx10_shim.dll"
+
+    if [ -f "$script" ] || [ -f "$source" ]; then
+        [ -f "$script" ] && [ -f "$source" ] ||
+            die "tools/nv_display_args source or builder is missing"
+
+        if nv_tool_needs_rebuild "$exe" "$source" "$script"; then
+            command -v i686-w64-mingw32-gcc >/dev/null 2>&1 ||
+                die "i686-w64-mingw32-gcc is required to build tools/nv_display_args.exe"
             say "building tools/nv_display_args.exe"
             bash "$script" || die "failed to build tools/nv_display_args.exe"
-        elif [ ! -x "$exe" ]; then
-            die "i686-w64-mingw32-gcc is required to build tools/nv_display_args.exe"
+        fi
+    fi
+
+    if [ -f "$tim_build" ] || [ -f "$tim_cave" ]; then
+        [ -f "$tim_build" ] && [ -f "$tim_cave" ] ||
+            die "Timbury winmm builder or cave source is missing"
+
+        if nv_tool_needs_rebuild "$tim_dll" "$tim_build" "$tim_cave"; then
+            command -v nasm >/dev/null 2>&1 ||
+                die "nasm is required to build tools/nv_timbury_race_winmm.dll"
+            command -v python3 >/dev/null 2>&1 ||
+                die "python3 is required to build tools/nv_timbury_race_winmm.dll"
+            command -v i686-w64-mingw32-gcc >/dev/null 2>&1 ||
+                die "i686-w64-mingw32-gcc is required to build tools/nv_timbury_race_winmm.dll"
+
+            say "building tools/nv_timbury_race_winmm.dll"
+            python3 "$tim_build" --out "$tim_dll" ||
+                die "failed to build tools/nv_timbury_race_winmm.dll"
+            chmod 644 "$tim_dll"
+        fi
+    fi
+
+    if [ -f "$shim_src" ] || [ -f "$shim_def" ]; then
+        [ -f "$shim_src" ] && [ -f "$shim_def" ] ||
+            die "Cascades D3DX10 shim source or def file is missing"
+
+        if nv_tool_needs_rebuild "$shim_dll" "$shim_src" "$shim_def"; then
+            command -v i686-w64-mingw32-gcc >/dev/null 2>&1 ||
+                die "i686-w64-mingw32-gcc is required to build tools/nv_d3dx10_shim.dll"
+
+            say "building tools/nv_d3dx10_shim.dll"
+            i686-w64-mingw32-gcc -shared -O2 -std=gnu17 -w \
+                -o "$shim_dll" "$shim_src" "$shim_def" \
+                -Wl,--kill-at -Wl,--enable-stdcall-fixup -lkernel32 ||
+                die "failed to build tools/nv_d3dx10_shim.dll"
         fi
     fi
 }
@@ -1321,6 +1620,7 @@ export NV_MESA_WITH_DIAG="$MESA_WITH_DIAG"
 export NV_WINE_WITH_DIAG="$WINE_WITH_DIAG"
 export NV_DXVK_WITH_DIAG="$DXVK_WITH_DIAG"
 export NV_DXVK_PREFIX="$DXVK_PREFIX"
+export NV_D7VK_PREFIX="$D7VK_PREFIX"
 export PATH="$WINE_PREFIX/bin:\$PATH"
 export WINE="\$WINE_PREFIX/bin/wine"
 EOF
@@ -1330,10 +1630,19 @@ EOF
 [ "$DO_MESA" = "1" ] && build_mesa
 [ "$DO_WINE" = "1" ] && build_wine
 [ "$DO_DXVK" = "1" ] && build_dxvk
+[ "$DO_D7VK" = "1" ] && build_d7vk
 build_product_tools
+if [ "$ONLY_TOOLS" = "1" ]; then
+    say "mode: tools only"
+    say "tool artifacts: $DIR/tools"
+    say "done"
+    exit 0
+fi
+
 write_env_file
 say "mode: $BUILD_MODE (Mesa diagnostics=$MESA_WITH_DIAG, Wine diagnostics=$WINE_WITH_DIAG, DXVK diagnostics=$DXVK_WITH_DIAG)"
 say "Mesa: $MESA_PREFIX   Wine: $WINE_PREFIX"
 [ "$DO_DXVK" = "1" ] && say "DXVK: $DXVK_PREFIX/x32"
+[ "$DO_D7VK" = "1" ] && say "D7VK: $D7VK_PREFIX/x32"
 say "to run a demo: $DIR/run.sh  (it picks the build tree of this repository on its own)"
 say "done"

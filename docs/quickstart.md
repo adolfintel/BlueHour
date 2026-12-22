@@ -15,6 +15,8 @@ Windows helper `tools/nv_display_args.exe`.
 
 The build needs a lot of disk space and CPU time.
 
+__Important__: the path to the current folder must not contain spaces!
+
 ### Packages needed to build
 
 On Arch Linux, install these build packages:
@@ -25,7 +27,7 @@ sudo pacman -S --needed \
   llvm vulkan-headers vulkan-icd-loader \
   fontconfig freetype2 gnutls libpng lcms2 ncurses \
   libx11 libxcursor libxext libxi libxrandr libxrender libxxf86vm \
-  mingw-w64-gcc nasm 7zip
+  mingw-w64-gcc nasm 7zip unshield
 ```
 
 On Debian or Ubuntu, the equivalent package names are roughly:
@@ -35,7 +37,7 @@ sudo apt install git meson ninja-build pkg-config python3 bison flex build-essen
   autoconf patch llvm vulkan-headers libvulkan-dev \
   libfontconfig1-dev libfreetype6-dev libgnutls28-dev libpng-dev liblcms2-dev libncurses-dev \
   libx11-dev libxcursor-dev libxext-dev libxi-dev libxrandr-dev libxrender-dev libxxf86vm-dev \
-  gcc-mingw-w64-i686 nasm 7zip
+  gcc-mingw-w64-i686 nasm 7zip unshield
 ```
 
 If your distribution splits development packages differently, install the normal
@@ -62,9 +64,11 @@ Download the old NVIDIA tech demo installers from here:
 
 ```text
 https://archive.org/download/old_amd_nvidia_tech_demos/NVIDIA/
+https://archive.org/details/chameleon_20240129 (Chameleon Multiskin)
+https://archive.org/details/creative-geforce-256-bios-drivers (Riva TNT/TNT2 Demo Suite)
 ```
 
-Put the installer `.exe` files in a folder. The normal project folder is:
+Put the downloaded files in a folder. The normal project folder is:
 
 ```sh
 ./techdemo_installers
@@ -88,6 +92,9 @@ The installer:
 
 Each installer is interactive. Click Next, Install and Finish when the installer asks.
 Leave the normal default directory unless you know why to change it.
+
+During the installation, it is important to select *everything*, including DirectX and
+VC runtimes.
 
 After installation, verify what was found:
 
@@ -123,47 +130,7 @@ If you do not have `zenity`, or if you prefer the terminal:
 ./run.sh nalu-enhanced
 ```
 
-## 4. Supported demos
-
-The base key runs the original demo. If an `enhanced` key exists, it uses the accepted
-modern variant for that demo. If a `config` key exists, it starts the original
-configuration program for that demo.
-
-### GeForce FX demos
-
-* Blobby Dancer: `blobby`, `blobby-enhanced`
-* Ogre: `ogre`, `ogre-enhanced`
-* Time Machine: `truck`, `truck-enhanced`
-* Dawn: `dawn`, `dawn-enhanced`
-* Dawn Ultra: `dawnultra`, `dawnultra-enhanced`
-* Toys: `toys`, `toys-enhanced`
-* Vulcan: `vulcan`, `vulcan-enhanced`
-* Dusk: `dusk`
-* Dusk Ultra: `duskultra`, `duskultra-enhanced`
-* Last Chance Gas: `gas`
-
-### GeForce 6 series demos
-
-* Nalu: `nalu`, `nalu-enhanced`
-* Clear Sailing: `cs`, `cs-enhanced`
-* Timbury: `timbury`
-
-### GeForce 7 series demos
-
-* Luna: `luna`, `luna-enhanced`
-* Mad Mod Mike: `mike`, `mike-enhanced`
-* GeoForms: `geoforms`, `geoforms-config`
-
-### GeForce 8 series demos
-
-* Adrianne: `adrianne`, `adrianne-config`
-* Froggy: `froggy`, `froggy-config`
-* Froggy Lite: `froggylite`, `froggylite-config`
-* Cascades: `cascades`, `cascades-config`
-* Box of Smoke: `smoke`, `smoke-enhanced`
-* Human Head: `humanhead`, `humanhead-config`
-
-## 5. Package the finished product
+## 4. Package the finished product
 
 If you want to give another user a finished copy that is already built and already has
 the demos installed, create a tar containing only these paths:

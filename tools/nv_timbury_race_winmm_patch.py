@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-nv_timbury_race_winmm_patch.py - build and install the Timbury winmm companion.
+nv_timbury_race_winmm_patch.py - install the Timbury winmm companion
 
 BugLooker's CPU bugswarm physics starts before the program has settled its
 timer and worker-thread state.  On the Wine path this can produce a startup
@@ -22,8 +22,9 @@ Source of truth:
     tools/nv_timbury_race_winmm_cave.nasm
     tools/nv_timbury_race_winmm_build.py
 
-The installer builds the DLL with NASM and i686-w64-mingw32-gcc, checks that
-the generated PE32 DLL contains the exact assembled cave, and writes it as:
+build.sh builds the DLL with NASM and i686-w64-mingw32-gcc, checks that the
+generated PE32 DLL contains the exact assembled cave.  This patcher installs
+the prebuilt artifact, or builds it only as a fallback, and writes it as:
 
     Timbury/bin/winmm.dll
 
@@ -68,19 +69,67 @@ def build_companion(builder, target_dir):
         raise
 
 
+def check_prebuilt(path):
+    if not os.path.isfile(path):
+        raise RuntimeError("prebuilt winmm companion is missing: %s" % path)
+    if os.path.getsize(path) == 0:
+        raise RuntimeError("prebuilt winmm companion is empty: %s" % path)
+    with open(path, "rb") as f:
+        if f.read(2) != b"MZ":
+            raise RuntimeError("prebuilt winmm companion is not a PE file: %s" % path)
+
+
+def install_prebuilt(prebuilt, target_dir):
+    tmp = os.path.join(target_dir, ".%s.tmp.%d" % (TARGET_NAME, os.getpid()))
+    try:
+        check_prebuilt(prebuilt)
+        shutil.copy2(prebuilt, tmp)
+        return tmp
+    except Exception:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+
+
+def parse_args(argv):
+    prebuilt = None
+    positional = []
+    args = argv[1:]
+
+    while args:
+        arg = args.pop(0)
+        if arg == "--prebuilt":
+            if not args:
+                raise ValueError("--prebuilt needs a path")
+            prebuilt = args.pop(0)
+        elif arg in ("-h", "--help"):
+            raise ValueError("help")
+        else:
+            positional.append(arg)
+
+    if len(positional) != 1:
+        raise ValueError("usage")
+    return positional[0], prebuilt
+
+
 def main(argv):
-    if len(argv) != 2:
-        print("usage: nv_timbury_race_winmm_patch.py PATH_TO_BUGLOOKER_EXE", file=sys.stderr)
+    try:
+        exe_path, prebuilt = parse_args(argv)
+    except ValueError as exc:
+        if str(exc) == "help":
+            print("usage: nv_timbury_race_winmm_patch.py [--prebuilt DLL] PATH_TO_BUGLOOKER_EXE", file=sys.stderr)
+            return 0
+        print("usage: nv_timbury_race_winmm_patch.py [--prebuilt DLL] PATH_TO_BUGLOOKER_EXE", file=sys.stderr)
         return 2
 
-    exe = os.path.abspath(argv[1])
+    exe = os.path.abspath(exe_path)
     if not os.path.isfile(exe):
         print("missing installed BugLooker.exe: %s" % exe, file=sys.stderr)
         return 2
 
     tools_dir = os.path.dirname(os.path.abspath(__file__))
     builder = os.path.join(tools_dir, BUILD_SCRIPT)
-    if not os.path.isfile(builder):
+    if prebuilt is None and not os.path.isfile(builder):
         print("missing Timbury winmm builder: %s" % builder, file=sys.stderr)
         return 2
 
@@ -92,7 +141,10 @@ def main(argv):
         print("continuing without modifying the executable", file=sys.stderr)
 
     target = os.path.join(os.path.dirname(exe), TARGET_NAME)
-    tmp = build_companion(builder, os.path.dirname(target))
+    if prebuilt is not None:
+        tmp = install_prebuilt(os.path.abspath(prebuilt), os.path.dirname(target))
+    else:
+        tmp = build_companion(builder, os.path.dirname(target))
     try:
         os.chmod(tmp, 0o755)
         os.replace(tmp, target)
@@ -101,7 +153,10 @@ def main(argv):
             os.unlink(tmp)
         raise
 
-    print("Timbury race companion built and installed: %s" % target)
+    if prebuilt is not None:
+        print("Timbury race companion installed from prebuilt artifact: %s" % target)
+    else:
+        print("Timbury race companion built and installed: %s" % target)
     print("  sha256: %s" % sha256_file(target))
     return 0
 

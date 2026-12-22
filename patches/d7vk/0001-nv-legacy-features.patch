@@ -1,0 +1,660 @@
+diff --git a/src/d3d9/d3d9_swapchain.cpp b/src/d3d9/d3d9_swapchain.cpp
+index 03feeedf6..22c126c0a 100644
+--- a/src/d3d9/d3d9_swapchain.cpp
++++ b/src/d3d9/d3d9_swapchain.cpp
+@@ -5,6 +5,9 @@
+ #include "d3d9_hud.h"
+ #include "d3d9_window.h"
+ 
++#include <cstdint>
++#include <limits>
++
+ namespace dxvk {
+ 
+   static uint16_t MapGammaControlPoint(float x) {
+@@ -1365,14 +1368,67 @@ namespace dxvk {
+     wsi::getWindowSize(m_window, &width, &height);
+ 
+     RECT dstRect;
+-    if (pDestRect == nullptr || !isWindowed) {
+-      // TODO: Should we hook WM_SIZE message for this?
+-      dstRect.top    = 0;
+-      dstRect.left   = 0;
+-      dstRect.right  = LONG(width);
+-      dstRect.bottom = LONG(height);
+-    } else {
+-      dstRect = *pDestRect;
++    bool hostScaled = false;
++
++    // nv-legacy: the D7VK runtime deliberately runs D3D7 through a windowed
++    // D3D9 device so Wine's DirectDraw code can keep ownership of the real
++    // display mode. When Wine's FSHACK is active, the Win32 client rect stays
++    // at the application's mode (for example 640x480), while the host X11
++    // Vulkan surface is the real monitor size (for example 3840x2160). The
++    // D3D9 path otherwise uses the Win32 client rect as its destination rect,
++    // producing a 1:1 image in the top-left corner. Scale the D3D7 presentation
++    // to the host surface and preserve the application aspect ratio.
++    if (m_parent->IsD3DCompatibile(D3DCompatibility::D3D7) && m_wctx && m_wctx->presenter) {
++      const VkExtent2D hostExtent = m_wctx->presenter->getCurrentSurfaceExtent();
++
++      if (hostExtent.width >= width && hostExtent.height >= height &&
++          (hostExtent.width > width || hostExtent.height > height)) {
++        width  = hostExtent.width;
++        height = hostExtent.height;
++        hostScaled = true;
++
++        const uint32_t srcWidth  = uint32_t(m_srcRect.right  - m_srcRect.left);
++        const uint32_t srcHeight = uint32_t(m_srcRect.bottom - m_srcRect.top);
++
++        if (srcWidth && srcHeight) {
++          const double srcAspect = double(srcWidth)  / double(srcHeight);
++          const double dstAspect = double(width)     / double(height);
++
++          uint32_t fitWidth, fitHeight;
++          if (srcAspect > dstAspect) {
++            fitWidth  = width;
++            fitHeight = uint32_t(double(width)  / srcAspect + 0.5);
++          } else {
++            fitHeight = height;
++            fitWidth  = uint32_t(double(height) * srcAspect + 0.5);
++          }
++
++          if (fitWidth  > width)  fitWidth  = width;
++          if (fitHeight > height) fitHeight = height;
++
++          dstRect.left   = LONG((width  - fitWidth)  / 2);
++          dstRect.top    = LONG((height - fitHeight) / 2);
++          dstRect.right  = LONG(dstRect.left + fitWidth);
++          dstRect.bottom = LONG(dstRect.top  + fitHeight);
++        } else {
++          dstRect.left   = 0;
++          dstRect.top    = 0;
++          dstRect.right  = LONG(width);
++          dstRect.bottom = LONG(height);
++        }
++      }
++    }
++
++    if (!hostScaled) {
++      if (pDestRect == nullptr || !isWindowed) {
++        // TODO: Should we hook WM_SIZE message for this?
++        dstRect.top    = 0;
++        dstRect.left   = 0;
++        dstRect.right  = LONG(width);
++        dstRect.bottom = LONG(height);
++      } else {
++        dstRect = *pDestRect;
++      }
+     }
+ 
+     // We always want a full copy on Present() in D3D7 and earlier,
+diff --git a/src/ddraw/d3d7/d3d7_device.cpp b/src/ddraw/d3d7/d3d7_device.cpp
+index a025d2b85..eae721956 100644
+--- a/src/ddraw/d3d7/d3d7_device.cpp
++++ b/src/ddraw/d3d7/d3d7_device.cpp
+@@ -1,5 +1,9 @@
+ #include "d3d7_device.h"
+ 
++#include <vector>
++
++#include "../util/util_env.h"
++
+ #include "../ddraw_common_interface.h"
+ #include "../ddraw_common_surface.h"
+ 
+@@ -8,6 +12,38 @@
+ 
+ #include "../ddraw7/ddraw7_surface.h"
+ 
++namespace {
++  // nv-legacy: opt-in compatibility clear used by GeForce256 Crystal Ball.
++  // The Direct3D7 engine blends effects over the previous render target, and
++  // the accepted D7VK runtime clears it black at BeginScene when the knob is
++  // set in the product profile.
++  bool nvAutoClearRenderTarget() {
++    static const bool enabled = dxvk::env::getEnvVar("D7VK_NV_AUTO_CLEAR_TARGET") == "1";
++    return enabled;
++  }
++
++  // nv-legacy: helper used by the D3D7 large-index draw splitter.
++  uint32_t nvVerticesPerPrimitive(D3DPRIMITIVETYPE type) {
++    switch (type) {
++      case D3DPT_LINELIST:     return 2u;
++      case D3DPT_TRIANGLELIST: return 3u;
++      default:                 return 1u;
++    }
++  }
++
++  uint32_t nvIndexChunkPrefixCount(D3DPRIMITIVETYPE type, uint32_t pos) {
++    if (!pos)
++      return 0u;
++
++    switch (type) {
++      case D3DPT_LINESTRIP:     return pos >= 1u ? 1u : 0u;
++      case D3DPT_TRIANGLESTRIP: return pos >= 2u ? 2u : 0u;
++      case D3DPT_TRIANGLEFAN:   return pos >= 2u ? 2u : 0u;
++      default:                  return 0u;
++    }
++  }
++}
++
+ namespace dxvk {
+ 
+   D3D7Device::D3D7Device(
+@@ -243,6 +279,11 @@ namespace dxvk {
+     if (unlikely(FAILED(hr)))
+       return hr;
+ 
++    if (nvAutoClearRenderTarget()) {
++      m_commonD3DDevice->GetD3D9Device()->Clear(
++        0, nullptr, D3DCLEAR_TARGET, 0u, 1.0f, 0u);
++    }
++
+     m_commonD3DDevice->SetInScene(true);
+ 
+     return D3D_OK;
+@@ -1199,8 +1240,83 @@ namespace dxvk {
+     }
+ 
+     if (unlikely(dwIndexCount > ddrawCaps::MaxIndexCount)) {
+-      Logger::err("D3D7Device::DrawIndexedPrimitiveVB: Exceeded size of largest index buffer");
+-      return DDERR_UNSUPPORTED;
++      d3d9::IDirect3DDevice9* device9 = m_commonD3DDevice->GetD3D9Device();
++
++      // nv-legacy: Direct3D7 uses 16-bit indices, but a single indexed draw can
++      // contain more index entries than the largest static index buffer
++      // supported here. Split the call into D3D9 draws. Lists are split on
++      // primitive boundaries; strips and fans keep the shared vertices needed
++      // to continue the primitive chain. Crystal Ball's castle models use such
++      // large triangle-list index buffers.
++      uint32_t pos = 0;
++
++      while (pos < dwIndexCount) {
++        uint32_t prefix = nvIndexChunkPrefixCount(d3dptPrimitiveType, pos);
++        uint32_t raw = dwIndexCount - pos;
++        uint32_t maxRaw = ddrawCaps::MaxIndexCount - prefix;
++        if (!maxRaw)
++          maxRaw = ddrawCaps::MaxIndexCount;
++
++        if (raw > maxRaw) {
++          raw = maxRaw;
++          if (!prefix) {
++            uint32_t verticesPerPrimitive = nvVerticesPerPrimitive(d3dptPrimitiveType);
++            raw -= raw % verticesPerPrimitive;
++          }
++        }
++
++        if (!raw)
++          break;
++
++        std::vector<WORD> indices;
++        indices.reserve(size_t(prefix + raw));
++
++        if (d3dptPrimitiveType == D3DPT_TRIANGLESTRIP && prefix == 2u && pos >= 2u) {
++          indices.push_back(lpwIndices[pos - 2u]);
++          indices.push_back(lpwIndices[pos - 1u]);
++        } else if (d3dptPrimitiveType == D3DPT_TRIANGLEFAN && prefix == 2u && pos >= 2u) {
++          indices.push_back(lpwIndices[0]);
++          indices.push_back(lpwIndices[pos - 1u]);
++        } else if (d3dptPrimitiveType == D3DPT_LINESTRIP && prefix == 1u && pos >= 1u) {
++          indices.push_back(lpwIndices[pos - 1u]);
++        }
++
++        indices.insert(indices.end(), lpwIndices + pos, lpwIndices + pos + raw);
++
++        uint8_t ibIndex = 0;
++        while (ibIndex + 1u < ddrawCaps::IndexBufferCount &&
++               indices.size() > ddrawCaps::IndexCount[ibIndex])
++          ibIndex++;
++
++        d3d9::IDirect3DIndexBuffer9* ib9 = m_ib9[ibIndex].ptr();
++        const size_t ibSize = indices.size() * sizeof(WORD);
++        void* pData = nullptr;
++
++        ib9->Lock(0, ibSize, &pData, D3DLOCK_DISCARD);
++        memcpy(pData, indices.data(), ibSize);
++        ib9->Unlock();
++
++        device9->SetIndices(ib9);
++        device9->SetFVF(commonBuffer->GetFVF());
++        device9->SetStreamSource(0, commonBuffer->GetD3D9VertexBuffer(), 0, commonBuffer->GetStride());
++        HRESULT hr = device9->DrawIndexedPrimitive(
++                          static_cast<d3d9::D3DPRIMITIVETYPE>(d3dptPrimitiveType),
++                          dwStartVertex,
++                          0,
++                          dwNumVertices,
++                          0,
++                          GetPrimitiveCount(d3dptPrimitiveType, uint32_t(indices.size())));
++
++        if (unlikely(FAILED(hr))) {
++          Logger::err("D3D7Device::DrawIndexedPrimitiveVB: Failed D3D9 call to DrawIndexedPrimitive");
++          return hr;
++        }
++
++        pos += raw;
++      }
++
++      UpdateSurfaceDirtyTracking(true, m_commonD3DDevice->IsDepthWriteEnabled(), true);
++      return D3D_OK;
+     }
+ 
+     DDrawDirtySurfaceUpload();
+diff --git a/src/ddraw/ddraw7/ddraw7_interface.cpp b/src/ddraw/ddraw7/ddraw7_interface.cpp
+index 14e3623bb..7e8596441 100644
+--- a/src/ddraw/ddraw7/ddraw7_interface.cpp
++++ b/src/ddraw/ddraw7/ddraw7_interface.cpp
+@@ -293,7 +293,7 @@ namespace dxvk {
+       return hr;
+ 
+     try {
+-      Com<DDraw7Surface> surface7 = new DDraw7Surface(nullptr, std::move(ddraw7SurfaceProxied), this, nullptr, true);
++      Com<DDraw7Surface> surface7 = DDraw7Surface::WrapProxiedRaw(ddraw7SurfaceProxied.ptr(), nullptr, this, true);
+ 
+       DDrawCommonSurface* commonSurf = surface7->GetCommonSurface();
+       if (unlikely(commonSurf->IsPrimarySurface()))
+@@ -327,7 +327,7 @@ namespace dxvk {
+       return hr;
+ 
+     try {
+-      *lplpDupDDSurface = ref(new DDraw7Surface(nullptr, std::move(dupSurface7), this, nullptr, false));
++      *lplpDupDDSurface = DDraw7Surface::WrapProxiedRaw(dupSurface7.ptr(), nullptr, this, false).ref();
+     } catch (const DxvkError& e) {
+       Logger::err(e.message());
+       return DDERR_GENERIC;
+@@ -400,7 +400,7 @@ namespace dxvk {
+         Com<IDirectDrawSurface7> surface7 = attachedSurface.surface7;
+         Com<DDraw7Surface> ddraw7Surface;
+         try {
+-          ddraw7Surface = new DDraw7Surface(nullptr, std::move(surface7), this, nullptr, false);
++          ddraw7Surface = DDraw7Surface::WrapProxiedRaw(surface7.ptr(), nullptr, this, false);
+ 
+           hr = lpEnumSurfacesCallback(ddraw7Surface.ref(), &attachedSurface.desc, lpContext);
+         } catch (const DxvkError& e) {
+@@ -549,8 +549,7 @@ namespace dxvk {
+       *lplpGDIDDSurface = gdiSurfaceProxied.ref();
+     } else {
+       try {
+-        Com<DDraw7Surface> gdiSurface = new DDraw7Surface(nullptr, std::move(gdiSurfaceProxied),
+-                                                          this, nullptr, false);
++        Com<DDraw7Surface> gdiSurface = DDraw7Surface::WrapProxiedRaw(gdiSurfaceProxied.ptr(), nullptr, this, false);
+         gdiSurface->GetCommonSurface()->SetIsGDISurface(true);
+ 
+         *lplpGDIDDSurface = gdiSurface.ref();
+@@ -791,7 +790,7 @@ namespace dxvk {
+       return hr;
+ 
+     try {
+-      *pSurf = ref(new DDraw7Surface(nullptr, std::move(surface), this, nullptr, false));
++      *pSurf = DDraw7Surface::WrapProxiedRaw(surface.ptr(), nullptr, this, false).ref();
+     } catch (const DxvkError& e) {
+       Logger::err(e.message());
+       return DDERR_GENERIC;
+diff --git a/src/ddraw/ddraw7/ddraw7_surface.cpp b/src/ddraw/ddraw7/ddraw7_surface.cpp
+index 1eb598904..925cb48df 100644
+--- a/src/ddraw/ddraw7/ddraw7_surface.cpp
++++ b/src/ddraw/ddraw7/ddraw7_surface.cpp
+@@ -1,5 +1,6 @@
+ #include "ddraw7_surface.h"
+ 
++
+ #include "../d3d_common_device.h"
+ 
+ #include "../ddraw_gamma.h"
+@@ -10,6 +11,26 @@
+ 
+ namespace dxvk {
+ 
++  static std::unordered_map<IDirectDrawSurface7*, DDraw7Surface*> s_wrappedDD7;
++
++  DDraw7Surface* DDraw7Surface::FindForProxied(IDirectDrawSurface7* surface) {
++    auto it = s_wrappedDD7.find(surface);
++    return it != s_wrappedDD7.end() ? it->second : nullptr;
++  }
++
++  Com<DDraw7Surface> DDraw7Surface::WrapProxiedRaw(IDirectDrawSurface7* surface, DDraw7Surface* parentSurface,
++                                                   DDraw7Interface* pInterface, bool isChildObject) {
++    if (surface == nullptr)
++      return nullptr;
++
++    DDraw7Surface* existing = FindForProxied(surface);
++    if (likely(existing != nullptr)) {
++      return Com<DDraw7Surface>(existing);
++    }
++    return Com<DDraw7Surface>(new DDraw7Surface(nullptr, Com<IDirectDrawSurface7>(surface), pInterface, parentSurface, isChildObject));
++  }
++
++
+   DDraw7Surface::DDraw7Surface(
+         DDrawCommonSurface* commonSurf,
+         Com<IDirectDrawSurface7>&& surfProxy,
+@@ -30,6 +51,12 @@ namespace dxvk {
+       throw DxvkError("DDraw7Surface: ERROR! Failed to retrieve the common interface!");
+     }
+ 
++    if (likely(m_proxied != nullptr)) {
++      auto it = s_wrappedDD7.find(m_proxied.ptr());
++      if (likely(it == s_wrappedDD7.end()))
++        s_wrappedDD7.emplace(m_proxied.ptr(), this);
++    }
++
+     if (m_commonSurf == nullptr) {
+       m_commonSurf = new DDrawCommonSurface(m_commonIntf);
+ 
+@@ -41,7 +68,14 @@ namespace dxvk {
+       m_commonSurf->SetDesc(desc);
+     }
+ 
+-    // Retrieve and cache the next surface in a flippable chain
++    // Retrieve and cache the next surface in a flippable chain.
++    //
++    // EnumAttachedSurfaces() wraps attached surfaces.  A flippable primary can
++    // enumerate a backbuffer that immediately enumerates the primary again.  The
++    // global proxy-to-DDraw7Surface map below makes that second lookup reuse the
++    // surface wrapper already being constructed, so the flippable chain cycle
++    // terminates instead of overflowing the stack (observed with Toy Soldiers
++    // setup_fullscreen.txt).
+     if (unlikely(m_commonSurf->IsFlippable() && !m_commonSurf->IsBackBuffer())) {
+       IDirectDrawSurface7* nextFlippable = nullptr;
+       EnumAttachedSurfaces(&nextFlippable, ListBackBufferSurfaces7Callback);
+@@ -122,6 +156,12 @@ namespace dxvk {
+       m_parentSurf->SetAttachedDepthStencil(nullptr);
+     }
+ 
++    if (likely(m_proxied != nullptr)) {
++      auto it = s_wrappedDD7.find(m_proxied.ptr());
++      if (likely(it != s_wrappedDD7.end() && it->second == this))
++        s_wrappedDD7.erase(it);
++    }
++
+     DDrawCommonSurface::RemoveWrappedSurface(this);
+ 
+     if (m_depthStencil != nullptr)
+@@ -492,9 +532,8 @@ namespace dxvk {
+             if (unlikely(m_depthStencil != nullptr && attachedSurface.surface7 == m_depthStencil->GetProxied())) {
+               hr = lpEnumSurfacesCallback(m_depthStencil.ref(), &attachedSurface.desc, lpContext);
+             } else {
+-              Com<IDirectDrawSurface7> surface7 = attachedSurface.surface7;
+-              Com<DDraw7Surface> ddraw7Surface = new DDraw7Surface(nullptr, std::move(surface7),
+-                                                                   m_commonIntf->GetDD7Interface(), this, false);
++              Com<DDraw7Surface> ddraw7Surface = DDraw7Surface::WrapProxiedRaw(attachedSurface.surface7,
++                                                                              this, m_commonIntf->GetDD7Interface(), false);
+               m_attachedSurfaces.emplace(std::piecewise_construct,
+                                          std::forward_as_tuple(ddraw7Surface->GetProxied()),
+                                          std::forward_as_tuple(ddraw7Surface.ref()));
+@@ -637,8 +676,8 @@ namespace dxvk {
+         if (unlikely(m_depthStencil != nullptr && surface.ptr() == m_depthStencil->GetProxied())) {
+           *lplpDDAttachedSurface = m_depthStencil.ref();
+         } else {
+-          Com<DDraw7Surface> ddraw7Surface = new DDraw7Surface(nullptr, std::move(surface),
+-                                                               m_commonIntf->GetDD7Interface(), this, false);
++          Com<DDraw7Surface> ddraw7Surface = DDraw7Surface::WrapProxiedRaw(surface.ptr(),
++                                                                         this, m_commonIntf->GetDD7Interface(), false);
+           m_attachedSurfaces.emplace(std::piecewise_construct,
+                                      std::forward_as_tuple(ddraw7Surface->GetProxied()),
+                                      std::forward_as_tuple(ddraw7Surface.ref()));
+@@ -1208,12 +1247,19 @@ namespace dxvk {
+         d3d9::IDirect3DCubeTexture9* cubeTex9) {
+     Com<DDraw7Surface> face7;
+ 
++    if (cubeTex9 == nullptr) {
++      Logger::debug("InitializeAndAttachCubeFace: D3D9 cube texture is null");
++      surface->Release();
++      return;
++    }
++
+     Com<IDirectDrawSurface7> faceProxied = surface;
+     // Release the refcount which was added during proxied callback enumeration
+     surface->Release();
+     try {
+-      face7 = new DDraw7Surface(nullptr, std::move(faceProxied),
+-                                m_commonIntf->GetDD7Interface(), this, false);
++      Com<DDraw7Surface> wrappedFace = DDraw7Surface::WrapProxiedRaw(faceProxied.ptr(), this,
++                                                                     m_commonIntf->GetDD7Interface(), false);
++      face7 = wrappedFace.ptr();
+     } catch (const DxvkError& e) {
+       Logger::err(e.message());
+       Logger::err("InitializeAndAttachCubeFace: Failed to create wrapped cube face surface");
+@@ -1226,7 +1272,11 @@ namespace dxvk {
+       const d3d9::D3DCUBEMAP_FACES face = GetCubemapFace(&desc);
+ 
+       Com<d3d9::IDirect3DSurface9> face9;
+-      cubeTex9->GetCubeMapSurface(face, 0, &face9);
++      HRESULT hr = cubeTex9->GetCubeMapSurface(face, 0, &face9);
++      if (FAILED(hr) || face9 == nullptr) {
++        Logger::debug(str::format("InitializeAndAttachCubeFace: GetCubeMapSurface failed, hr=", std::hex, hr, " face=", int(face)));
++        return;
++      }
+       face7->GetCommonSurface()->SetD3D9Surface(std::move(face9));
+       m_attachedSurfaces.emplace(std::piecewise_construct,
+                                  std::forward_as_tuple(face7->GetProxied()),
+@@ -1239,12 +1289,23 @@ namespace dxvk {
+     m_proxied->EnumAttachedSurfaces(&cubeMapAttachedSurfaces, EnumAndAttachCubeMapFacesCallback);
+ 
+     // The positive X surfaces is this surface, so nothing should be retrieved
+-    if (unlikely(cubeMapAttachedSurfaces.positiveX != nullptr))
+-      Logger::warn("DDraw7Surface::InitializeAllCubeMapSurfaces: Non-null positive X cube map face");
++    if (unlikely(cubeMapAttachedSurfaces.positiveX != nullptr)) {
++      Logger::debug("DDraw7Surface::InitializeAllCubeMapSurfaces: Non-null positive X cube map face");
++      cubeMapAttachedSurfaces.positiveX->Release();
++    }
+ 
+     m_cubeTexSurfaces[0] = m_proxied.ptr();
+ 
+     d3d9::IDirect3DCubeTexture9* cubeTex9 = m_commonSurf->GetD3D9CubeTexture();
++    if (unlikely(cubeTex9 == nullptr)) {
++      Logger::err("DDraw7Surface::InitializeAllCubeMapSurfaces: D3D9 cube texture is null");
++      if (cubeMapAttachedSurfaces.negativeX != nullptr) cubeMapAttachedSurfaces.negativeX->Release();
++      if (cubeMapAttachedSurfaces.positiveY != nullptr) cubeMapAttachedSurfaces.positiveY->Release();
++      if (cubeMapAttachedSurfaces.negativeY != nullptr) cubeMapAttachedSurfaces.negativeY->Release();
++      if (cubeMapAttachedSurfaces.positiveZ != nullptr) cubeMapAttachedSurfaces.positiveZ->Release();
++      if (cubeMapAttachedSurfaces.negativeZ != nullptr) cubeMapAttachedSurfaces.negativeZ->Release();
++      return;
++    }
+     // We can't know in advance which faces have been generated,
+     // so check them one by one, initialize and bind as needed
+     if (likely(cubeMapAttachedSurfaces.negativeX != nullptr)) {
+diff --git a/src/ddraw/ddraw7/ddraw7_surface.h b/src/ddraw/ddraw7/ddraw7_surface.h
+index 24c68e670..2bde1fd3f 100644
+--- a/src/ddraw/ddraw7/ddraw7_surface.h
++++ b/src/ddraw/ddraw7/ddraw7_surface.h
+@@ -26,6 +26,10 @@ namespace dxvk {
+ 
+     ~DDraw7Surface();
+ 
++    static DDraw7Surface* FindForProxied(IDirectDrawSurface7* surface);
++    static Com<DDraw7Surface> WrapProxiedRaw(IDirectDrawSurface7* surface, DDraw7Surface* parentSurface,
++                                             DDraw7Interface* pInterface, bool isChildObject);
++
+     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppvObject);
+ 
+     HRESULT STDMETHODCALLTYPE AddAttachedSurface(LPDIRECTDRAWSURFACE7 lpDDSAttachedSurface);
+diff --git a/src/ddraw/ddraw_format.h b/src/ddraw/ddraw_format.h
+index 6797a8005..708a5a3f8 100644
+--- a/src/ddraw/ddraw_format.h
++++ b/src/ddraw/ddraw_format.h
+@@ -679,7 +679,8 @@ namespace dxvk {
+   inline HRESULT STDMETHODCALLTYPE ListMipChainSurfaces4Callback(IDirectDrawSurface4* subsurf, DDSURFACEDESC2* desc, void* ctx) {
+     IDirectDrawSurface4** nextMip = static_cast<IDirectDrawSurface4**>(ctx);
+ 
+-    if (desc->ddsCaps.dwCaps & DDSCAPS_MIPMAP) {
++    if ((desc->ddsCaps.dwCaps & DDSCAPS_MIPMAP)
++     && (desc->ddsCaps.dwCaps2 & DDSCAPS2_MIPMAPSUBLEVEL)) {
+       *nextMip = subsurf;
+       return DDENUMRET_CANCEL;
+     }
+@@ -693,7 +694,8 @@ namespace dxvk {
+   inline HRESULT STDMETHODCALLTYPE ListMipChainSurfaces7Callback(IDirectDrawSurface7* subsurf, DDSURFACEDESC2* desc, void* ctx) {
+     IDirectDrawSurface7** nextMip = static_cast<IDirectDrawSurface7**>(ctx);
+ 
+-    if (desc->ddsCaps.dwCaps & DDSCAPS_MIPMAP) {
++    if ((desc->ddsCaps.dwCaps & DDSCAPS_MIPMAP)
++     && (desc->ddsCaps.dwCaps2 & DDSCAPS2_MIPMAPSUBLEVEL)) {
+       *nextMip = subsurf;
+       return DDENUMRET_CANCEL;
+     }
+@@ -736,6 +738,15 @@ namespace dxvk {
+ 
+     const DWORD cubeFaceMask = desc->ddsCaps.dwCaps2 & DDSCAPS2_CUBEMAP_ALLFACES;
+ 
++    // A cube-map mip sublevel carries the same face flag as its level-zero
++    // parent. It must not be treated as one of the six attached faces, or the
++    // wrapper will confuse the mip chain with cube faces.
++    if (likely(desc->ddsCaps.dwCaps2 & DDSCAPS2_MIPMAPSUBLEVEL)) {
++      if (likely(subsurf != nullptr))
++        subsurf->Release();
++      return DDENUMRET_OK;
++    }
++
+     switch (cubeFaceMask) {
+       case DDSCAPS2_CUBEMAP_POSITIVEX:
+         cubeMapAttachedSurfaces->positiveX = subsurf;
+@@ -845,8 +856,16 @@ namespace dxvk {
+     surface->GetSurfaceDesc(&desc);
+     const d3d9::D3DCUBEMAP_FACES face = GetCubemapFace(&desc);
+     Com<SurfaceType> mipMap = surface;
++    if (unlikely(mipMap == nullptr)) {
++      Logger::debug("BlitToD3D9CubeTexture: Null cube face surface");
++      return;
++    }
+ 
+     for (uint32_t i = 0; i < mipLevels; i++) {
++      if (unlikely(mipMap == nullptr)) {
++        Logger::debug(str::format("BlitToD3D9CubeTexture: Missing mip ", i));
++        break;
++      }
+       d3d9::D3DLOCKED_RECT rectMip9;
+       // D3DLOCK_DISCARD will get ignored for MANAGED/SYSTEMMEM, but will work on DEFAULT
+       HRESULT hr9 = cubeTex9->LockRect(face, i, &rectMip9, NULL, D3DLOCK_DISCARD);
+diff --git a/src/ddraw/ddraw_main.cpp b/src/ddraw/ddraw_main.cpp
+index effe6fde6..68b15f467 100644
+--- a/src/ddraw/ddraw_main.cpp
++++ b/src/ddraw/ddraw_main.cpp
+@@ -16,8 +16,35 @@ namespace dxvk {
+     static HMODULE hDDraw = nullptr;
+ 
+     if (unlikely(hDDraw == nullptr)) {
++      // nv-legacy: when D7VK is installed under the alternate name used by
++      // GeForce256 Launch Demos (ddraw_.dll), the old self-proxy discovery
++      // would load the same D7VK module again. Detect the alternate module
++      // name and go directly to Wine's proxied ddraw.dll in that case.
++      bool selfIsAlternateName = false;
++      {
++        HMODULE self = nullptr;
++        if (::GetModuleHandleExA(
++              GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
++              GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
++              reinterpret_cast<LPCSTR>(&GetProxiedDDrawModule),
++              &self) && self != nullptr) {
++          char selfPath[MAX_PATH] = { };
++          if (::GetModuleFileNameA(self, selfPath, MAX_PATH)) {
++            const char* slash = strrchr(selfPath, '\\');
++            const char* base = slash ? slash + 1 : selfPath;
++            char lowerBase[MAX_PATH] = { };
++            uint32_t i = 0u;
++            for (; base[i] && i + 1u < MAX_PATH; i++)
++              lowerBase[i] = (base[i] >= 'A' && base[i] <= 'Z') ? char(base[i] - 'A' + 'a') : base[i];
++            lowerBase[i] = '\0';
++            selfIsAlternateName = (strcmp(lowerBase, "ddraw_.dll") == 0);
++          }
++        }
++      }
++
+       // Try to load ddraw_.dll from the current path first
+-      hDDraw = ::LoadLibraryA("ddraw_.dll");
++      if (!selfIsAlternateName)
++        hDDraw = ::LoadLibraryA("ddraw_.dll");
+ 
+       if (hDDraw == nullptr) {
+         // Determine the system directory path
+diff --git a/src/dxvk/dxvk_presenter.cpp b/src/dxvk/dxvk_presenter.cpp
+index efb0e4102..3d9fc2c23 100644
+--- a/src/dxvk/dxvk_presenter.cpp
++++ b/src/dxvk/dxvk_presenter.cpp
+@@ -593,6 +593,40 @@ namespace dxvk {
+   }
+ 
+ 
++  VkExtent2D Presenter::getCurrentSurfaceExtent() {
++    std::lock_guard lock(m_surfaceMutex);
++
++    if (!m_surface)
++      return { };
++
++    if (m_currentExtent.width && m_currentExtent.height)
++      return m_currentExtent;
++
++    VkPhysicalDeviceSurfaceInfo2KHR surfaceInfo = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SURFACE_INFO_2_KHR };
++    surfaceInfo.surface = m_surface;
++
++    VkSurfaceCapabilities2KHR caps = { VK_STRUCTURE_TYPE_SURFACE_CAPABILITIES_2_KHR };
++    VkResult status;
++
++    if (m_device->instance()->extensions().khrGetSurfaceCapabilities2.specVersion) {
++      status = m_vki->vkGetPhysicalDeviceSurfaceCapabilities2KHR(
++        m_device->adapter()->handle(), &surfaceInfo, &caps);
++    } else {
++      status = m_vki->vkGetPhysicalDeviceSurfaceCapabilitiesKHR(
++        m_device->adapter()->handle(), m_surface, &caps.surfaceCapabilities);
++    }
++
++    if (status)
++      return { };
++
++    m_currentExtent = caps.surfaceCapabilities.currentExtent;
++    if (m_currentExtent.width == std::numeric_limits<uint32_t>::max())
++      return { };
++
++    return m_currentExtent;
++  }
++
++
+   void Presenter::setHdrMetadata(VkHdrMetadataEXT hdrMetadata) {
+     std::lock_guard lock(m_surfaceMutex);
+ 
+@@ -720,6 +754,7 @@ namespace dxvk {
+     // Select image extent based on current surface capabilities, and return
+     // immediately if we cannot create an actual swap chain.
+     VkExtent2D imageExtent = pickImageExtent(caps.surfaceCapabilities, m_preferredExtent);
++    m_currentExtent = imageExtent;
+ 
+     if (!imageExtent.width || !imageExtent.height)
+       return VK_NOT_READY;
+@@ -2077,6 +2112,7 @@ namespace dxvk {
+     m_vki->vkDestroySurfaceKHR(m_vki->instance(), m_surface, nullptr);
+ 
+     m_surface = VK_NULL_HANDLE;
++    m_currentExtent = { };
+   }
+ 
+ 
+diff --git a/src/dxvk/dxvk_presenter.h b/src/dxvk/dxvk_presenter.h
+index 008e4c33d..4ce2c15ef 100644
+--- a/src/dxvk/dxvk_presenter.h
++++ b/src/dxvk/dxvk_presenter.h
+@@ -257,6 +257,18 @@ namespace dxvk {
+      */
+     void setSurfaceExtent(VkExtent2D extent);
+ 
++    /**
++     * \brief Queries the fixed surface extent presented by the host
++     *
++     * On Wine, the host X11 surface may be larger than the Win32 client
++     * rectangle when the legacy fullscreen hack is active. This is used
++     * by the D3D7 compatibility path to scale the application's back
++     * buffer to the real host presentation surface.
++     *
++     * \returns The current surface extent, or {0,0} if unavailable
++     */
++    VkExtent2D getCurrentSurfaceExtent();
++
+     /**
+      * \brief Sets HDR metadata
+      *
+@@ -373,6 +385,7 @@ namespace dxvk {
+     std::vector<VkPresentModeKHR> m_dynamicModes;
+ 
+     VkExtent2D                  m_preferredExtent = { };
++    VkExtent2D                  m_currentExtent = { };
+     VkSurfaceFormatKHR          m_preferredFormat = { };
+     uint32_t                    m_preferredSyncInterval = 1u;
+ 

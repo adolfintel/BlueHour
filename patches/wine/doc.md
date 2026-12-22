@@ -240,9 +240,13 @@ Fullscreen hack
 | `WINE_NV_FSHACK_VP=0` | on | recompute the application viewport from the client surface |
 | `WINE_NV_FSHACK_MOUSE=0` | on when the hack is on | translate pointer coordinates through the fit rectangle |
 | `WINE_NV_FSHACK_MOUSE_FIT=contain|stretch|off` | contain | when `WINE_NV_FSHACK_MOUSE=1`, match pointer mapping to the visible presentation fit: contain uses the letterboxed rectangle, stretch fills the client rectangle, off disables the mouse FSHack |
-| `WINE_NV_FILTER_FOCUS_OUT=1` | off | drop X11 `FocusOut` before Wine turns it into a loss of activation; used by Inferno, whose custom engine corrupts its capture/physics state when the window loses focus after a click. It filters an already real event; it does not synthesize input |
+| `WINE_NV_FILTER_FOCUS_EVENTS=1` | off | drop both X11 `FocusIn` and `FocusOut` activation paths after Wine's XInput2 and cursor-grab bookkeeping has been updated; used by Inferno and BumpyShiny, whose legacy engines interpret normal focus/activation changes as bad state. It filters already real host events; it does not synthesize input |
+| `WINE_NV_VERSION_OVERRIDE=<file>=major.minor.build.patch` | off | rewrite only the numeric `VS_FIXEDFILEINFO` fields returned by `GetFileVersionInfo` for a module whose requested filename matches `file` on its basename (case-insensitive). Several entries are separated by `;`. Only file/product numeric versions are changed; `StringFileInfo` values are left untouched. Used by Principles of 3D, whose old executable rejects Wine's builtin `ddraw.dll` version 5.3.1.904 as "DirectX 6 missing" |
 | `WINE_NV_MOUSE_CLAMP_WINDOW=1` | off | clamp absolute pointer coordinates from MotionNotify/Button events into the receiving window rectangle; used by Inferno after a click when the cursor leaves the window, without injecting any event |
-| `WINE_NV_WINDOW_MAXIMIZE=0|no|off|1|yes` | off | opt-in presentation hint: ask the window manager to start managed top-level windows maximized and without decorations; used by `smoke-enhanced` for Box, not a synthetic input and not FSHack |
+| `WINE_NV_WINDOW_MAXIMIZE=0|no|off|1|yes|fullscreen` | off | opt-in presentation hint: for managed top-level windows, `1/yes` asks for maximized/no-decoration, while `fullscreen` asks for the window-manager fullscreen state. Used by `smoke-enhanced` for Box, not a synthetic input and not FSHack |
+| `WINE_NV_WINDOW_FORCE_ORIGIN=0|no|off|1|yes` | off | opt-in placement hint: force the X origin of managed top-level Wine windows to `(0,0)`. This fixes native-sized legacy windows that the WM otherwise places against reserved screen struts. It does not send input and does not enable FSHack |
+| `WINE_DINPUT_RAW_MOUSE=1\|0` | off | let a DirectInput 7 mouse use Wine's raw-input path (normally enabled for DirectInput 8). Used by Cave so the camera receives hardware deltas instead of coordinates derived from the scaled visible pointer |
+| `WINE_DINPUT_CENTER_MOUSE=1\|0` | off | re-center the DirectInput pointer after raw or low-level deltas while FSHack remains un-grabbed. The X11 driver maps the fake-desktop center through the FSHack fit rectangle. Used by Cave |
 | `WINE_NV_FSHACK_NOGRAB=1` | off in code, **on in run.sh** | refuse pointer grab/clip (raw-delta warping corrupts input) |
 | `WINE_NV_FSHACK_NORAW=1` | off | suppress raw pointer events (measured worse) |
 | `WINE_USE_EGL=0` | forced by `run.sh` | Wine's EGL backend does not advertise the extensions above; GLX is required |
@@ -296,6 +300,8 @@ pbuffers, render textures, float formats
 | `WINE_NV_PBUFFER_RT_BGRA=1` | off | when the pbuffer pixel-format masks are BGRA, read and upload the render-texture copy as `GL_BGRA` so Mesa avoids two R/B channel swaps |
 | `WINE_NV_RT_BIND_SKIP_CLEAN=1` | off | ask Mesa whether the paired pbuffer store changed since the last delivery; if it did not, keep the bind successful but skip ReadPixels and the texture upload |
 | `WINE_NV_PROGRAM_PARAM_CACHE=1` | off | skip a direct NV program parameter write only when it repeats the exact same target, index and four values; named and program lifecycle calls invalidate it |
+| `WINE_NV_DRAW_BATCH=1` | off | coalesce consecutive 32-bit OpenGL `glDrawElements` calls with the same mode/type and unsigned-int client indices into one indexed draw. The index queue uses `GL_PRIMITIVE_RESTART_FIXED_INDEX`, flushing before state-changing calls. Explicit and enabled only in the Grove-family product profiles (`grove`, `grove-enhanced`, `grove9-enhanced`); tested and rejected for Bugs |
+| `WINE_NV_BATCH_IMMEDIATE=1` | off | coalesce supported `glBegin/glEnd` vertices into a temporary client-array draw. Unsupported calls inside begin/end now replay the vertices through a native immediate group and leave that group open; the application's own `glEnd` closes it. Quads are triangulated. Explicit, used with Grove draw batching. Tested and rejected for Bugs and Nalu. |
 
 Timing
 
@@ -305,6 +311,18 @@ Timing
 | `WINE_QPC_QUANT=<ns>` | off | quantise the QPC to a period, like 2005 hardware |
 | `WINE_QPC_REPORT=<n>` | off | print QPC read statistics (`WINE_QPC_*` live in `ntdll/unix/sync.c`) |
 | `MESA_MAXFPS=<fps>` | off (run.sh sets 60 for Blobby, Truck and Smoke) | caps the legacy X11/GLX `wglSwapBuffers` path in `winex11.drv/opengl.c`; offscreen pbuffers are not throttled, and unset/zero leaves the frame interval unchanged |
+
+### DirectDraw legacy z-buffer attachments
+
+The SurRender Monument programs request a primary flip chain while their reused
+`DDSURFACEDESC` still contains `DDPF_ZBUFFER` and `DDSCAPS_ZBUFFER`. Upstream
+Wine uses that stale depth format for the color surface and propagates the depth
+cap to the attached back buffer, which makes `d3d_device_create()` reject the
+render target. The features patch accepts the legacy description by creating an
+RGB flip chain, keeping `DDSCAPS_ZBUFFER` off the color back buffer, and creating
+a separate depth attachment with a valid public `attached_iface` and matching
+refcount. The attachment bookkeeping also prevents `DeleteAttachedSurface()`
+during shutdown from calling `IUnknown_Release(NULL)`.
 
 ---
 

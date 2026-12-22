@@ -53,12 +53,12 @@ upstream_hook:
   jae upstream_nosleep
   inc dword [sleep_count]
   pushfd
-  fxsave dword [cpu_state]
+  fxsave [cpu_state]
   pushad
   push dword [sleep_ms]
   call dword [sleep_addr]
   popad
-  fxrstor dword [cpu_state]
+  fxrstor [cpu_state]
   popfd
 upstream_nosleep:
   cmp dword [upstream_count], 2000
@@ -239,7 +239,7 @@ log_write:
   push ebp
   mov ebp, esp
   pushfd
-  fxsave dword [cpu_state]
+  fxsave [cpu_state]
   pushad
   mov eax, [log_handle]
   cmp eax, 0
@@ -266,7 +266,7 @@ log_write_try:
   call dword [writefile_addr]
 log_write_done:
   popad
-  fxrstor dword [cpu_state]
+  fxrstor [cpu_state]
   popfd
   pop ebp
   ret 8

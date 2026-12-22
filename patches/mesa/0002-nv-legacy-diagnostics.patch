@@ -3282,7 +3282,7 @@ index 997e073..62e3a39 100644
     _mesa_bitmap(ctx, width, height, xorig, yorig, xmove, ymove, bitmap, NULL);
  }
 diff --git a/src/mesa/main/enable.c b/src/mesa/main/enable.c
-index 377498f..418b5a7 100644
+index 4fedc39..03784d4 100644
 --- a/src/mesa/main/enable.c
 +++ b/src/mesa/main/enable.c
 @@ -117,6 +117,14 @@ client_state(struct gl_context *ctx, struct gl_vertex_array_object* vao,
@@ -3300,7 +3300,7 @@ index 377498f..418b5a7 100644
        vao_state(ctx, vao, VERT_ATTRIB_GENERIC(index), state);
        return;
     }
-@@ -237,6 +245,9 @@ client_state_i(struct gl_context *ctx, struct gl_vertex_array_object* vao,
+@@ -243,6 +251,9 @@ client_state_i(struct gl_context *ctx, struct gl_vertex_array_object* vao,
  void GLAPIENTRY
  _mesa_EnableClientState( GLenum cap )
  {
@@ -3310,7 +3310,7 @@ index 377498f..418b5a7 100644
     GET_CURRENT_CONTEXT(ctx);
     client_state( ctx, ctx->Array.VAO, cap, GL_TRUE );
  }
-@@ -291,6 +302,9 @@ _mesa_EnableClientStateiEXT( GLenum cap, GLuint index )
+@@ -297,6 +308,9 @@ _mesa_EnableClientStateiEXT( GLenum cap, GLuint index )
  void GLAPIENTRY
  _mesa_DisableClientState( GLenum cap )
  {
@@ -3320,7 +3320,7 @@ index 377498f..418b5a7 100644
     GET_CURRENT_CONTEXT(ctx);
     client_state( ctx, ctx->Array.VAO, cap, GL_FALSE );
  }
-@@ -555,7 +569,75 @@ nv_is_real_texture_enum(GLenum cap)
+@@ -561,7 +575,75 @@ nv_is_real_texture_enum(GLenum cap)
  void
  _mesa_set_enable(struct gl_context *ctx, GLenum cap, GLboolean state)
  {
@@ -3396,7 +3396,7 @@ index 377498f..418b5a7 100644
  
     /* Legacy alias of NV drivers from the GL_NV_vertex_program era:
      * glEnable/glDisable(GL_TEXTURE0 + i) enables 2D texturing on unit i, the way
-@@ -565,6 +647,15 @@ _mesa_set_enable(struct gl_context *ctx, GLenum cap, GLboolean state)
+@@ -571,6 +653,15 @@ _mesa_set_enable(struct gl_context *ctx, GLenum cap, GLboolean state)
     {
        static unsigned nen_n;
        const char *env = nv_getenv_cached("MESA_NV_TRACE_ENABLE");
@@ -3412,7 +3412,7 @@ index 377498f..418b5a7 100644
     }
     if (cap >= GL_TEXTURE0 &&
         cap < GL_TEXTURE0 + ctx->Const.MaxTextureUnits &&
-@@ -597,6 +688,19 @@ _mesa_set_enable(struct gl_context *ctx, GLenum cap, GLboolean state)
+@@ -603,6 +694,19 @@ _mesa_set_enable(struct gl_context *ctx, GLenum cap, GLboolean state)
           ctx->Eval.AutoNormal = state;
           break;
        case GL_BLEND:
@@ -3432,7 +3432,7 @@ index 377498f..418b5a7 100644
           {
              GLbitfield newEnabled =
                 state * ((1 << ctx->Const.MaxDrawBuffers) - 1);
-@@ -1374,6 +1478,13 @@ _mesa_set_enable(struct gl_context *ctx, GLenum cap, GLboolean state)
+@@ -1380,6 +1484,13 @@ _mesa_set_enable(struct gl_context *ctx, GLenum cap, GLboolean state)
              break;
           FLUSH_VERTICES(ctx, _NEW_TEXTURE_STATE, GL_TEXTURE_BIT);
           ctx->NV.TextureShaderEnabled = state;
@@ -3446,7 +3446,7 @@ index 377498f..418b5a7 100644
           break;
  
        /* GL_EXT_depth_bounds_test */
-@@ -1581,6 +1692,9 @@ invalid_enum_error:
+@@ -1595,6 +1706,9 @@ invalid_enum_error:
  void GLAPIENTRY
  _mesa_Enable( GLenum cap )
  {
@@ -3456,7 +3456,7 @@ index 377498f..418b5a7 100644
  
     GET_CURRENT_CONTEXT(ctx);
  
-@@ -1595,6 +1709,9 @@ _mesa_Enable( GLenum cap )
+@@ -1609,6 +1723,9 @@ _mesa_Enable( GLenum cap )
  void GLAPIENTRY
  _mesa_Disable( GLenum cap )
  {
@@ -3886,10 +3886,10 @@ index bd924c7..0115bba 100644
           if (str)
              return str;
 diff --git a/src/mesa/main/matrix.c b/src/mesa/main/matrix.c
-index 5e56425..d66d598 100644
+index 13f7ec5..ef3ee7a 100644
 --- a/src/mesa/main/matrix.c
 +++ b/src/mesa/main/matrix.c
-@@ -161,6 +161,51 @@ static void matrix_frustum(struct gl_matrix_stack* stack,
+@@ -165,6 +165,51 @@ static void matrix_frustum(struct gl_matrix_stack* stack,
   * the top matrix of the current matrix stack and sets
   * __struct gl_contextRec::NewState.
   */
@@ -3941,7 +3941,7 @@ index 5e56425..d66d598 100644
  
  void GLAPIENTRY
  _mesa_Frustum( GLdouble left, GLdouble right,
-@@ -174,6 +219,9 @@ _mesa_Frustum( GLdouble left, GLdouble right,
+@@ -178,6 +223,9 @@ _mesa_Frustum( GLdouble left, GLdouble right,
  			         (GLfloat) nearval, (GLfloat) farval,
                    "glFrustum");
  
@@ -3951,7 +3951,7 @@ index 5e56425..d66d598 100644
  }
  
  
-@@ -540,6 +588,9 @@ _mesa_LoadMatrixf( const GLfloat *m )
+@@ -544,6 +592,9 @@ _mesa_LoadMatrixf( const GLfloat *m )
  {
     GET_CURRENT_CONTEXT(ctx);
     matrix_load(ctx, ctx->CurrentStack, m, "glLoadMatrix");
@@ -3961,7 +3961,7 @@ index 5e56425..d66d598 100644
  }
  
  
-@@ -596,6 +647,9 @@ _mesa_MultMatrixf( const GLfloat *m )
+@@ -600,6 +651,9 @@ _mesa_MultMatrixf( const GLfloat *m )
  {
     GET_CURRENT_CONTEXT(ctx);
     matrix_mult(ctx->CurrentStack, m, "glMultMatrix");
@@ -4025,7 +4025,7 @@ index 0925c35..d954194 100644
     /* Its own id, not system id 0: it makes the generated program recognisable in the
      * traces (cur=...) as opposed to the fixed-function one.
 diff --git a/src/mesa/main/nv_extensions.c b/src/mesa/main/nv_extensions.c
-index 45ab2af..cb01477 100644
+index ab2d13a..93a9492 100644
 --- a/src/mesa/main/nv_extensions.c
 +++ b/src/mesa/main/nv_extensions.c
 @@ -41,6 +41,10 @@
@@ -18854,7 +18854,7 @@ index 0a26c9b..80472d9 100644
     cso_set_rasterizer(st->cso_context, raster);
  }
 diff --git a/src/mesa/state_tracker/st_atom_sampler.c b/src/mesa/state_tracker/st_atom_sampler.c
-index cb7f204..e28e37a 100644
+index db4538a..96272bf 100644
 --- a/src/mesa/state_tracker/st_atom_sampler.c
 +++ b/src/mesa/state_tracker/st_atom_sampler.c
 @@ -43,6 +43,12 @@
@@ -18870,7 +18870,7 @@ index cb7f204..e28e37a 100644
  #include "st_sampler_view.h"
  #include "st_texture.h"
  #include "pipe/p_context.h"
-@@ -339,6 +345,96 @@ update_shader_samplers(struct st_context *st,
+@@ -357,6 +363,96 @@ update_shader_samplers(struct st_context *st,
                              prog->shader_program &&
                              prog->shader_program->GLSL_Version >= 130);
           states[unit] = sampler;
@@ -18968,7 +18968,7 @@ index cb7f204..e28e37a 100644
           states[unit] = NULL;
        }
 diff --git a/src/mesa/state_tracker/st_atom_shader.c b/src/mesa/state_tracker/st_atom_shader.c
-index c675efd..9e195f3 100644
+index 3043ed6..dad523a 100644
 --- a/src/mesa/state_tracker/st_atom_shader.c
 +++ b/src/mesa/state_tracker/st_atom_shader.c
 @@ -50,6 +50,9 @@
@@ -18981,7 +18981,7 @@ index c675efd..9e195f3 100644
  
  #include "st_context.h"
  #include "st_atom.h"
-@@ -127,6 +130,58 @@ update_gl_clamp(struct st_context *st, struct gl_program *prog, uint32_t *gl_cla
+@@ -138,6 +141,58 @@ update_gl_clamp(struct st_context *st, struct gl_program *prog, uint32_t *gl_cla
     }
  }
  
@@ -19040,7 +19040,7 @@ index c675efd..9e195f3 100644
  /**
   * Update fragment program state/atom.  This involves translating the
   * Mesa fragment program into a gallium fragment program and binding it.
-@@ -146,6 +201,9 @@ st_update_fp( struct st_context *st )
+@@ -157,6 +212,9 @@ st_update_fp( struct st_context *st )
         !fp->ati_fs && /* ATI_fragment_shader always has multiple variants */
         !fp->ExternalSamplersUsed && /* external samplers need variants */
         !(!fp->shader_program && fp->ShadowSamplers)) {
@@ -19050,7 +19050,7 @@ index c675efd..9e195f3 100644
        shader = fp->variants->driver_shader;
     } else {
        struct st_fp_variant_key key;
-@@ -163,6 +221,9 @@ st_update_fp( struct st_context *st )
+@@ -174,6 +232,9 @@ st_update_fp( struct st_context *st )
        if (!st->screen->caps.alpha_test && _mesa_is_alpha_test_enabled(st->ctx))
           key.lower_alpha_func = st->ctx->Color.AlphaFunc;
  

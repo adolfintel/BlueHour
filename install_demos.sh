@@ -5,7 +5,8 @@
 #   1. if run with no arguments, uses ./techdemo_installers when present, otherwise asks
 #      the user for the installer folder through zenity
 #   2. creates the prefix with OUR wine (if missing) via wineboot --init
-#   3. scans the installer folder for the installers this project recognizes by content
+#   3. scans the installer folder for installers, archives and ISOs that this
+#      project recognizes by content
 #   4. launches each recognized installer in normal interactive mode, one after another
 #   5. after installing, looks for the demo executable inside the prefix and prints
 #      where it is, because that table is what run.sh uses for its menu
@@ -26,7 +27,8 @@
 # pinned ref is wine-11.18, and it segfaults creating a prefix).
 #
 # Usage:
-#   ./install_demos.sh                 guided interactive install (uses zenity when possible)
+#   ./install_demos.sh                 scans installers, shows a zenity summary, then
+#                                      installs all found demos after confirmation
 #   ./install_demos.sh --no-gui        install everything it finds, without the guided flow
 #   ./install_demos.sh --list          list installers and install state, install nothing
 #   ./install_demos.sh --only nalu     one demo (table key, or a substring of the filename)
@@ -41,6 +43,8 @@ set -u
 
 DIR=$(cd "$(dirname "$0")" && pwd)
 PREFIX=${NV_WINEPREFIX:-$DIR/wineprefix}
+# shellcheck source=tools/nv_demo_paths.sh
+. "$DIR/tools/nv_demo_paths.sh"
 if [ -z "${NV_WINE:-}" ]; then
     if [ -x "$DIR/build/wine/bin/wine" ]; then
         WINE=$DIR/build/wine/bin/wine
@@ -55,23 +59,17 @@ else
         WINE=$DIR/$WINE
     fi
 fi
-# Where the installers are looked for, in order. The repo directory is what we tell
-# users about; the others are what this development machine actually has, and a
-# tool that only works in one hand-made layout is a tool that will be blamed.  Only
-# the first existing directory is used, so a machine that keeps its installers in
-# more than one folder selects the other one with --installers DIR (or with
-# NV_DEMO_INSTALLERS), which is also what the Medusa installer needs:
+# By product policy, the default installer search is restricted to the dedicated
+# repository directory: techdemo_installers. Installers kept in other folders are
+# not discovered automatically; pass --installers DIR or set NV_DEMO_INSTALLERS
+# when you need to install from a non-default location:
 #   ./install_demos.sh --only medusa --installers "$HOME/techdemo geforce 200"
 INSTALLERS_USER_SET=0
 if [ -n "${NV_DEMO_INSTALLERS:-}" ]; then
     INSTALLERS="$NV_DEMO_INSTALLERS"
     INSTALLERS_USER_SET=1
 else
-    INSTALLERS=""
-    for cand in "$DIR/techdemo_installers" "$DIR/../techdemo_installers" "$HOME/techdemo_installers" "$HOME/techdemo gf3" "$HOME/techdemo gf4" "$HOME/techdemo gf8" "$HOME/techdemo geforce 200"; do
-        if [ -d "$cand" ]; then INSTALLERS=$(cd "$cand" && pwd); break; fi
-    done
-    [ -n "$INSTALLERS" ] || INSTALLERS="$DIR/techdemo_installers"
+    INSTALLERS="$DIR/techdemo_installers"
 fi
 ACTION=install
 ONLY=""
@@ -102,8 +100,8 @@ prefix_witness() {   # prints "<file count> <byte count>" for $PREFIX/drive_c
 }
 
 witness_changed() {  # $1 = before, $2 = after; echoes the verdict; 0 = something changed
-    if [ "${1:-}" = "${2:-}" ]; then echo uguale; return 1
-    else echo cambiato; return 0; fi
+    if [ "${1:-}" = "${2:-}" ]; then echo same; return 1
+    else echo changed; return 0; fi
 }
 
 die() { echo "ERROR: $*" >&2; exit 1; }
@@ -112,69 +110,153 @@ die() { echo "ERROR: $*" >&2; exit 1; }
 # The first column is the run.sh key; the third column uses the same GPU and
 # title shown by run_gui.sh.
 DEMOS=(
-  # Bugs is GeForce4 MX techdemo 19. Despite the folder layout being similar to
-  # Grace, the executable is binaries/BugsGL.exe and it takes no command-line
-  # argument: runme.bat launches it from that directory.
+  # GeForce 256. Bubble is GeForce 256 techdemo 1. The distribution is a plain
+  # ZIP payload containing bubble.exe and a README. The executable reflects a
+  # 256x256 cube map around a CPU-deformed sphere.
+  "bubble|bubble.exe|GeForce 256 - Bubble"
+
+  # GeForce 256 techdemo 3 is Grass. The official distribution is an
+  # InstallShield self-extractor whose payload installs grass.exe, glut32.dll,
+  # TGA textures and audio under Nvidia Demos/Grass. The 1998/2000 Setup.exe is
+  # not run by install_demos.sh; the payload is unpacked from data1.cab.
+  "grass|grass.exe|GeForce 256 - Grass"
+
+  # GeForce 256 techdemo 2 is Crystal Ball. The official distribution is another
+  # InstallShield self-extractor whose payload installs CastleViewerDX7.exe and
+  # its Direct3D7 model/texture tree under Nvidia Demos/Crystal Ball.
+  "crystalball|CastleViewerDX7.exe|GeForce 256 - Crystal Ball"
+
+  # GeForce 256 techdemo 0 is the shared Launch Demos archive. It contains four
+  # Direct3D7 model viewers using NvDemo.dll. The installed archive lacks six
+  # Wanda/Charisma payload files and uses different audio names. The installer
+  # creates compatibility links, then registers all four demos: Boxster,
+  # Firetruck, Scorpion and Wanda.
+  "launchdemos|TestWindow.exe|GeForce 256 - Launch Demos"
+  "boxster|TestWindow.exe|GeForce 256 - Boxster"
+  "firetruck|TestWindow.exe|GeForce 256 - Firetruck"
+  "scorpion|TestWindow.exe|GeForce 256 - Scorpion"
+  "wanda|GlassesViewer.exe|GeForce 256 - Wanda"
+
+  # Riva TNT/TNT2 Demo Suite is an older payload distributed as an InstallShield
+  # CAB inside an ISO or another outer container. The runnable programs include
+  # the four viewer demos, three Monument demos and Principles of 3D. Principles
+  # of 3D are accepted through explicit DirectDraw profiles. The Monument
+  # programs use SurRender's Direct3D or OpenGL path with FSHack; missing Glide
+  # support disables only their srRD_Glide renderer.
+  "demosuite|NVDemo2.exe|Riva TNT/TNT2 Demo Suite - Zoom"
+  "zoom|NVDemo2.exe|Riva TNT/TNT2 Demo Suite - Zoom"
+  "ring|RingViewer.exe|Riva TNT/TNT2 Demo Suite - Comdex Ring"
+  "bee|TestWindow.exe|Riva TNT/TNT2 Demo Suite - Comdex Bee"
+  "bike|TestWindow.exe|Riva TNT/TNT2 Demo Suite - Comdex Bike"
+  "principles3d|PrinciplesOf3D.exe|Riva TNT/TNT2 Demo Suite - Principles of 3D"
+  "monument-hand|nvidiacity.exe|Riva TNT/TNT2 Demo Suite - Monument Hand Sculpture"
+  "monument-pond|nvidiawater.exe|Riva TNT/TNT2 Demo Suite - Monument Duck Pond"
+  "monument-stone|nvidiaparticle.exe|Riva TNT/TNT2 Demo Suite - Monument Stone Storm"
+
+  # GeForce 2.  Grove techdemo 6.  The installer is a 1998 InstallShield
+  # self-extractor; the InstallShield headers name the executable as
+  # grove000419.exe.
+  "grove|grove000419.exe|GeForce 2 - Grove"
+  # Lightning is GeForce 2 techdemo 5. Like Grove, the installer is an old
+  # InstallShield self-extractor; the payload installs under Nvidia Demos as
+  # Lightning/lightning000419.exe.
+  "lightning|lightning000419.exe|GeForce 2 - Lightning"
+
+  # GeForce 2 techdemo 7 is Creature. The installer payload installs
+  # CreatureViewerDX7.exe and setup text files under Nvidia Demos/Creature.
+  "creature|CreatureViewerDX7.exe|GeForce 2 - Creature"
+
+  # GeForce 2 techdemo 8 is Cave (nVidia - Alien Technology). The archive
+  # contains FUN labs - Lights.exe, Lights.scr and Setup.exe; the demo needs
+  # setup.cfg, written by Setup.exe.
+  "cave|FUN labs - Lights.exe|GeForce 2 - Cave"
+
+  # GeForce 2 techdemo 10 is Gothic Chapel. Like Cave, it is an Alien
+  # Technology FUN labs payload: HLights.exe requires setup.cfg written by
+  # Setup.exe. The archive is not hash-pinned; its members are recognized by
+  # SUPPORTED_ARCHIVES.
+  "gothic|HLights.exe|GeForce 2 - Gothic Chapel"
+
+  # GeForce 2 techdemo 9 is Small Pond. The official distribution is an
+  # InstallShield self-extractor. Its Setup program can fail OS checks, so the
+  # supported install path unpacks the outer installer and its data1.cab payload
+  # with unshield instead of running Setup.exe. Fields are key|exe|label.
+  "pond|NvWavesGL.exe|GeForce 2 - Small Pond"
+
+  # GeForce 2 techdemo 9 is Tree9: a newer, standalone Grove-family OpenGL
+  # executable. The archive contains only TREE9.EXE with PNG textures embedded
+  # in its resources. It is registered as `grove9` because it uses the same
+  # procedural tree presentation path as Grove.
+  "grove9|TREE9.EXE|GeForce 2 - Grove (Version 9 / Tree9)"
+
+  # GeForce 2 techdemo 11 is Toy Soldiers. The installer payload installs a
+  # DirectX executable under the Nvidia Demos tree.
+  "toysoldiers|ToySoldiersDX7.exe|GeForce 2 - Toy Soldiers"
+
+  # GeForce 2 techdemo 12 is Principles of Shading. The InstallShield payload
+  # installs LogoViewerGL.exe: an NRenderGL viewer for the bumpy/metal/techy
+  # shading techniques. Setup.exe is supported through the normal interactive
+  # installation flow.
+  "principles|LogoViewerGL.exe|GeForce 2 - Principles of Shading"
+
+  # GeForce 3.  Zoltar is techdemo 13, Chameleon is techdemo 14, Hair is techdemo
+  # 16, Blobby Dinosaur/Inferno complete the GeForce 3 set accepted on 2026-12-16/17.
+  "zoltar|Zoltar.exe|GeForce 3 - Zoltar the Magnificent"
+  "chameleon|ChameleonGL.exe|GeForce 3 - Chameleon (OpenGL)"
+  "chameleondx|ChameleonDX.exe|GeForce 3 - Chameleon (Direct3D 8)"
+  "chameleonms|ChameleonGL.exe|GeForce 3 - Chameleon Multiskin (OpenGL)"
+  "hair|vtxprog_curve.exe|GeForce 3 - Hair"
+  "blobbydino|vtxprog_warp.exe|GeForce 3 - Blobby Dinosaur"
+  "inferno|inferno17.exe|GeForce 3 - Inferno"
+  "bumpyshiny|bumpy_shiny_patch.exe|GeForce 3 - Bumpy Shiny Patch"
+
+  # GeForce4 MX.  Bugs, Twister and Chameleon NV17.
   "bugs|BugsGL.exe|GeForce4 MX - Bugs"
-  # Twister is GeForce4 MX techdemo 20. The installer places twister.exe directly
-  # under the demo directory; runme.bat only changes into that directory.
   "twister|twister.exe|GeForce4 MX - Twister"
-  # Chameleon Lite is GeForce4 MX techdemo 21. The shipped distribution here is
-  # an archive, not a Windows installer: the payload root is "Chameleon nV17"
-  # and the executable is binaries/ChameleonGL.exe. It is kept as the Lite variant
-  # beside the better GeForce3 Chameleon variant handled later.
-  "chameleonlite|ChameleonGL.exe|GeForce4 MX - Chameleon (Lite version)"
-  # Squid is the GeForce4 Ti techdemo 23. The executable and its display params
-  # file live under Squid/binaries.
-  "squid|Squid.exe|GeForce4 Ti - Squid"
-  # Tidepool is the GeForce4 Ti techdemo 24. Its main executable is lower-case
-  # tidepool.exe, installed in the Nvidia Demos folder named Tidepool.
-  "tidepool|tidepool.exe|GeForce4 Ti - Tidepool"
-  # Wolfman is the GeForce4 Ti techdemo 25. The installer labels it Wolfman, but
-  # the installed folder is Werewolf and the executable is FurViewerGL.exe.
-  "wolfman|FurViewerGL.exe|GeForce4 Ti - Wolfman"
-  # Zoltar is GeForce3 techdemo 13. The installer uses InstallShield and places
-  # the payload under bin/, with shipped launchers like zoltar_1024x768.bat.
-  "zoltar|Zoltar.exe|GeForce3 - Zoltar the Magnificent"
-  # Chameleon is GeForce3 techdemo 14. The installer installs the full version,
-  # which contains both ChameleonDX.exe and ChameleonGL.exe. The GL product uses
-  # the NV legacy OpenGL/Mesa path; the DX product uses the patched DXVK D3D8 path.
-  "chameleon|ChameleonGL.exe|GeForce3 - Chameleon (OpenGL)"
-  "chameleon-dx|ChameleonDX.exe|GeForce3 - Chameleon (Direct3D)"
-  # Hair is GeForce3 techdemo 16. The distribution here is a RAR archive, not a
-  # Windows installer. It contains vtxprog_curve.exe and glut32.dll under Hair/.
-  "hair|vtxprog_curve.exe|GeForce3 - Hair"
-  # Blobby Dinosaur is another GeForce3 vtxprog demo. The payload folder installed
-  # by InstallShield is "Blobby Dinosaur" and the executable is vtxprog_warp.exe.
-  "blobbydino|vtxprog_warp.exe|GeForce3 - Blobby Dinosaur"
-  # Inferno is GeForce3 techdemo 17. Unlike the installer-based demos, this
-  # distribution is a RAR containing one self-contained Inferno/inferno17.exe.
-  "inferno|inferno17.exe|GeForce3 - Inferno"
-  "bumpyshiny|bumpy_shiny_patch.exe|Bumpy Shiny Patch (OpenGL)"
-  # Grace is the oldest GeForce4 Ti demo supported here (2002): OpenGL plus GLUT and
-  # .vxp vertex-program files, no Cg runtime. Its executable is GraceGL.exe, not Grace.exe.
+  "chameleon-nv17|ChameleonGL.exe|GeForce4 MX - Chameleon (NV17)"
+
+  # GeForce4 Ti.  Grace, Squid, Tidepool and Wolfman.
   "grace|GraceGL.exe|GeForce4 Ti - Grace"
+  "squid|Squid.exe|GeForce4 Ti - Squid"
+  "tidepool|tidepool.exe|GeForce4 Ti - Tidepool"
+  "wolfman|FurViewerGL.exe|GeForce4 Ti - Wolfman"
+
+  # GeForce FX 5200.
+  "blobby|BlobbyDancer64.exe|GeForce FX 5200 - Blobby Dancer"
+  "ogre|Spellcraft.exe|GeForce FX 5200 - Ogre"
+
+  # GeForce FX 5800.
+  "dawn|Fairy.exe|GeForce FX 5800 - Dawn"
+  "toys|DepthOfField.exe|GeForce FX 5800 - Toys"
+  "truck|Truck.exe|GeForce FX 5800 - Time Machine"
+
+  # GeForce FX 5900 and 5900 Ultra.
   "gas|GasStation.exe|GeForce FX 5900 - Last Chance Gas"
   "vulcan|vulcan.exe|GeForce FX 5900 - Vulcan"
   "dusk|Dusk.exe|GeForce FX 5900 - Dusk"
   "duskultra|Dusk.exe|GeForce FX 5900 Ultra - Dusk Ultra"
-  "dawn|Fairy.exe|GeForce FX 5800 - Dawn"
-  "blobby|BlobbyDancer64.exe|GeForce FX 5200 - Blobby Dancer"
-  "truck|Truck.exe|GeForce FX 5800 - Time Machine"
-  "toys|DepthOfField.exe|GeForce FX 5800 - Toys"
+
+  # GeForce 6800.
+  "nalu|mermaid.exe|GeForce 6800 - Nalu"
   "cs|PirateShip.exe|GeForce 6800 - Clear Sailing"
   "timbury|BugLooker.exe|GeForce 6800 - Timbury"
-  "nalu|mermaid.exe|GeForce 6800 - Nalu"
+
+  # GeForce 7800 GTX.
   "luna|Luna.exe|GeForce 7800 GTX - Luna"
   "mike|MadModMike.exe|GeForce 7800 GTX - Mad Mod Mike"
-  "smoke|SMOKE_SIM.exe|GeForce 8800 GTX - Box of Smoke"
+  "geoforms|geoforms.exe|GeForce 7800 GTX - GeoForms"
+
+  # GeForce 8800 GTX.
   "adrianne|Adrianne.exe|GeForce 8800 GTX - Adrianne"
   "froggy|Froggy.exe|GeForce 8800 GTX - Froggy"
   "froggylite|FroggyLite.exe|GeForce 8800 GTX - Froggy Lite"
   "cascades|cascades.exe|GeForce 8800 GTX - Cascades"
+  "smoke|SMOKE_SIM.exe|GeForce 8800 GTX - Box of Smoke"
+
+  # GeForce 8800 Ultra.
   "humanhead|HumanHead.exe|GeForce 8800 Ultra - Human Head"
-  "ogre|Spellcraft.exe|GeForce FX 5200 - Ogre"
-  "geoforms|geoforms.exe|GeForce 7800 GTX - GeoForms"
+
+  # GeForce GTX 280.
   "medusa|Medusa.exe|GeForce GTX 280 - Medusa"
 )
 
@@ -208,13 +290,41 @@ SUPPORTED_INSTALLERS=(
   "632d51c7a79c573536b093d1fa5f5693328145c981bdeda6210d3a1fcafb4f39|244975325|medusa|Medusa (GeForce GTX 200)"
   "2f94922bc0de2864edc9369d417b2a18a4dd3c603ea1b2456c5fa26dbda0af58|15181554|bugs|Bugs (GeForce4 MX)"
   "0b20bfc29fe81c0de56a6e5a1d6731548a393ce40ae22fa4886f6e9463ddd426|32594993|twister|Twister (GeForce4 MX)"
-  "8efd46a78cee09f27d481a8eddc6860156dd7e3ab52f0bff181d23c089b8721d|1346740|blobbydino|Blobby Dinosaur (GeForce3)"
+  "8efd46a78cee09f27d481a8eddc6860156dd7e3ab52f0bff181d23c089b8721d|1346740|blobbydino|Blobby Dinosaur (GeForce 3)"
   "9dc66690ff589815c05fd73d3a839dc88a9ad801428a902d4bfa50f6bbf2c035|31026533|wolfman|Wolfman (GeForce4 Ti)"
   "e8cf98e1b5e084d2e45166557632266399cdf22fcb279a0248865b6562cd04a2|46055719|squid|Squid (GeForce4 Ti)"
   "294ece348ae2a7961e837cd450fbf1adffe2e882d22a5300e769dd3a3df41dad|65687900|tidepool|Tidepool (GeForce4 Ti)"
   "28299164e452a41e2d9e2b5c3e6968bd62955c3750c61628d1de4d333f831983|22458833|grace|Grace (GeForce4 Ti)"
-  "9fcc33cf1ccb5136b5372e72bbc0cadb8fd488d08e1d1a27d17ce121e2e258bd|195288435|zoltar|Zoltar the Magnificent (GeForce3)"
-  "d350471b337b207a0fb3b67abbff912ca4d5d1d984f8cf6ea6fe9512e4f5819c|47477688|chameleon|Chameleon (GeForce3)")
+  "9fcc33cf1ccb5136b5372e72bbc0cadb8fd488d08e1d1a27d17ce121e2e258bd|195288435|zoltar|Zoltar the Magnificent (GeForce 3)"
+  "d350471b337b207a0fb3b67abbff912ca4d5d1d984f8cf6ea6fe9512e4f5819c|47477688|chameleon|Chameleon (GeForce 3)"
+  "961cde7c148dab1f1f29f0b1137a2292c44850453638182705b5c9aaaea0094e|2401196|grove|Grove (GeForce 2)"
+  "f26dac8ad64812bb34e6abb71dbf350e36890786f9079808fe47e8b8e083b800|3111403|lightning|Lightning (GeForce 2)"
+  "e05346259a062c9b4401a3050f1d2862fb59e736b5b902b774c2fe21537d6e66|18125990|creature|Creature (GeForce 2)"
+  # Cave is an archive, not a hash-pinned installer. Its archive members are
+  # recognized separately by SUPPORTED_ARCHIVES.
+  "740779b6992291ec7c0031c894cfceb0fc56fb9deed9855e083a22ba82777e10|16263283|toysoldiers|Toy Soldiers (GeForce 2)"
+  "c388b984331771901ce24595d3b03133c3bac516f7139213e4f023c6e791df99|35247083|principles|Principles of Shading (GeForce 2)"
+
+)
+
+# InstallShield self-extractors whose Setup.exe cannot be relied upon. The
+# outer installer is hash-pinned, but the install path is deterministic: open
+# the self-extractor as an archive and unpack its InstallShield CAB with
+# unshield. Fields are hash|size|key|label|inner cab|payload root|prefix target|exe.
+SUPPORTED_INSTALLSHIELDS=(
+  "7a73e5d70baf424040611b0c388a634c56e3cf97d751b9477f59f18d96e7bf11|31499914|pond|GeForce 2 - Small Pond|data1.cab|Pond_Small|Pond Small|NvWavesGL.exe"
+  "0d3ad4f873259a879418b1bef9b8bf55d8f92d4eb072910e31a2017eb7336d2e|11275843|grass|GeForce 256 - Grass|data1.cab|Grass|Grass|grass.exe"
+  "9356dcaea5b2006374bc8001788984dd6f406602644ce1d675e4cef0ee7f1169|27607923|crystalball|GeForce 256 - Crystal Ball|data1.cab|Crystal_Ball|Crystal Ball|CastleViewerDX7.exe"
+  "0e918c23354d466c9a0d259fec21dd26c423199f21443e7fce7d6ca2ba8a8ac7|50003932|chameleonms|GeForce 3 - Chameleon Multiskin|data1.cab|Program Executable Files|Chameleon Multiskin|ChameleonGL.exe"
+)
+
+# Some copies of the older NVIDIA Demo Suite are distributed as a directory
+# containing the InstallShield CAB payload without the SETUP.EXE launcher. The
+# payload layout differs from a single-demo InstallShield cab: its group names
+# are copied into a fixed DemoSuite layout.
+SUPPORTED_INSTALLSHIELD_CABS=(
+  "1c0357408804fc5142357a70dba0ab66aac5534c5bd5bff58940dd32aeb90925|59899630|demosuite|Riva TNT/TNT2 Demo Suite|NVDemo2.exe|DemoSuite"
+)
 
 sha256_of() { sha256sum "$1" 2>/dev/null | cut -d' ' -f1; }
 
@@ -224,10 +334,28 @@ sha256_of() { sha256sum "$1" 2>/dev/null | cut -d' ' -f1; }
 # are: key | label | signature path | archive payload root | prefix target | exe.
 # The signature path is matched case-insensitively after normalizing backslashes.
 SUPPORTED_ARCHIVES=(
-  "chameleonlite|GeForce4 MX - Chameleon (Lite version)|chameleon nv17/binaries/chameleongl.exe|Chameleon nV17|ChameleonLite|ChameleonGL.exe"
-  "hair|GeForce3 - Hair|hair/vtxprog_curve.exe|Hair|Hair|vtxprog_curve.exe"
-  "inferno|GeForce3 - Inferno|inferno/inferno17.exe|Inferno|Inferno|inferno17.exe"
+  "chameleon-nv17|GeForce4 MX - Chameleon (NV17)|chameleon nv17/binaries/chameleongl.exe|Chameleon nV17|ChameleonLite|ChameleonGL.exe"
+  "hair|GeForce 3 - Hair|hair/vtxprog_curve.exe|Hair|Hair|vtxprog_curve.exe"
+  "inferno|GeForce 3 - Inferno|inferno/inferno17.exe|Inferno|Inferno|inferno17.exe"
   "bumpyshiny|Bumpy Shiny Patch (OpenGL, register combiners, texture shaders)|demos/opengl/bin/release/bumpy_shiny_patch.exe|*|BumpyShinyPatch|bin/release/bumpy_shiny_patch.exe"
+  # GeForce 256 techdemo 1 Bubble is a ZIP archive, not an installer. It contains
+  # the README and a single OpenGL executable with its PNG textures embedded as
+  # PE resources.
+  "bubble|GeForce 256 - Bubble (NV10 OpenGL cube-map reflection, embedded PNG textures)|bubble.exe|*|Bubble|bubble.exe"
+  # GeForce 256 techdemo 0 Launch Demos is one shared RAR payload. It contains
+  # four NRender/Direct3D7 model demos and the shared NvDemo/NvBasic DLLs. The
+  # single install key copies the whole tree; the four product keys launch the
+  # corresponding model with the shipped command line.
+  "launchdemos|GeForce 256 - Launch Demos (four DirectDraw/D3D7 NRender model viewers, D7VK)|testwindow.exe|*|Launch Demos|shared/TestWindow.exe"
+
+  # GeForce 2 techdemo 8 Cave is distributed as a ZIP payload, not as a Windows
+  # installer. The actual demo is the FUN labs screensaver executable; Setup.exe
+  # only writes setup.cfg and Lights.scr is the same payload screensaver form.
+  "cave|GeForce 2 - Cave (nVidia - Alien Technology, DirectDraw/D3D, D7VK)|fun labs - lights.exe|*|Cave|FUN labs - Lights.exe"
+  "gothic|GeForce 2 - Gothic Chapel (nVidia - Alien Technology, DirectDraw/D3D, D7VK)|hlights.exe|*|Gothic Chapel|HLights.exe"
+  # Tree9Demo is a single PE executable. The signature is intentionally case
+  # normalized: the archive member is TREE9.EXE.
+  "grove9|GeForce 2 - Grove (Version 9 / Tree9 OpenGL, embedded PNG textures)|tree9.exe|*|Tree9Demo|TREE9.EXE"
 )
 
 find_archive_tool() {
@@ -248,14 +376,111 @@ else
 fi
 
 archive_candidate_find() {
-    find "$1" -maxdepth 3 -type f \
-        \( -iname '*.zip' -o -iname '*.rar' -o -iname '*.7z' \) -print0 2>/dev/null | sort -z
+    find -L "$1" -maxdepth 3 -type f \
+        \( -iname '*.zip' -o -iname '*.rar' -o -iname '*.7z' \
+           -o -iname '*.iso' -o -iname '*.ISO' \) -print0 2>/dev/null | sort -z
+}
+
+# ISO recognition is deliberately narrower than ZIP/RAR/7z recognition. The
+# Creative GeForce 256 distribution contains hundreds of driver, BIOS and game
+# files; only the DemoSuite InstallShield component is installed. We do not pin
+# the whole ISO: different ISOs can contain the same payload with different
+# timestamps and surrounding files. Instead we extract only the inner DemoSuite
+# CAB and require its distinctive DemoEngine/Zoom payload members.
+installshield_container_find_inner() {  # $1=tmpdir; prints inner DemoSuite CAB
+    find "$1" -type f -ipath '*demosuite*/data1.cab' -print -quit 2>/dev/null
+}
+
+recognize_installshield_container() {  # $1 = outer archive; prints key|label|target|exe
+    local f=$1 base tmp inner members
+    [ -f "$f" ] || return 1
+    [ -n "$ARCHIVE_TOOL" ] || return 1
+    command -v unshield >/dev/null 2>&1 || return 1
+
+    base=${NV_ARCHIVE_TMP:-$DIR/tmp}
+    mkdir -p "$base" 2>/dev/null || base=${TMPDIR:-/tmp}
+    tmp=$(mktemp -d "$base/nv-iso-recognize.XXXXXXXX") || return 1
+
+    if ! "$ARCHIVE_TOOL" x -y "-o$tmp" -- "$f" \
+        'DemoSuite/data1.cab' 'demosuite/data1.cab' \
+        '*/DemoSuite/data1.cab' '*/demosuite/data1.cab' >/dev/null 2>&1; then
+        rm -rf "$tmp"
+        return 1
+    fi
+
+    inner=$(installshield_container_find_inner "$tmp")
+    if [ ! -f "$inner" ]; then
+        rm -rf "$tmp"
+        return 1
+    fi
+
+    members=$(unshield l "$inner" 2>/dev/null | tr '\\' '/' | tr 'A-Z' 'a-z') || {
+        rm -rf "$tmp"
+        return 1
+    }
+    rm -rf "$tmp"
+
+    # The three signatures identify the NVIDIA Demo Suite rather than another
+    # InstallShield payload: the Zoom executable, the Comdex Ring viewer and the
+    # VRML Bee model used by the DemoEngine viewer.
+    printf '%s\n' "$members" | grep -q 'zoom program files/zoomguts/nvdemo2\.exe' || return 1
+    printf '%s\n' "$members" | grep -q 'demo engine files/binaries/ringviewer\.exe' || return 1
+    printf '%s\n' "$members" | grep -q 'demo engine files/comdexbee/bee\.wrl' || return 1
+
+    printf '%s|%s|%s|%s\n' demosuite 'Riva TNT/TNT2 Demo Suite' DemoSuite NVDemo2.exe
+    return 0
+}
+
+extract_installshield_container_payload() {
+    local key=$1 archive=$2 label=$3 target=$4 exe=$5
+    local base tmp inner rc
+    [ -n "$ARCHIVE_TOOL" ] || { say "  ISO archive extraction skipped: no 7z tool available"; return 2; }
+    command -v unshield >/dev/null 2>&1 || {
+        say "  ISO InstallShield extraction failed: unshield is required for $archive"
+        return 2;
+    }
+    [ -f "$archive" ] || { say "  ISO archive missing: $archive"; return 2; }
+
+    base=${NV_ARCHIVE_TMP:-$DIR/tmp}
+    mkdir -p "$base" 2>/dev/null || base=${TMPDIR:-/tmp}
+    tmp=$(mktemp -d "$base/nv-install-shield-iso.XXXXXXXX") || {
+        say "  ISO InstallShield extraction failed: cannot create a temporary directory"
+        return 2;
+    }
+
+    # Extract only the DemoSuite InstallShield CAB, not the complete ISO image.
+    if ! "$ARCHIVE_TOOL" x -y "-o$tmp" -- "$archive" \
+        'DemoSuite/data1.cab' 'demosuite/data1.cab' \
+        '*/DemoSuite/data1.cab' '*/demosuite/data1.cab' >/dev/null 2>&1; then
+        say "  ISO InstallShield outer container could not be unpacked: $archive"
+        rm -rf "$tmp"
+        return 2
+    fi
+
+    inner=$(installshield_container_find_inner "$tmp")
+    if [ ! -f "$inner" ]; then
+        say "  ISO container unpacked, but the DemoSuite inner CAB was not found"
+        rm -rf "$tmp"
+        return 2
+    fi
+
+    extract_installshield_cab_payload "$key" "$inner" "$label" "$target" "$exe" \
+        "$archive" "ISO container with InstallShield payload"
+    rc=$?
+    rm -rf "$tmp"
+    return "$rc"
 }
 
 recognize_archive() {  # $1 = archive path; prints the SUPPORTED_ARCHIVES entry
     local f=$1 list norm entry esig
     [ -f "$f" ] || return 1
     [ -n "$ARCHIVE_TOOL" ] || return 1
+
+    # ISO candidates are handled by recognize_installshield_container(); generic
+    # archive probing would repeat a large ISO listing for every supported demo.
+    case "$f" in
+        *.iso|*.ISO) return 1 ;;
+    esac
 
     list=$("$ARCHIVE_TOOL" l -ba -- "$f" 2>/dev/null) || return 1
     norm=$(printf '%s\n' "$list" | tr '\\' '/' | tr 'A-Z' 'a-z')
@@ -274,7 +499,7 @@ recognize_archive() {  # $1 = archive path; prints the SUPPORTED_ARCHIVES entry
 recognize() {  # $1 = installer path; prints "key|label" when the content is known
     local f=$1 h sz e
     [ -f "$f" ] || return 1
-    h=$(sha256_of "$f"); sz=$(stat -c %s "$f" 2>/dev/null)
+    h=$(sha256_of "$f"); sz=$(stat -L -c %s "$f" 2>/dev/null)
     for e in "${SUPPORTED_INSTALLERS[@]}"; do
         IFS='|' read -r eh esz ekey elabel <<<"$e"
         if [ "$h" = "$eh" ] && [ "$sz" = "$esz" ]; then printf '%s|%s\n' "$ekey" "$elabel"; return 0; fi
@@ -288,30 +513,7 @@ recognize() {  # $1 = installer path; prints "key|label" when the content is kno
 # "0 of 10" with exit code 0.  Searching is now case-insensitive and the errors are not
 # hidden any more: a missing directory must be visible, not swallowed by 2>/dev/null.
 prefix_roots() {
-    local r
-    for r in \
-        "$PREFIX/drive_c/Program Files (x86)/Nvidia Corporation/Nvidia Demos" \
-        "$PREFIX/drive_c/Program Files (x86)/Nvidia Corporation/NVIDIA Demos" \
-        "$PREFIX/drive_c/Program Files (x86)/NVIDIA Corporation/Nvidia Demos" \
-        "$PREFIX/drive_c/Program Files (x86)/NVIDIA Corporation/NVIDIA Demos" \
-        "$PREFIX/drive_c/Program Files (x86)/NVIDIA Corporation/NVidia demos" \
-        "$PREFIX/drive_c/Program Files (x86)/nvidia corporation/nvidia demos" \
-        "$PREFIX/drive_c/Program Files (x86)/nvidia corporation/Nvidia Demos" \
-        "$PREFIX/drive_c/Program Files/Nvidia Corporation/Nvidia Demos" \
-        "$PREFIX/drive_c/Program Files/Nvidia Corporation/NVIDIA Demos" \
-        "$PREFIX/drive_c/Program Files/NVIDIA Corporation/Nvidia Demos" \
-        "$PREFIX/drive_c/Program Files/NVIDIA Corporation/NVIDIA Demos" \
-        "$PREFIX/drive_c/Program Files/NVIDIA Corporation/NVidia demos" \
-        "$PREFIX/drive_c/Program Files/nvidia corporation/nvidia demos" \
-        "$PREFIX/drive_c/Program Files/nvidia corporation/Nvidia Demos"
-    do
-        [ -d "$r" ] && printf '%s\n' "$r"
-    done
-
-    for r in "$PREFIX/drive_c/Program Files (x86)" "$PREFIX/drive_c/Program Files"; do
-        [ -d "$r" ] || continue
-        find "$r" -maxdepth 1 -type d -iname '*nvidia*' 2>/dev/null
-    done
+    nv_demo_existing_roots "$PREFIX"
 }
 
 prefix_target_root() {  # $1 = normalised demo folder name under Nvidia Demos
@@ -458,6 +660,237 @@ extract_archive_payload() {
     return 0
 }
 
+recognize_installshield() {  # $1 = file path; prints "key|label|cab|root|target|exe"
+    local f=$1 h sz e
+    [ -f "$f" ] || return 1
+    h=$(sha256_of "$f"); sz=$(stat -L -c %s "$f" 2>/dev/null)
+    for e in "${SUPPORTED_INSTALLSHIELDS[@]}"; do
+        IFS='|' read -r eh esz ekey elabel ecab eroot etarget eexe <<<"$e"
+        if [ "$h" = "$eh" ] && [ "$sz" = "$esz" ]; then
+            printf '%s|%s|%s|%s|%s|%s\n' "$ekey" "$elabel" "$ecab" "$eroot" "$etarget" "$eexe"
+            return 0
+        fi
+    done
+    return 1
+}
+
+recognize_installshield_cab() {  # $1 = file path; prints "key|label|target|exe"
+    local f=$1 h sz e
+    [ -f "$f" ] || return 1
+    h=$(sha256_of "$f"); sz=$(stat -L -c %s "$f" 2>/dev/null)
+    for e in "${SUPPORTED_INSTALLSHIELD_CABS[@]}"; do
+        IFS='|' read -r eh esz ekey elabel eexe etarget <<<"$e"
+        if [ "$h" = "$eh" ] && [ "$sz" = "$esz" ]; then
+            printf '%s|%s|%s|%s\n' "$ekey" "$elabel" "$etarget" "$eexe"
+            return 0
+        fi
+    done
+    return 1
+}
+
+extract_installshield_cab_payload() {
+    local key=$1 cab=$2 label=$3 target=$4 exe=$5 container=${6:-$cab} container_format=${7:-InstallShield CAB without SETUP.EXE}
+    local base tmp target_root group name dest copied=0
+
+    command -v unshield >/dev/null 2>&1 || {
+        say "  InstallShield CAB extraction failed: unshield is required for $cab"
+        return 2
+    }
+    [ -f "$cab" ] || { say "  InstallShield CAB payload missing: $cab"; return 2; }
+
+    base=${NV_ARCHIVE_TMP:-$DIR/tmp}
+    mkdir -p "$base" 2>/dev/null || base=${TMPDIR:-/tmp}
+    tmp=$(mktemp -d "$base/nv-installshield-cab.XXXXXXXX") || {
+        say "  InstallShield CAB extraction failed: cannot create a temporary directory"
+        return 2
+    }
+
+    if ! unshield -d "$tmp" x "$cab" >/dev/null 2>&1; then
+        say "  unshield failed on $cab"
+        rm -rf "$tmp"
+        return 2
+    fi
+
+    target_root=$(prefix_target_root "$target") || {
+        say "  cannot choose the prefix root for $target"
+        rm -rf "$tmp"
+        return 2
+    }
+    mkdir -p "$target_root" || {
+        say "  cannot create the prefix target: $target_root"
+        rm -rf "$tmp"
+        return 2
+    }
+
+    # unshield turns spaces in group names into underscores. These names come
+    # from the component table, not from a guessed file layout.
+    for group in "$tmp"/*/; do
+        [ -d "$group" ] || continue
+        name=$(basename "$group")
+        case "$name" in
+            Zoom_Program_Files|Zoom) dest=$target_root/Zoom ;;
+            Monument_Program_Files|Monument) dest=$target_root/Monument ;;
+            Logo_Program_Files|Logo) dest=$target_root/Logo ;;
+            Demo_Engine_Files|Demo*Engine*) dest=$target_root/DemoEngine ;;
+            Help_Files|Help) dest=$target_root/Help ;;
+            *) continue ;;
+        esac
+        mkdir -p "$dest" || {
+            say "  cannot create the DemoSuite component target: $dest"
+            rm -rf "$tmp"
+            return 2
+        }
+        if ! cp -a "$group"/. "$dest"/; then
+            say "  cannot copy the DemoSuite component: $name"
+            rm -rf "$tmp"
+            return 2
+        fi
+        copied=$((copied + 1))
+    done
+
+    if [ "$copied" -eq 0 ]; then
+        say "  InstallShield CAB unpacked, but no known DemoSuite component group was found"
+        rm -rf "$tmp"
+        return 2
+    fi
+
+    printf '%s\n' \
+        "nv-legacy InstallShield CAB payload install information" \
+        "demo_key=$key" \
+        "demo_label=$label" \
+        "payload_name=$(basename "$cab")" \
+        "payload_format=InstallShield CAB" \
+        "payload_sha256=$(sha256_of "$cab")" \
+        "payload_size=$(stat -L -c %s "$cab")" \
+        "source_container=$(basename "$container")" \
+        "source_container_format=$container_format" \
+        "prefix_target=$target" \
+        "expected_exe=$exe" \
+        "extracted_at=$(date -u '+%Y-%m-%dT%H:%M:%SZ')" \
+        > "$target_root/nv-install-archive-info.txt" 2>/dev/null || true
+
+    if [ "${NV_ARCHIVE_KEEP:-0}" = "1" ]; then
+        say "  InstallShield CAB temporary kept: $tmp"
+    else
+        rm -rf "$tmp"
+    fi
+
+    say "  extracted InstallShield CAB payload: $target_root"
+    return 0
+}
+
+# InstallShield Setup.exe programs can fail OS checks on Wine and on modern
+# hardware. For Small Pond the accepted installation path is not to run the
+# Setup program: it is to open the self-extracting installer as a container,
+# then unshield its data1.cab payload. This produces the same installed files
+# without relying on the 1998 setup executable.
+extract_installshield_payload() {
+    local key=$1 installer=$2 label=$3 cabname=$4 root=$5 target=$6 exe=$7
+    local base tmp payload target_root sig
+    sig=$(printf '%s' "$(basename "$root")" | tr 'A-Z' 'a-z')
+
+    [ -n "$ARCHIVE_TOOL" ] || { say "  InstallShield extraction skipped: no 7z tool available"; return 2; }
+    command -v unshield >/dev/null 2>&1 || {
+        say "  InstallShield extraction failed: unshield is required for $installer"
+        return 2
+    }
+    [ -f "$installer" ] || { say "  InstallShield installer missing: $installer"; return 2; }
+
+    base=${NV_ARCHIVE_TMP:-$DIR/tmp}
+    mkdir -p "$base" 2>/dev/null || base=${TMPDIR:-/tmp}
+    tmp=$(mktemp -d "$base/nv-install-shield.XXXXXXXX") || {
+        say "  InstallShield extraction failed: cannot create a temporary directory"
+        return 2
+    }
+
+    if ! "$ARCHIVE_TOOL" x -y -o"$tmp" -- "$installer" >/dev/null 2>&1; then
+        say "  InstallShield self-extractor could not be unpacked: $installer"
+        rm -rf "$tmp"
+        return 2
+    fi
+
+    if [ ! -f "$tmp/$cabname" ]; then
+        cabname=$(find "$tmp" -maxdepth 2 -type f -iname "${cabname##*/}" -print -quit 2>/dev/null)
+    else
+        cabname="$tmp/$cabname"
+    fi
+    if [ ! -f "$cabname" ]; then
+        say "  InstallShield outer container unpacked, but the inner CAB was not found"
+        rm -rf "$tmp"
+        return 2
+    fi
+
+    if ! unshield -d "$tmp" x "$cabname" >/dev/null 2>&1; then
+        say "  unshield failed on $cabname"
+        rm -rf "$tmp"
+        return 2
+    fi
+
+    payload=$(find_archive_payload_root "$tmp" "$root" "$sig" "$exe")
+    if [ -z "$payload" ] || [ ! -d "$payload" ]; then
+        say "  InstallShield payload recognized, but the root $root was not found after unshield"
+        rm -rf "$tmp"
+        return 2
+    fi
+
+    target_root=$(prefix_target_root "$target") || {
+        say "  cannot choose the prefix root for $target"
+        rm -rf "$tmp"
+        return 2
+    }
+    mkdir -p "$target_root" || {
+        say "  cannot create the prefix target: $target_root"
+        rm -rf "$tmp"
+        return 2
+    }
+
+    if ! cp -a "$payload"/. "$target_root"/; then
+        say "  cannot copy the InstallShield payload into: $target_root"
+        rm -rf "$tmp"
+        return 2
+    fi
+
+    printf '%s\n' \
+        "nv-legacy InstallShield payload install information" \
+        "demo_key=$key" \
+        "install_path=unshield payload extraction" \
+        "demo_label=$label" \
+        "installer_name=$(basename "$installer")" \
+        "installer_format=InstallShield self-extracting setup" \
+        "installer_sha256=$(sha256_of "$installer")" \
+        "inner_container=$(basename "$cabname")" \
+        "payload_root=$root" \
+        "prefix_target=$target" \
+        "expected_exe=$exe" \
+        "extracted_at=$(date -u '+%Y-%m-%dT%H:%M:%SZ')" \
+        > "$target_root/nv-install-archive-info.txt" 2>/dev/null || true
+
+    if [ "${NV_ARCHIVE_KEEP:-0}" = "1" ]; then
+        say "  InstallShield temporary kept: $tmp"
+    else
+        rm -rf "$tmp"
+    fi
+
+    say "  extracted InstallShield payload: $target_root"
+    return 0
+}
+
+run_installshield_setup() {
+    local installer=$1 rc
+
+    [ -f "$installer" ] || {
+        say "  InstallShield installer missing: $installer"
+        return 2
+    }
+
+    say "  interactive InstallShield self-extractor: $(basename "$installer")"
+    say "  click Next / Install / Finish in the installer window."
+    (cd "$(dirname "$installer")" && "$WINE" "$installer")
+    rc=$?
+    "$WINE" wineserver -k -w 2>/dev/null
+    return "$rc"
+}
+
 find_exe() {  # $1 = executable name; prints every path found, canonical copy FIRST
     local name=$1 r
     while IFS= read -r r; do
@@ -485,7 +918,7 @@ report() {   # prints the table; leaves REPORT_FOUND set to how many demos are p
                 "$(printf '%s' "$found" | head -1 | sed "s#^$PREFIX##")"
             if [ "$(printf '%s\n' "$found" | sed '/^$/d' | wc -l)" -gt 1 ]; then
                 copie=$((copie+1))
-                printf '          %s (%s copie nel prefisso; le altre: %s)\n' "-- attenzione" \
+                printf '          %s (%s copies in the prefix; others: %s)\n' "-- warning" \
                     "$(printf '%s\n' "$found" | sed '/^$/d' | wc -l)" \
                     "$(printf '%s\n' "$found" | sed -n '2,$p' | sed "s#^$PREFIX##" | tr '\n' ' ')"
             fi
@@ -494,7 +927,7 @@ report() {   # prints the table; leaves REPORT_FOUND set to how many demos are p
         fi
     done
     REPORT_FOUND=$n
-    say "installed demos found in this prefix: $n of ${#DEMOS[@]}   (demo con copie multiple: $copie)"
+    say "installed demos found in this prefix: $n of ${#DEMOS[@]}   (demos with multiple copies: $copie)"
 }
 
 matches() {  # $1 installer filename, $2 --only filter; true when this installer is selected
@@ -526,11 +959,23 @@ matches() {  # $1 installer filename, $2 --only filter; true when this installer
             ogre)     [[ $f == *ogre* ]] ;;
             geoforms) [[ $f == *geo*forms* || $f == *geoforms* ]] ;;
             zoltar) [[ $f == *zoltar* ]] ;;
-            chameleon|chameleon-dx) [[ $f == *chameleon* && $f != *mark* ]] ;;
+            chameleonms) [[ $f == *chameleon*multiskin* ]] ;;
+            chameleon|chameleondx) [[ $f == *chameleon* && $f != *mark* && $f != *multiskin* ]] ;;
             hair) [[ $f == *hair* ]] ;;
             inferno) [[ $f == *inferno* ]] ;;
             bumpyshiny) [[ $f == *bumpy*shiny* ]] ;;
+            grove) [[ $f == *grove* ]] ;;
+            lightning) [[ $f == *lightning* ]] ;;
+            cave) [[ $f == *cave* ]] ;;
+            gothic) [[ $f == *gothic* || $f == *chapel* ]] ;;
+            grove9) [[ $f == *tree9* ]] ;;
+            creature) [[ $f == *creature* ]] ;;
+            toysoldiers) [[ $f == *toy*soldier* || $f == *toysoldiers* ]] ;;
             humanhead) [[ $f == *human*head* || $f == *humanhead* ]] ;;
+            crystalball) [[ $f == *crystal*ball* || $f == *crystalball* ]] ;;
+            launchdemos) [[ $f == *launch*demos* || $f == *launchdemos* ]] ;;
+            demosuite|zoom|ring|bee|bike|principles3d|monument-hand|monument-pond|monument-stone)
+                [[ $f == *demosuite* || $f == *data1.cab* || $f == *.iso || $f == *.ISO ]] ;;
             *)       return 1 ;;
         esac
         return $?
@@ -546,15 +991,27 @@ matches_key() {   # $1 = chiave riconosciuta dalla tabella, $2 = valore di --onl
     # froggylite is not a separate installer: the larger Froggy installer provides
     # the FroggyLite payload. Allow --only froggylite to select the Froggy installer.
     [ "$k" = froggy ] && [ "$u" = froggylite ] && return 0
-    # The full GeForce3 Chameleon installer installs both ChameleonGL.exe and
+    # The full GeForce 3 Chameleon installer installs both ChameleonGL.exe and
     # ChameleonDX.exe. Allow either product key to select that installer.
-    [ "$k" = chameleon ] && [ "$u" = chameleon-dx ]
+    [ "$k" = chameleon ] && [ "$u" = chameleondx ]
+    # The DemoSuite outer container provides all its registered product keys.
+    if [ "$k" = demosuite ]; then
+        case "$u" in
+            demosuite|zoom|ring|bee|bike|principles3d|monument-hand|monument-pond|monument-stone)
+                return 0 ;;
+        esac
+    fi
+    if [ "$k" = launchdemos ]; then
+        case "$u" in
+            launchdemos|boxster|firetruck|scorpion|wanda) return 0 ;;
+        esac
+    fi
 }
 
 demo_for_installer() {
     local f=$(printf '%s' "$1" | tr 'A-Z' 'a-z')
     local key
-    for key in gas vulcan dusk duskultra dawn blobbydino blobby truck toys cs timbury nalu smoke adrianne froggy froggylite cascades ogre geoforms humanhead zoltar chameleon hair inferno blobbydino bumpyshiny; do
+    for key in gas vulcan dusk duskultra dawn blobbydino blobby truck toys cs timbury nalu smoke adrianne froggy froggylite cascades ogre geoforms humanhead zoltar chameleon chameleonms hair inferno blobbydino bumpyshiny grove lightning cave gothic grove9 creature toysoldiers; do
         case "$key" in
             gas)     [[ $f == *gas* ]] && { echo gas; return; } ;;
             vulcan)  [[ $f == *vulcan* ]] && { echo vulcan; return; } ;;
@@ -575,10 +1032,18 @@ demo_for_installer() {
             ogre) [[ $f == *ogre* ]] && { echo ogre; return; } ;;
             geoforms) [[ $f == *geo*forms* || $f == *geoforms* ]] && { echo geoforms; return; } ;;
             zoltar) [[ $f == *zoltar* ]] && { echo zoltar; return; } ;;
-            chameleon|chameleon-dx) [[ $f == *chameleon* && $f != *mark* ]] && { echo chameleon; return; } ;;
+            chameleonms) [[ $f == *chameleon*multiskin* ]] && { echo chameleonms; return; } ;;
+            chameleon|chameleondx) [[ $f == *chameleon* && $f != *mark* && $f != *multiskin* ]] && { echo chameleon; return; } ;;
             hair) [[ $f == *hair* ]] && { echo hair; return; } ;;
             inferno) [[ $f == *inferno* ]] && { echo inferno; return; } ;;
             bumpyshiny) [[ $f == *bumpy*shiny* ]] && { echo bumpyshiny; return; } ;;
+            grove) [[ $f == *grove* ]] && { echo grove; return; } ;;
+            lightning) [[ $f == *lightning* ]] && { echo lightning; return; } ;;
+            cave) [[ $f == *cave* ]] && { echo cave; return; } ;;
+            gothic) [[ $f == *gothic* || $f == *chapel* ]] && { echo gothic; return; } ;;
+            grove9) [[ $f == *tree9* ]] && { echo grove9; return; } ;;
+            creature) [[ $f == *creature* ]] && { echo creature; return; } ;;
+            toysoldiers) [[ $f == *toy*soldier* || $f == *toysoldiers* ]] && { echo toysoldiers; return; } ;;
             humanhead) [[ $f == *human*head* || $f == *humanhead* ]] && { echo humanhead; return; } ;;
         esac
     done
@@ -586,27 +1051,15 @@ demo_for_installer() {
 }
 
 ensure_display_args_helper() {
-    local script=$DIR/tools/nv_display_args_build.sh
-    local source=$DIR/tools/nv_display_args.c
     local exe=$DIR/tools/nv_display_args.exe
 
-    if [ -x "$exe" ]; then
-        if [ -f "$source" ] && [ "$source" -nt "$exe" ]; then
-            bash "$script" || die "failed to build tools/nv_display_args.exe"
-        fi
-        return 0
-    fi
-
-    [ -f "$source" ] || return 0
-    [ -f "$script" ] || return 0
-    command -v i686-w64-mingw32-gcc >/dev/null 2>&1 ||
-        die "i686-w64-mingw32-gcc is required to build tools/nv_display_args.exe for the selected demo"
-    bash "$script" || die "failed to build tools/nv_display_args.exe"
+    [ -x "$exe" ] || die "tools/nv_display_args.exe is missing: run ./build.sh first"
 }
 
 INSTALLER_FILES=()
 INSTALLER_KEYS=()
 INSTALLER_LABELS=()
+INSTALLER_ORIG_LABELS=()
 SELECTED_FILES=()
 SELECTED_KEYS=()
 SELECTED_LABELS=()
@@ -664,17 +1117,35 @@ demo_display_name() {
     printf '%s\n' "${fallback:-$key}"
 }
 
+demo_preview_label() {
+    local key=$1
+    local fallback=$2
+    local conf label
+
+    conf=$DIR/confs/$key.conf
+    if [ -f "$conf" ]; then
+        label=$(extract_single_quoted "$conf" DEMO_LABEL)
+        if [ -n "$label" ]; then
+            printf '%s\n' "$label"
+            return 0
+        fi
+    fi
+
+    printf '%s\n' "${fallback:-$key}"
+}
+
 collect_installers() {
     INSTALLER_FILES=()
     INSTALLER_KEYS=()
     INSTALLER_LABELS=()
+    INSTALLER_ORIG_LABELS=()
     INSTALLER_KINDS=()
     INSTALLER_TARGETS=()
     INSTALLER_EXES=()
     INSTALLER_SIGS=()
     INSTALLER_ROOTS=()
 
-    local f h rec k lbl seen="" seen_keys="" esig etarget eexe eroot
+    local f h rec k lbl seen="" seen_keys="" esig etarget eexe eroot eshield ecab
     [ -d "$INSTALLERS" ] || return 0
 
     while IFS= read -r -d '' f; do
@@ -686,12 +1157,58 @@ collect_installers() {
         INSTALLER_FILES+=("$f")
         INSTALLER_KEYS+=("$k")
         INSTALLER_LABELS+=("$(demo_display_name "$k" "$lbl")")
+        INSTALLER_ORIG_LABELS+=("$lbl")
         INSTALLER_KINDS+=("exe")
         INSTALLER_TARGETS+=("")
         INSTALLER_EXES+=("")
         INSTALLER_SIGS+=("")
         INSTALLER_ROOTS+=("")
-    done < <(find "$INSTALLERS" -maxdepth 3 -type f -iname '*.exe' -print0 2>/dev/null | sort -z)
+    done < <(find -L "$INSTALLERS" -maxdepth 3 -type f -iname '*.exe' -print0 2>/dev/null | sort -z)
+
+    # InstallShield self-extractors are ordinary .exe installers, but their Setup
+    # program is not trusted as a product path: collect them before the generic
+    # archive scan so the payload is unpacked deterministically with unshield.
+    while IFS= read -r -d '' f; do
+        eshield=$(recognize_installshield "$f") || continue
+        h=$(sha256_of "$f")
+        case "$seen" in *"|$h|"*) continue ;; esac
+        seen="$seen|$h|"
+        IFS='|' read -r k lbl esig eroot etarget eexe <<<"$eshield"
+        case "$seen_keys" in *"|$k|"*) continue ;; esac
+        seen_keys="$seen_keys|$k|"
+        INSTALLER_FILES+=("$f")
+        INSTALLER_KEYS+=("$k")
+        INSTALLER_LABELS+=("$(demo_display_name "$k" "$lbl")")
+        INSTALLER_ORIG_LABELS+=("$lbl")
+        INSTALLER_KINDS+=("installshield")
+        INSTALLER_TARGETS+=("$etarget")
+        INSTALLER_EXES+=("$eexe")
+        INSTALLER_SIGS+=("$esig")
+        INSTALLER_ROOTS+=("$eroot")
+    done < <(find -L "$INSTALLERS" -maxdepth 3 -type f -iname '*.exe' -print0 2>/dev/null | sort -z)
+
+    # The older NVIDIA Demo Suite is sometimes distributed only as the payload
+    # CAB, without its SETUP.EXE. Recognize the exact CAB and map its component
+    # groups to a stable DemoSuite layout.
+    say "  scanning InstallShield CAB payloads"
+    while IFS= read -r -d '' f; do
+        ecab=$(recognize_installshield_cab "$f") || continue
+        h=$(sha256_of "$f")
+        case "$seen" in *"|$h|"*) continue ;; esac
+        seen="$seen|$h|"
+        IFS='|' read -r k lbl etarget eexe <<<"$ecab"
+        case "$seen_keys" in *"|$k|"*) continue ;; esac
+        seen_keys="$seen_keys|$k|"
+        INSTALLER_FILES+=("$f")
+        INSTALLER_KEYS+=("$k")
+        INSTALLER_LABELS+=("$(demo_display_name "$k" "$lbl")")
+        INSTALLER_ORIG_LABELS+=("$lbl")
+        INSTALLER_KINDS+=("installshield_cab")
+        INSTALLER_TARGETS+=("$etarget")
+        INSTALLER_EXES+=("$eexe")
+        INSTALLER_SIGS+=("")
+        INSTALLER_ROOTS+=("")
+    done < <(find -L "$INSTALLERS" -maxdepth 3 -type f -iname '*.cab' -print0 2>/dev/null | sort -z)
 
     if [ -z "$ARCHIVE_TOOL" ] && archive_candidate_find "$INSTALLERS" | grep -qz .; then
         say "notice: archive candidates are present, but no 7z tool was found (7z, 7za or 7zz)"
@@ -699,6 +1216,28 @@ collect_installers() {
     fi
 
     while IFS= read -r -d '' f; do
+        case "$f" in
+            *.iso|*.ISO)
+                eiso=$(recognize_installshield_container "$f") || continue
+                h=$(sha256_of "$f")
+                case "$seen" in *"|$h|"*) continue ;; esac
+                seen="$seen|$h|"
+                IFS='|' read -r k lbl etarget eexe <<<"$eiso"
+                case "$seen_keys" in *"|$k|"*) continue ;; esac
+                seen_keys="$seen_keys|$k|"
+                INSTALLER_FILES+=("$f")
+                INSTALLER_KEYS+=("$k")
+                INSTALLER_LABELS+=("$(demo_display_name "$k" "$lbl")")
+        INSTALLER_ORIG_LABELS+=("$lbl")
+                INSTALLER_KINDS+=("installshield_container")
+                INSTALLER_TARGETS+=("$etarget")
+                INSTALLER_EXES+=("$eexe")
+                INSTALLER_SIGS+=("")
+                INSTALLER_ROOTS+=("")
+                continue
+                ;;
+        esac
+
         rec=$(recognize_archive "$f") || continue
         h=$(sha256_of "$f")
         case "$seen" in *"|$h|"*) continue ;; esac
@@ -709,6 +1248,7 @@ collect_installers() {
         INSTALLER_FILES+=("$f")
         INSTALLER_KEYS+=("$k")
         INSTALLER_LABELS+=("$(demo_display_name "$k" "$lbl")")
+        INSTALLER_ORIG_LABELS+=("$lbl")
         INSTALLER_KINDS+=("archive")
         INSTALLER_TARGETS+=("$etarget")
         INSTALLER_EXES+=("$eexe")
@@ -735,15 +1275,122 @@ select_installers() {
         name=$(basename "$f")
         matches "$name" "$ONLY" || continue
         matches_key "$k" "$ONLY" || continue
+        local kind=${INSTALLER_KINDS[$i]:-exe}
+        if [ "$kind" = installshield ] && [ "$GUI_ENABLED" = 1 ] && [ "$k" != chameleonms ]; then
+            kind=installshield_setup
+        fi
+
         SELECTED_FILES+=("$f")
         SELECTED_KEYS+=("$k")
         SELECTED_LABELS+=("$lbl")
-        SELECTED_KINDS+=("${INSTALLER_KINDS[$i]:-exe}")
+        SELECTED_KINDS+=("$kind")
         SELECTED_TARGETS+=("${INSTALLER_TARGETS[$i]:-}")
         SELECTED_EXES+=("${INSTALLER_EXES[$i]:-}")
         SELECTED_SIGS+=("${INSTALLER_SIGS[$i]:-}")
         SELECTED_ROOTS+=("${INSTALLER_ROOTS[$i]:-}")
     done
+}
+
+INSTALL_SCAN_DONE=0
+
+installer_path_for_demo() {
+    local key=$1 i ik lbl
+    ik=$key
+
+    case "$key" in
+        chameleondx) ik=chameleon ;;
+        boxster|firetruck|scorpion|wanda) ik=launchdemos ;;
+        zoom|ring|bee|bike|principles3d|monument-hand|monument-pond|monument-stone) ik=demosuite ;;
+    esac
+
+    if [ "$key" = froggylite ]; then
+        for i in "${!INSTALLER_KEYS[@]}"; do
+            [ "${INSTALLER_KEYS[$i]}" = froggy ] || continue
+            lbl=${INSTALLER_ORIG_LABELS[$i]:-}
+            case "$lbl" in
+                *[Ff]roggy*[Ll]ite*|*"Froggy and Froggy Lite"*)
+                    printf '%s\n' "${INSTALLER_FILES[$i]}"
+                    return 0
+                    ;;
+            esac
+        done
+        return 1
+    fi
+
+    for i in "${!INSTALLER_KEYS[@]}"; do
+        if [ "${INSTALLER_KEYS[$i]}" = "$ik" ]; then
+            printf '%s\n' "${INSTALLER_FILES[$i]}"
+            return 0
+        fi
+    done
+
+    return 1
+}
+
+installer_descriptor_for_demo() {
+    local key=$1 path file label i ik
+    ik=$key
+    case "$key" in
+        chameleondx) ik=chameleon ;;
+        boxster|firetruck|scorpion|wanda) ik=launchdemos ;;
+        zoom|ring|bee|bike|principles3d|monument-hand|monument-pond|monument-stone) ik=demosuite ;;
+    esac
+
+    path=$(installer_path_for_demo "$key" || true)
+    [ -n "$path" ] || return 1
+
+    file=$(basename "$path")
+    for i in "${!INSTALLER_FILES[@]}"; do
+        [ "${INSTALLER_FILES[$i]}" = "$path" ] || continue
+        label=${INSTALLER_ORIG_LABELS[$i]:-}
+        case "$label" in
+            *[Ff]roggy*[Ll]ite*|*"Froggy and Froggy Lite"*)
+                printf '%s (Froggy + Froggy Lite)\n' "$file"
+                return 0
+                ;;
+        esac
+    done
+
+    printf '%s\n' "$file"
+}
+
+install_preview_dialog() {
+    local i key exe desc display file rows=() found=0 zen_text
+
+    if [ "${INSTALL_SCAN_DONE:-0}" = 0 ]; then
+        collect_installers
+        INSTALL_SCAN_DONE=1
+    fi
+
+    for entry in "${DEMOS[@]}"; do
+        IFS='|' read -r key exe desc <<<"$entry"
+        display=$(demo_preview_label "$key" "$desc")
+        file=$(installer_descriptor_for_demo "$key" || true)
+        if [ -z "$file" ]; then
+            file='ASSENTE'
+        else
+            found=$((found+1))
+        fi
+        rows+=("$display" "$file")
+    done
+
+    if [ ${#rows[@]} -eq 0 ]; then
+        zenity --error --title='NVIDIA techdemos installer' \
+            --text="Internal error: the demo table is empty." || true
+        return 1
+    fi
+
+    local zen_text="Found $found of ${#DEMOS[@]} installers"
+    zen_text+=$'\n'
+    zen_text+="$INSTALLERS"
+    zen_text+=$'\n\nPress Install all to continue, Cancel to stop.'
+
+    zenity --title='NVIDIA techdemos installer' \
+        --list --width=900 --height=540 \
+        --text="$zen_text" \
+        --column='Demo' --column='Installer file' \
+        --ok-label='Install all' --cancel-label='Cancel' \
+        "${rows[@]}" >/dev/null
 }
 
 progress_pick_tmp_dir() {
@@ -857,18 +1504,18 @@ if [ "$ACTION" = selftest ]; then
     printf 'aaa\n' > "$PREFIX/drive_c/Program Files/x/one.txt"
     printf 'bbbb\n' > "$PREFIX/drive_c/Program Files/x/two.txt"
     w1=$(prefix_witness); w2=$(prefix_witness)
-    if [ "$(witness_changed "$w1" "$w2")" = uguale ]; then
-        echo "  ok   stesso stato -> uguale ($w1)"; ok=$((ok+1))
-    else echo "  FAIL stesso stato dovrebbe dare uguale"; ko=$((ko+1)); fi
+    if [ "$(witness_changed "$w1" "$w2")" = same ]; then
+        echo "  ok   same state -> same ($w1)"; ok=$((ok+1))
+    else echo "  FAIL same state should report same"; ko=$((ko+1)); fi
     printf 'ccc\n' > "$PREFIX/drive_c/Program Files/x/three.txt"
     w3=$(prefix_witness)
-    if [ "$(witness_changed "$w2" "$w3")" = cambiato ]; then
-        echo "  ok   file aggiunto -> cambiato ($w2 -> $w3)"; ok=$((ok+1))
-    else echo "  FAIL file aggiunto non rilevato"; ko=$((ko+1)); fi
+    if [ "$(witness_changed "$w2" "$w3")" = changed ]; then
+        echo "  ok   file added -> changed ($w2 -> $w3)"; ok=$((ok+1))
+    else echo "  FAIL added file not detected"; ko=$((ko+1)); fi
     printf 'x\n' > "$PREFIX/drive_c/Program Files/x/three.txt"
     w4=$(prefix_witness)
-    if [ "$(witness_changed "$w3" "$w4")" = cambiato ]; then
-        echo "  ok   stesso numero di file, byte diversi -> cambiato ($w3 -> $w4)"; ok=$((ok+1))
+    if [ "$(witness_changed "$w3" "$w4")" = changed ]; then
+        echo "  ok   same file count, different bytes -> changed ($w3 -> $w4)"; ok=$((ok+1))
     else echo "  FAIL sola variazione di byte non rilevata"; ko=$((ko+1)); fi
     # The witness does NOT claim to detect every modification: rewriting a file with the
     # same number of bytes is invisible to it by design (count and byte sum unchanged).
@@ -878,16 +1525,16 @@ if [ "$ACTION" = selftest ]; then
     # unchanged while the content differs. That is the blind spot, asserted as such.
     printf 'cccc\n' > "$PREFIX/drive_c/Program Files/x/two.txt"
     w6=$(prefix_witness)
-    if [ "$(witness_changed "$w4" "$w6")" = uguale ]; then
-        echo "  ok   LIMITE NOTO: stesso conteggio e stessi byte, contenuto diverso -> il testimone non lo vede"; ok=$((ok+1))
+    if [ "$(witness_changed "$w4" "$w6")" = same ]; then
+        echo "  ok   KNOWN LIMIT: same count and same bytes, different content -> the witness does not see it"; ok=$((ok+1))
     else echo "  FAIL il limite documentato non corrisponde al comportamento"; ko=$((ko+1)); fi
     rm -f "$PREFIX/drive_c/Program Files/x/one.txt"
     w5=$(prefix_witness)
-    if [ "$(witness_changed "$w4" "$w5")" = cambiato ]; then
-        echo "  ok   file rimosso -> cambiato"; ok=$((ok+1))
+    if [ "$(witness_changed "$w4" "$w5")" = changed ]; then
+        echo "  ok   file removed -> changed"; ok=$((ok+1))
     else echo "  FAIL rimozione non rilevata"; ko=$((ko+1)); fi
     rm -rf "$tmp"
-    echo "SELFTEST_TESTIMONE=$([ $ko -eq 0 ] && echo PASSO || echo FALLITO) ($ok ok, $ko falliti)"
+    echo "SELFTEST_WITNESS=$([ $ko -eq 0 ] && echo PASS || echo FAIL) ($ok ok, $ko failed)"
     [ $ko -eq 0 ] || exit 1
     exit 0
 fi
@@ -897,7 +1544,7 @@ fi
 # Those dependencies apply only when ACTION=install actually runs setup payloads.
 GUI_ENABLED=0
 GUI_PROGRESS=0
-if [ "$ACTION" = install ] && [ "$DEFAULT_ARGS" = 1 ] && [ "$GUI_OFF" != 1 ]; then
+if [ "$ACTION" = install ] && [ "$GUI_OFF" != 1 ]; then
     if command -v zenity >/dev/null 2>&1 && [ -n "${DISPLAY:-}" ]; then
         GUI_ENABLED=1
         GUI_PROGRESS=1
@@ -918,39 +1565,78 @@ if [ "$GUI_ENABLED" = 1 ] && [ "$INSTALLERS_USER_SET" = 0 ]; then
     fi
 fi
 
+if [ "$ACTION" = install ] && [ "$GUI_ENABLED" = 1 ] && [ -z "$ONLY" ] && [ "$RUNTIME_ONLY" != 1 ]; then
+    if [ ! -d "$INSTALLERS" ]; then
+        zenity --error --title='NVIDIA techdemos installer' \
+            --text="Installer directory not found:
+$INSTALLERS" || true
+        die "installer directory not found: $INSTALLERS"
+    fi
+
+    if ! install_preview_dialog; then
+        say "installation cancelled"
+        exit 0
+    fi
+fi
+
 if [ "$ACTION" = install ]; then
     [ -x "$WINE" ] || die "wine not found: $WINE (run ./build.sh --release or ./build.sh first, or set NV_WINE=/path/to/wine)"
     [ -d "$INSTALLERS" ] || die "installer directory not found: $INSTALLERS
-  put the installer .exe files there (also searched: $DIR/../techdemo_installers and
-  \$HOME/techdemo_installers), or pass --installers DIR"
+  put the installer files in this repository directory, or pass --installers DIR"
 fi
 
 if [ "$ACTION" = list ] || [ "$ACTION" = verify ] || [ "$ACTION" = dry_run ]; then
     if [ "$ACTION" != verify ] && [ -d "$INSTALLERS" ]; then
-        say "installers in $INSTALLERS (riconoscimento per contenuto, non per nome file)"
+        say "installers in $INSTALLERS (recognized by content, not by filename)"
         shopt -s nullglob
         for f in "$INSTALLERS"/*.exe; do
             rec=$(recognize "$f")
             if [ -n "$rec" ]; then
                 IFS='|' read -r k lbl <<<"$rec"
-                disp=$(demo_display_name "$k" "$lbl")
-                mod='(installazione interattiva)'
-                printf '  SCELTO   %-58s -> %-11s %-20s %s\n' "$(basename "$f")" "$k" "$disp" "$mod"
+                disp=$lbl
+                mod='(interactive installer)'
+                printf '  FOUND    %-58s -> %-11s %-20s %s\n' "$(basename "$f")" "$k" "$disp" "$mod"
             else
-                printf '  SCARTATO %-58s   contenuto non nella tabella dei supportati; sha256=%s\n' \
-                    "$(basename "$f")" "$(sha256_of "$f")"
+                rec=$(recognize_installshield "$f")
+                if [ -n "$rec" ]; then
+                    IFS='|' read -r k lbl _ _ _ _ <<<"$rec"
+                    disp=$lbl
+                    if [ "$GUI_ENABLED" = 1 ] && [ "$k" != chameleonms ]; then
+                        printf '  FOUND    %-58s -> %-11s %-20s %s\n' "$(basename "$f")" "$k" "$disp" '(InstallShield self-extractor)'
+                    else
+                        printf '  FOUND    %-58s -> %-11s %-20s %s\n' "$(basename "$f")" "$k" "$disp" '(InstallShield/unshield payload)'
+                    fi
+                else
+                    printf '  SKIPPED  %-58s   content is not in the supported table; sha256=%s\n' \
+                        "$(basename "$f")" "$(sha256_of "$f")"
+                fi
             fi
         done
 
         if [ -n "$ARCHIVE_TOOL" ]; then
             while IFS= read -r -d '' f; do
+                case "$f" in
+                    *.iso|*.ISO)
+                        rec=$(recognize_installshield_container "$f")
+                        if [ -n "$rec" ]; then
+                            IFS='|' read -r k lbl _ _ <<<"$rec"
+                            disp=$lbl
+                            printf '  FOUND    %-58s -> %-11s %-20s %s\n' "$(basename "$f")" "$k" "$disp" "(ISO InstallShield payload via 7z)"
+                        else
+                            printf '  SKIPPED  %-58s   archive is not recognized by content; sha256=%s\n' \
+                                "$(basename "$f")" "$(sha256_of "$f")"
+                        fi
+                        continue
+                        ;;
+                esac
+
                 rec=$(recognize_archive "$f")
                 if [ -n "$rec" ]; then
                     IFS='|' read -r k lbl _ _ _ _ <<<"$rec"
-                    disp=$(demo_display_name "$k" "$lbl")
-                    printf '  SCELTO   %-58s -> %-11s %-20s %s\n' "$(basename "$f")" "$k" "$disp" "(estrazione archivio con 7z)"
+                    disp=$lbl
+                    printf '  FOUND    %-58s -> %-11s %-20s %s\n' "$(basename "$f")" "$k" "$disp" "(archive extraction via 7z)"
                 else
-                    printf '  SCARTATO %-58s   archivio non riconosciuto per contenuto; sha256=%s\n' \
+                    printf '  SKIPPED  %-58s   archive is not recognized by content; sha256=%s\n' \
                         "$(basename "$f")" "$(sha256_of "$f")"
                 fi
             done < <(archive_candidate_find "$INSTALLERS")
@@ -960,15 +1646,23 @@ if [ "$ACTION" = list ] || [ "$ACTION" = verify ] || [ "$ACTION" = dry_run ]; th
         echo
     fi
     if [ "$ACTION" = dry_run ]; then
-        say "dry run: nessun eseguibile verra' lanciato; questi lo sarebbero"
+        say "dry run: no executable will be launched; these would be"
         collect_installers
         select_installers
         for i in "${!SELECTED_FILES[@]}"; do
             kind=${SELECTED_KINDS[$i]:-exe}
             if [ "$kind" = archive ]; then
-                printf '  %-20s %-8s %s [archivio/7z]\n' "${SELECTED_LABELS[$i]}" "${SELECTED_KEYS[$i]}" "${SELECTED_FILES[$i]}"
+                printf '  %-20s %-8s %s [archive via 7z]\n' "${SELECTED_LABELS[$i]}" "${SELECTED_KEYS[$i]}" "${SELECTED_FILES[$i]}"
+            elif [ "$kind" = installshield ]; then
+                printf '  %-20s %-8s %s [InstallShield/unshield payload]\n' "${SELECTED_LABELS[$i]}" "${SELECTED_KEYS[$i]}" "${SELECTED_FILES[$i]}"
+            elif [ "$kind" = installshield_setup ]; then
+                printf '  %-20s %-8s %s [InstallShield self-extractor]\n' "${SELECTED_LABELS[$i]}" "${SELECTED_KEYS[$i]}" "${SELECTED_FILES[$i]}"
+            elif [ "$kind" = installshield_cab ]; then
+                printf '  %-20s %-8s %s [InstallShield CAB payload]\n' "${SELECTED_LABELS[$i]}" "${SELECTED_KEYS[$i]}" "${SELECTED_FILES[$i]}"
+            elif [ "$kind" = installshield_container ]; then
+                printf '  %-20s %-8s %s [ISO InstallShield payload]\n' "${SELECTED_LABELS[$i]}" "${SELECTED_KEYS[$i]}" "${SELECTED_FILES[$i]}"
             else
-                printf '  %-20s %-8s %s [interattivo]\n' "${SELECTED_LABELS[$i]}" "${SELECTED_KEYS[$i]}" "${SELECTED_FILES[$i]}"
+                printf '  %-20s %-8s %s [interactive installer]\n' "${SELECTED_LABELS[$i]}" "${SELECTED_KEYS[$i]}" "${SELECTED_FILES[$i]}"
             fi
         done
         echo
@@ -977,7 +1671,7 @@ if [ "$ACTION" = list ] || [ "$ACTION" = verify ] || [ "$ACTION" = dry_run ]; th
     # Una verifica che non trova nulla non deve uscire 0: cosi' la ricerca con le
     # maiuscole sbagliate e' rimasta nascosta (stampava "0 of 10" e ritorno' successo).
     if [ "${REPORT_FOUND:-0}" = "0" ]; then
-        echo "VERIFICA: nessuna demo trovata nel prefisso: $PREFIX" >&2
+        echo "VERIFY: no demo was found in the prefix: $PREFIX" >&2
         exit 1
     fi
     exit 0
@@ -1005,10 +1699,13 @@ falliti=0
 # We scan recursively, recognize by content, then let --only select what runs. The
 # installer directory may contain duplicates or renamed files; the recognized entries
 # are the ones launched, always interactively.
-collect_installers
+if [ "${INSTALL_SCAN_DONE:-0}" = 0 ]; then
+    collect_installers
+    INSTALL_SCAN_DONE=1
+fi
 select_installers
 scelti=${#SELECTED_FILES[@]}
-total_found=$(find "$INSTALLERS" -maxdepth 3 -type f \
+total_found=$(find -L "$INSTALLERS" -maxdepth 3 -type f \
     \( -iname '*.exe' -o -iname '*.zip' -o -iname '*.rar' -o -iname '*.7z' \) \
     2>/dev/null | wc -l)
 scartati=$((total_found - ${#INSTALLER_FILES[@]}))
@@ -1043,6 +1740,14 @@ for i in "${!SELECTED_FILES[@]}"; do
 
     if [ "$kind" = archive ]; then
         say "archive: $name"
+    elif [ "$kind" = installshield ]; then
+        say "InstallShield payload: $name"
+    elif [ "$kind" = installshield_setup ]; then
+        say "InstallShield setup: $name"
+    elif [ "$kind" = installshield_cab ]; then
+        say "InstallShield CAB payload: $name"
+    elif [ "$kind" = installshield_container ]; then
+        say "ISO InstallShield payload: $name"
     else
         say "installer: $name"
     fi
@@ -1065,6 +1770,63 @@ for i in "${!SELECTED_FILES[@]}"; do
             continue
         fi
         say "  archive exited RC=$rc - which proves nothing, so the files are checked below"
+    elif [ "$kind" = installshield ]; then
+        target_root=$(prefix_target_root "$atarget") || target_root=""
+        if [ -n "$target_root" ] && target_has_payload "$target_root" "$aexe"; then
+            say "  InstallShield payload already installed in the prefix: $target_root"
+            progress_update "Completed: $dlabel" "$done_pct"
+            continue
+        fi
+
+        extract_installshield_payload "$dkey" "$file" "$dlabel" "$asign" "$aroot" "$atarget" "$aexe"
+        rc=$?
+        if [ "$rc" -ne 0 ]; then
+            falliti=$((falliti+1))
+            progress_update "Completed: $dlabel" "$done_pct"
+            continue
+        fi
+        say "  InstallShield payload exited RC=$rc - which proves nothing, so the files are checked below"
+    elif [ "$kind" = installshield_setup ]; then
+        run_installshield_setup "$file"
+        rc=$?
+        if [ "$rc" -ne 0 ]; then
+            falliti=$((falliti+1))
+            progress_update "Completed: $dlabel" "$done_pct"
+            continue
+        fi
+        say "  InstallShield setup exited RC=$rc - which proves nothing, so the files are checked below"
+    elif [ "$kind" = installshield_cab ]; then
+        target_root=$(prefix_target_root "$atarget") || target_root=""
+        if [ -n "$target_root" ] && target_has_payload "$target_root" "$aexe"; then
+            say "  InstallShield CAB payload already installed in the prefix: $target_root"
+            progress_update "Completed: $dlabel" "$done_pct"
+            continue
+        fi
+
+        extract_installshield_cab_payload "$dkey" "$file" "$dlabel" "$atarget" "$aexe"
+        rc=$?
+        if [ "$rc" -ne 0 ]; then
+            falliti=$((falliti+1))
+            progress_update "Completed: $dlabel" "$done_pct"
+            continue
+        fi
+        say "  InstallShield CAB payload exited RC=$rc - which proves nothing, so the files are checked below"
+    elif [ "$kind" = installshield_container ]; then
+        target_root=$(prefix_target_root "$atarget") || target_root=""
+        if [ -n "$target_root" ] && target_has_payload "$target_root" "$aexe"; then
+            say "  ISO InstallShield payload already installed in the prefix: $target_root"
+            progress_update "Completed: $dlabel" "$done_pct"
+            continue
+        fi
+
+        extract_installshield_container_payload "$dkey" "$file" "$dlabel" "$atarget" "$aexe"
+        rc=$?
+        if [ "$rc" -ne 0 ]; then
+            falliti=$((falliti+1))
+            progress_update "Completed: $dlabel" "$done_pct"
+            continue
+        fi
+        say "  ISO InstallShield payload exited RC=$rc - which proves nothing, so the files are checked below"
     else
         say "  interactive mode: click Next / Install / Finish in the installer window."
         say "  the default directory used by these techdemos is normally:"
@@ -1079,13 +1841,13 @@ for i in "${!SELECTED_FILES[@]}"; do
     fi
 
     dopo=$(prefix_witness)
-    if [ "$(witness_changed "$prima" "$dopo")" = uguale ]; then
+    if [ "$(witness_changed "$prima" "$dopo")" = same ]; then
         # Nothing at all was written: whatever the exit code said, this installer did not
         # install. Counted as a failure so the summary cannot claim a clean run.
-        say "  FALLITO: il prefisso non e' cambiato per niente (witness $dopo identica a prima): l'installer non ha scritto file"
+        say "  FAILED: the prefix did not change at all (witness $dopo identical to before): the installer wrote no files"
         falliti=$((falliti+1))
     else
-        say "  witness prefisso: $prima -> $dopo (file scritti dall'installer)"
+        say "  prefix witness: $prima -> $dopo (files written by the installer)"
     fi
 
     # The exit code of Wine proves nothing: an installer can exit RC=0 without installing
@@ -1096,10 +1858,10 @@ for i in "${!SELECTED_FILES[@]}"; do
     done
     if [ -n "$exp" ]; then
         if [ -n "$(find_exe "$exp")" ]; then
-            say "  verificato: $exp presente nel prefisso"
+            say "  verified: $exp is present in the prefix"
 
         else
-            say "  FALLITO: $name e' uscito con RC=$rc ma $exp NON risulta nel prefisso"
+            say "  FAILED: $name exited with RC=$rc but $exp is not found in the prefix"
             falliti=$((falliti+1))
         fi
     fi
@@ -1111,7 +1873,7 @@ fi
 progress_stop
 trap - EXIT INT TERM
 
-say "scelti: $scelti   non riconosciuti o saltati: $scartati   installazioni fallite: $falliti"
+say "selected: $scelti   unrecognized or skipped: $scartati   failed installations: $falliti"
 
 # Some demo configs call tools/nv_display_args.exe to read or rewrite their args files.
 # Like the Timbury companion, build the helper only when one of the selected installers
@@ -1145,19 +1907,33 @@ if [ -z "$NV_DXVK_DIR" ]; then
     fi
 fi
 
+NV_D7VK_DIR=${NV_D7VK_PREFIX:-}
+if [ -z "$NV_D7VK_DIR" ]; then
+    if [ -d "$DIR/build-release/d7vk/x32" ]; then
+        NV_D7VK_DIR="$DIR/build-release/d7vk/x32"
+    else
+        NV_D7VK_DIR="$DIR/build/d7vk/x32"
+    fi
+fi
+
 # Timbury needs companion files, not a modified installer payload.  The tools
 # refuse to touch anything except the known BugLooker.exe hash and write their
 # files next to it.  The product companion is the race winmm.dll: it leaves
 # BugLooker.exe original and patches the startup steering loop in memory.
-# It is built from the repo sources (NASM cave, generated C, MinGW), not copied
-# from a stale binary.
+# build.sh compiles the prebuilt artifact from the repo sources; the installer
+# only installs that prebuilt artifact into the payload.
 if [ -x "$DIR/tools/nv_timbury_race_winmm_patch.py" ] && command -v python3 >/dev/null 2>&1; then
     first_timbury=$(find_exe BugLooker.exe | head -1)
     if [ -n "$first_timbury" ]; then
-        if python3 "$DIR/tools/nv_timbury_race_winmm_patch.py" "$first_timbury"; then
-            say "  Timbury race companion built and installed"
+        if [ -f "$DIR/tools/nv_timbury_race_winmm.dll" ]; then
+            if python3 "$DIR/tools/nv_timbury_race_winmm_patch.py" --prebuilt "$DIR/tools/nv_timbury_race_winmm.dll" "$first_timbury"; then
+                say "  Timbury race companion installed from the prebuilt tool"
+            else
+                say "  FAILED: Timbury race winmm.dll was not installed; run.sh timbury may start badly"
+                falliti=$((falliti+1))
+            fi
         else
-            say "  FAILED: Timbury race winmm.dll was not created; run.sh timbury may start badly"
+            say "  FAILED: tools/nv_timbury_race_winmm.dll is missing; run ./build.sh first"
             falliti=$((falliti+1))
         fi
     fi
@@ -1169,8 +1945,7 @@ fi
 setup_cascades_runtime() {
     local exe=$1 bin dll need_dxvk=0 old
     local dlls=(d3d10core.dll d3d11.dll dxgi.dll d3d8.dll d3d9.dll)
-    local shim_src="$DIR/tools/nv_d3dx10_shim.c"
-    local shim_def="$DIR/tools/nv_d3dx10_shim.def"
+    local shim_prebuilt="$DIR/tools/nv_d3dx10_shim.dll"
 
     bin=$(cd "$(dirname "$exe")" && pwd)
 
@@ -1196,17 +1971,11 @@ setup_cascades_runtime() {
         mv -f "$bin/d3d10.dll" "$bin/d3d10.dll.before_cascades_setup_$(date +%Y%m%d_%H%M%S)"
     fi
 
-    [ -f "$shim_src" ] && [ -f "$shim_def" ] || {
-        echo "  ERROR: Cascades D3DX10 shim sources are missing" >&2
+    [ -f "$shim_prebuilt" ] || {
+        echo "  ERROR: tools/nv_d3dx10_shim.dll is missing; run ./build.sh first" >&2
         return 1
     }
-    command -v i686-w64-mingw32-gcc >/dev/null 2>&1 || {
-        echo "  ERROR: i686-w64-mingw32-gcc is required to build Cascades/bin/d3dx10.dll" >&2
-        return 1
-    }
-    i686-w64-mingw32-gcc -shared -O2 -std=gnu17 -w \
-        -o "$bin/d3dx10.dll" "$shim_src" "$shim_def" \
-        -Wl,--kill-at -Wl,--enable-stdcall-fixup -lkernel32 || return 1
+    cp -f "$shim_prebuilt" "$bin/d3dx10.dll" || return 1
 
     # Remove old verbose shim outputs. They are diagnostic-only and used to grow.
     for old in "$bin/nv_d3dx10_expanded.log" "$bin/nv_d3dx10_preprocess.log" "$bin/nv_d3dx10_final.log" \
@@ -1274,7 +2043,7 @@ if [ -n "$first_geoforms" ]; then
     fi
 fi
 
-# The full GeForce3 Chameleon installer provides both ChameleonGL.exe and
+# The full GeForce 3 Chameleon installer provides both ChameleonGL.exe and
 # ChameleonDX.exe. ChameleonDX.exe imports d3d8.dll, so the DX variant uses the
 # patched DXVK D3D8 module. The OpenGL product needs no runtime copy step.
 setup_chameleon_runtime() {
@@ -1301,8 +2070,10 @@ setup_chameleon_runtime() {
         cat > "$bin/dxvk.conf" <<'NV_CHAMELEON_DXVKCONF'
 dxgi.customVendorId = 10de
 dxgi.customDeviceId = 0320
-dxgi.customDeviceDesc = "NVIDIA GeForce3"
+dxgi.customDeviceDesc = "NVIDIA GeForce 3"
 dxvk.maxFrameRate = 60
+dxgi.syncInterval = 1
+d3d9.presentInterval = 1
 NV_CHAMELEON_DXVKCONF
     fi
 }
@@ -1311,7 +2082,413 @@ if [ -n "$first_chameleon_dx" ]; then
     if setup_chameleon_runtime "$first_chameleon_dx"; then
         say "  Chameleon DX runtime: patched DXVK D3D8 modules installed next to ChameleonDX.exe"
     else
-        say "  FAILED: Chameleon DX runtime files were not completed; run.sh chameleon-dx may not start"
+        say "  FAILED: Chameleon DX runtime files were not completed; run.sh chameleondx may not start"
+        falliti=$((falliti+1))
+    fi
+fi
+
+# Chameleon Multiskin ships glut32.dll under models/, but its PE imports it and
+# Wine resolves application-directory DLLs from binaries/. Put a copy beside the
+# executable without changing the payload file already present in models/.
+setup_chameleonms_runtime() {
+    local exe=$1 bin src
+    bin=$(cd "$(dirname "$exe")" && pwd)
+    src="$bin/../models/glut32.dll"
+    [ -f "$src" ] || return 0
+    [ -f "$bin/glut32.dll" ] && return 0
+    cp -f "$src" "$bin/glut32.dll"
+}
+
+first_chameleonms=$(find_exe ChameleonGL.exe | grep -F -i '/Nvidia Demos/Chameleon Multiskin/binaries/ChameleonGL.exe' | head -1)
+if [ -n "$first_chameleonms" ]; then
+    if setup_chameleonms_runtime "$first_chameleonms"; then
+        say "  Chameleon Multiskin runtime: glut32.dll made available next to ChameleonGL.exe"
+    else
+        say "  FAILED: Chameleon Multiskin runtime files were not completed; run.sh chameleonms may not start"
+        falliti=$((falliti+1))
+    fi
+fi
+
+# Toy Soldiers is a DirectDraw/Direct3D7 demo. Its Windows shortcut passes
+# setup_fullscreen.txt on the command line, while the toolchain product uses
+# setup_window.txt by default. Wine's native Direct3D7 path starts but freezes
+# after a few frames, so the runtime is D7VK: a DXVK 3.2.1 derivative that
+# exposes D3D7 and proxies Wine's DirectDraw surfaces.
+setup_toysoldiers_runtime() {
+    local exe=$1 bin dll src need_d7vk=0
+    bin=$(cd "$(dirname "$exe")" && pwd)
+
+    for dll in ddraw.dll d3d8.dll dxgi.dll; do
+        if [ ! -f "$NV_D7VK_DIR/$dll" ]; then need_d7vk=1; fi
+    done
+
+    if [ "$need_d7vk" = 1 ] && [ -x "$DIR/build.sh" ]; then
+        say "D7VK x32 DLLs missing in $NV_D7VK_DIR: building D7VK through build.sh"
+        "$DIR/build.sh" --d7vk-only || return 1
+    elif [ "$need_d7vk" = 1 ]; then
+        echo "  ERROR: D7VK x32 DLLs missing in $NV_D7VK_DIR; run: $DIR/build.sh --d7vk-only" >&2
+        return 1
+    fi
+
+    for dll in ddraw.dll d3d8.dll dxgi.dll; do
+        src="$NV_D7VK_DIR/$dll"
+        [ -f "$src" ] || {
+            echo "  ERROR: missing D7VK DLL: $src" >&2
+            return 1
+        }
+        if [ -f "$bin/$dll" ] && [ ! -f "$bin/$dll.before_toysoldiers_setup" ]; then
+            cp -f "$bin/$dll" "$bin/$dll.before_toysoldiers_setup"
+        fi
+        cp -f "$src" "$bin/$dll"
+    done
+
+    # D7VK still reads the file name dxvk.conf. The local file intentionally
+    # carries no product option right now: the accepted Toy Soldiers fix is in
+    # patches/d7vk, while the signed-ADD experiment was rejected because it
+    # removed the cubemap contribution and made the hats too dark.
+    cat > "$bin/dxvk.conf" <<'NV_TOYSOLDIERS_D7VKCONF'
+[ToySoldiersDX7.exe]
+# Accepted product path: D7VK uses upstream Direct3D9 texture-stage semantics
+# for this title. The DirectDraw7 cube-map guards live in patches/d7vk.
+NV_TOYSOLDIERS_D7VKCONF
+}
+# Creature is the other GeForce 2 NRender DX7 demo found in this payload. It
+# uses the same D7VK runtime path: Wine DirectDraw proxy plus D7VK D3D7.
+setup_creature_runtime() {
+    local exe=$1 bin dll src need_d7vk=0
+    bin=$(cd "$(dirname "$exe")" && pwd)
+
+    for dll in ddraw.dll d3d8.dll dxgi.dll; do
+        if [ ! -f "$NV_D7VK_DIR/$dll" ]; then need_d7vk=1; fi
+    done
+
+    if [ "$need_d7vk" = 1 ] && [ -x "$DIR/build.sh" ]; then
+        say "D7VK x32 DLLs missing in $NV_D7VK_DIR: building D7VK through build.sh"
+        "$DIR/build.sh" --d7vk-only || return 1
+    elif [ "$need_d7vk" = 1 ]; then
+        echo "  ERROR: D7VK x32 DLLs missing in $NV_D7VK_DIR; run: $DIR/build.sh --d7vk-only" >&2
+        return 1
+    fi
+
+    for dll in ddraw.dll d3d8.dll dxgi.dll; do
+        src="$NV_D7VK_DIR/$dll"
+        [ -f "$src" ] || {
+            echo "  ERROR: missing D7VK DLL: $src" >&2
+            return 1
+        }
+        if [ -f "$bin/$dll" ] && [ ! -f "$bin/$dll.before_creature_setup" ]; then
+            cp -f "$bin/$dll" "$bin/$dll.before_creature_setup"
+        fi
+        cp -f "$src" "$bin/$dll"
+    done
+
+    # D7VK reads dxvk.conf. Creature starts with the shipped windowed setup
+    # file; no title-specific D7VK option is enabled yet.
+    cat > "$bin/dxvk.conf" <<'NV_CREATURE_D7VKCONF'
+[CreatureViewerDX7.exe]
+# Accepted D7VK runtime. Creature uses the shipped setup_window.txt command
+# line unless a future profile needs a generated setup file.
+NV_CREATURE_D7VKCONF
+}
+first_creature=$(find_exe CreatureViewerDX7.exe | head -1)
+if [ -n "$first_creature" ]; then
+    if setup_creature_runtime "$first_creature"; then
+        say "  Creature D7VK runtime installed next to CreatureViewerDX7.exe"
+    else
+        say "  FAILED: Creature D7VK runtime files were not completed; run.sh creature may not start"
+        falliti=$((falliti+1))
+    fi
+fi
+
+# Cave (nVidia - Alien Technology) is a DirectDraw/Direct3D FUN labs screensaver
+# payload. Its native setup.cfg is written by Setup.exe; the product runtime is
+# D7VK, the same Direct3D7 path used by Toy Soldiers and Creature.
+setup_cave_runtime() {
+    local exe=$1 bin dll src need_d7vk=0
+    bin=$(cd "$(dirname "$exe")" && pwd)
+
+    for dll in ddraw.dll d3d8.dll dxgi.dll; do
+        if [ ! -f "$NV_D7VK_DIR/$dll" ]; then need_d7vk=1; fi
+    done
+
+    if [ "$need_d7vk" = 1 ] && [ -x "$DIR/build.sh" ]; then
+        say "D7VK x32 DLLs missing in $NV_D7VK_DIR: building D7VK through build.sh"
+        "$DIR/build.sh" --d7vk-only || return 1
+    elif [ "$need_d7vk" = 1 ]; then
+        echo "  ERROR: D7VK x32 DLLs missing in $NV_D7VK_DIR; run: $DIR/build.sh --d7vk-only" >&2
+        return 1
+    fi
+
+    for dll in ddraw.dll d3d8.dll dxgi.dll; do
+        src="$NV_D7VK_DIR/$dll"
+        [ -f "$src" ] || {
+            echo "  ERROR: missing D7VK DLL: $src" >&2
+            return 1
+        }
+        if [ -f "$bin/$dll" ] && [ ! -f "$bin/$dll.before_cave_setup" ]; then
+            cp -f "$bin/$dll" "$bin/$dll.before_cave_setup"
+        fi
+        cp -f "$src" "$bin/$dll"
+    done
+
+    # D7VK reads dxvk.conf. Cave uses D3D9 swapchain semantics under the hood,
+    # so its 60FPS pacing guard belongs in dxvk.conf rather than MESA_MAXFPS.
+    cat > "$bin/dxvk.conf" <<'NV_CAVE_D7VKCONF'
+[FUN labs - Lights.exe]
+# Cave's FUN labs pacing needs a modern 60FPS guard. The Direct3D7 device is
+# implemented through D7VK's D3D9/DXGI path.
+d3d9.maxFrameRate = 60
+dxgi.maxFrameRate = 60
+
+[Lights.scr]
+# Same renderer as FUN labs - Lights.exe, kept in case the screensaver form is
+# ever launched directly.
+d3d9.maxFrameRate = 60
+dxgi.maxFrameRate = 60
+NV_CAVE_D7VKCONF
+}
+first_cave=$(find_exe 'FUN labs - Lights.exe' | head -1)
+if [ -n "$first_cave" ]; then
+    if setup_cave_runtime "$first_cave"; then
+        say "  Cave D7VK runtime installed next to FUN labs - Lights.exe"
+    else
+        say "  FAILED: Cave D7VK runtime files were not completed; run.sh cave may not start"
+        falliti=$((falliti+1))
+    fi
+fi
+
+# Gothic Chapel is techdemo 10, an Alien Technology FUN labs payload sharing
+# the same DirectDraw/Direct3D engine and setup.cfg format as Cave. It uses
+# D7VK through the same D3D9/DXGI swapchain path.
+setup_gothic_runtime() {
+    local exe=$1 bin dll src need_d7vk=0
+    bin=$(cd "$(dirname "$exe")" && pwd)
+
+    for dll in ddraw.dll d3d8.dll dxgi.dll; do
+        if [ ! -f "$NV_D7VK_DIR/$dll" ]; then need_d7vk=1; fi
+    done
+
+    if [ "$need_d7vk" = 1 ] && [ -x "$DIR/build.sh" ]; then
+        say "D7VK x32 DLLs missing in $NV_D7VK_DIR: building D7VK through build.sh"
+        "$DIR/build.sh" --d7vk-only || return 1
+    elif [ "$need_d7vk" = 1 ]; then
+        echo "  ERROR: D7VK x32 DLLs missing in $NV_D7VK_DIR; run: $DIR/build.sh --d7vk-only" >&2
+        return 1
+    fi
+
+    for dll in ddraw.dll d3d8.dll dxgi.dll; do
+        src="$NV_D7VK_DIR/$dll"
+        [ -f "$src" ] || {
+            echo "  ERROR: missing D7VK DLL: $src" >&2
+            return 1
+        }
+        if [ -f "$bin/$dll" ] && [ ! -f "$bin/$dll.before_gothic_setup" ]; then
+            cp -f "$bin/$dll" "$bin/$dll.before_gothic_setup"
+        fi
+        cp -f "$src" "$bin/$dll"
+    done
+
+    cat > "$bin/dxvk.conf" <<'NV_GOTHIC_D7VKCONF'
+[HLights.exe]
+# Gothic Chapel uses the same Alien Technology Direct3D engine as Cave. Its
+# pacing guard is D7VK/D3D9, so it belongs in dxvk.conf, not MESA_MAXFPS.
+d3d9.maxFrameRate = 60
+dxgi.maxFrameRate = 60
+NV_GOTHIC_D7VKCONF
+}
+first_gothic=$(find_exe HLights.exe | head -1)
+if [ -n "$first_gothic" ]; then
+    if setup_gothic_runtime "$first_gothic"; then
+        say "  Gothic Chapel D7VK runtime installed next to HLights.exe"
+    else
+        say "  FAILED: Gothic Chapel D7VK runtime files were not completed; run.sh gothic may not start"
+        falliti=$((falliti+1))
+    fi
+fi
+
+# Crystal Ball is GeForce 256 techdemo 2, an NRender Direct3D7 castle/crystal
+# ball viewer. It uses the same runtime family as Creature and Toy Soldiers:
+# Wine DirectDraw7 objects plus D7VK's Direct3D7-to-D3D9/Vulkan path.
+setup_crystalball_runtime() {
+    local exe=$1 bin dll src need_d7vk=0
+    bin=$(cd "$(dirname "$exe")" && pwd)
+
+    for dll in ddraw.dll d3d8.dll dxgi.dll; do
+        if [ ! -f "$NV_D7VK_DIR/$dll" ]; then need_d7vk=1; fi
+    done
+
+    if [ "$need_d7vk" = 1 ] && [ -x "$DIR/build.sh" ]; then
+        say "D7VK x32 DLLs missing in $NV_D7VK_DIR: building D7VK through build.sh"
+        "$DIR/build.sh" --d7vk-only || return 1
+    elif [ "$need_d7vk" = 1 ]; then
+        echo "  ERROR: D7VK x32 DLLs missing in $NV_D7VK_DIR; run: $DIR/build.sh --d7vk-only" >&2
+        return 1
+    fi
+
+    for dll in ddraw.dll d3d8.dll dxgi.dll; do
+        src="$NV_D7VK_DIR/$dll"
+        [ -f "$src" ] || {
+            echo "  ERROR: missing D7VK DLL: $src" >&2
+            return 1
+        }
+        if [ -f "$bin/$dll" ] && [ ! -f "$bin/$dll.before_crystalball_setup" ]; then
+            cp -f "$bin/$dll" "$bin/$dll.before_crystalball_setup"
+        fi
+        cp -f "$src" "$bin/$dll"
+    done
+
+    # The Direct3D7 device is implemented through D7VK's D3D9/DXGI swapchain
+    # path, so Crystal Ball's 60FPS pacing guard belongs in dxvk.conf.
+    cat > "$bin/dxvk.conf" <<'NV_CRYSTALBALL_D7VKCONF'
+[CastleViewerDX7.exe]
+d3d9.maxFrameRate = 60
+dxgi.maxFrameRate = 60
+NV_CRYSTALBALL_D7VKCONF
+}
+first_crystalball=$(find_exe CastleViewerDX7.exe | head -1)
+if [ -n "$first_crystalball" ]; then
+    if setup_crystalball_runtime "$first_crystalball"; then
+        say "  Crystal Ball D7VK runtime installed next to CastleViewerDX7.exe"
+    else
+        say "  FAILED: Crystal Ball D7VK runtime files were not completed; run.sh crystalball may not start"
+        falliti=$((falliti+1))
+    fi
+fi
+
+# The GeForce 256 Launch Demos bundle has four model demos sharing the same
+# Direct3D7 NvDemo engine. Its actual executables are in shared/, so D7VK's
+# ddraw/d3d8/dxgi modules belong next to those executables.
+setup_launchdemos_runtime() {
+    local exe=$1 bin dll src need_d7vk=0
+    bin=$(cd "$(dirname "$exe")" && pwd)
+
+    # The D7VK runtime is for the GeForce 256 Launch Demos engine only. Some
+    # DemoSuite viewer programs also contain a file named TestWindow.exe, but
+    # their accepted runtime is Wine native DirectDraw. Refuse to place D7VK
+    # modules or `ddraw_.dll` in any other payload directory. The prefix can
+    # contain lower-case path spellings, so match the payload directory without
+    # depending on the capitalization chosen by the original installer.
+    shopt -s nocasematch
+    case "$bin" in
+        */'Launch Demos/shared') ;;
+        *)
+            shopt -u nocasematch
+            echo "  ERROR: refusing to install Launch Demos D7VK runtime in $bin" >&2
+            return 1
+            ;;
+    esac
+    shopt -u nocasematch
+
+    for dll in ddraw.dll d3d8.dll dxgi.dll; do
+        if [ ! -f "$NV_D7VK_DIR/$dll" ]; then need_d7vk=1; fi
+    done
+
+    if [ "$need_d7vk" = 1 ] && [ -x "$DIR/build.sh" ]; then
+        say "D7VK x32 DLLs missing in $NV_D7VK_DIR: building D7VK through build.sh"
+        "$DIR/build.sh" --d7vk-only || return 1
+    elif [ "$need_d7vk" = 1 ]; then
+        echo "  ERROR: D7VK x32 DLLs missing in $NV_D7VK_DIR; run: $DIR/build.sh --d7vk-only" >&2
+        return 1
+    fi
+
+    for dll in ddraw.dll d3d8.dll dxgi.dll; do
+        src="$NV_D7VK_DIR/$dll"
+        [ -f "$src" ] || {
+            echo "  ERROR: missing D7VK DLL: $src" >&2
+            return 1
+        }
+        if [ -f "$bin/$dll" ] && [ ! -f "$bin/$dll.before_launchdemos_setup" ]; then
+            cp -f "$bin/$dll" "$bin/$dll.before_launchdemos_setup"
+        fi
+        cp -f "$src" "$bin/$dll"
+    done
+
+    # The Launch Demos engine probes `ddraw_.dll` first. Copying the patched
+    # D7VK ddraw module under that name makes the engine load D7VK directly
+    # instead of falling back to Wine's builtin DirectDraw/wined3d path.
+    if [ -f "$bin/ddraw.dll" ]; then
+        cp -f "$bin/ddraw.dll" "$bin/ddraw_.dll"
+    fi
+
+    cat > "$bin/dxvk.conf" <<'NV_LAUNCHDEMOS_D7VKCONF'
+[TestWindow.exe]
+# Boxster, Firetruck and Scorpion share this executable and NvDemo engine.
+d3d9.maxFrameRate = 60
+dxgi.maxFrameRate = 60
+
+[GlassesViewer.exe]
+# Wanda/Charisma uses GlassesViewer.exe and the same Direct3D7 NvDemo engine.
+d3d9.maxFrameRate = 60
+dxgi.maxFrameRate = 60
+NV_LAUNCHDEMOS_D7VKCONF
+
+    # The shared NvDemo engine uses Windows 8.3 short names for its UI files.
+    # On a Linux filesystem those aliases do not exist unless we make them.
+    local root ui char alias target src found
+    root=$(cd "$bin/.." && pwd)
+    ui=$root/UserInterface
+    char=$root/Charisma
+
+    if [ -d "$ui" ]; then
+        ln -sfn UserInterface "$root/UserIn~1"
+
+        create_ci_alias() {
+            local dir=$1 link=$2 target=$3 found
+            found=$(find "$dir" -maxdepth 1 -type f -iname "$target" -printf '%f\n' 2>/dev/null | head -1)
+            [ -n "$found" ] || return 0
+            ln -sfn "$found" "$dir/$link"
+        }
+
+        create_ci_alias "$ui" 'Hemisp~1.png' 'Hemisphere.PNG'
+        create_ci_alias "$ui" 'Nvidia~1.png' 'NVidiaLogo.png'
+        create_ci_alias "$ui" 'Render~1.png' 'RenderStyle.PNG'
+
+        for alias in Detailed Examine Fly Light NoViewer Point Solid Walk Wireframe \
+                     decimal digit0 digit1 digit2 digit3 digit4 digit5 digit6 digit7 digit8 digit9; do
+            create_ci_alias "$ui" "$alias.png" "$alias.*"
+        done
+    fi
+
+    # The publicly distributed Launch Demos archive is incomplete for Wanda:
+    # GlassesViewer.exe references animation/model/audio filenames that are not
+    # present in the archive. These compatibility links use the nearest payload
+    # file validated on screen and are created only when the reference is absent.
+    create_missing_link() {
+        local dir=$1 link=$2 target=$3
+        [ -d "$dir" ] || return 0
+        [ -e "$dir/$link" ] && return 0
+        [ -e "$dir/$target" ] || return 0
+        ln -sfn "$target" "$dir/$link"
+    }
+
+    create_missing_link "$char" 'geek_girl.nab'             'lagirl_leg.nab'
+    create_missing_link "$char" 'geek_girl_glasses.nmb'     'la_glasses.nmb'
+    create_missing_link "$char" 'hippy_girl.nab'            'sport.nab'
+    create_missing_link "$char" 'hippy_girl_glasses.nmb'    'sport_glasses.nmb'
+    create_missing_link "$char" 'seenGlasses.nab'           'sport.nab'
+    create_missing_link "$char" 'humm.nab'                  'sport.nab'
+
+    create_missing_link "$char" 'geek_girl.wav'             'geek.wav'
+    create_missing_link "$char" 'hippy_girl.wav'            'hippie.wav'
+    create_missing_link "$char" 'seenGlasses.wav'           'seen-glasses.wav'
+    create_missing_link "$char" 'humming.wav'               'idle_hum.wav'
+}
+first_launchdemos=$(find_exe TestWindow.exe | grep -F -i 'Nvidia Demos/Launch Demos/shared/TestWindow.exe' | head -1)
+if [ -n "$first_launchdemos" ]; then
+    if setup_launchdemos_runtime "$first_launchdemos"; then
+        say "  Launch Demos D7VK runtime installed next to TestWindow.exe"
+    else
+        say "  FAILED: Launch Demos D7VK runtime files were not completed; run.sh boxster may not start"
+        falliti=$((falliti+1))
+    fi
+fi
+
+first_toysoldiers=$(find_exe ToySoldiersDX7.exe | head -1)
+if [ -n "$first_toysoldiers" ]; then
+    if setup_toysoldiers_runtime "$first_toysoldiers"; then
+        say "  Toy Soldiers D7VK runtime installed next to ToySoldiersDX7.exe"
+    else
+        say "  FAILED: Toy Soldiers D7VK runtime files were not completed; run.sh toysoldiers may not start"
         falliti=$((falliti+1))
     fi
 fi

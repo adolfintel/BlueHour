@@ -19,11 +19,40 @@ Here's a prebuilt binary package that should work on almost all distros: [Downlo
 If you prefer, you can also [build it yourself](docs/quickstart.md).
 
 ## Currently supported demos
-Blue Hour currently supports 32 techdemos. All demos run faithfully with their original graphics, for some demos (marked with a ⭐) we were also able to provide an "Enhanced" version with features such as widescreen, native resolution, unlocked framerates, antialiasing and anisotropic filtering; these features are fully optional.
+Blue Hour currently supports 55 techdemos. All demos run faithfully with their original graphics, for some demos (marked with a ⭐) we were also able to provide an "Enhanced" version with features such as widescreen, native resolution, unlocked framerates, antialiasing and anisotropic filtering; these features are fully optional.
+
+### Riva TNT/TNT2 era (~1998)
+* Zoom
+* Ring
+* Bee
+* Bike
+* Principles of 3D ⭐
+* Hand Sculpture
+* Duck Pond
+* Stone Storm
+
+### GeForce 256 era (~1999)
+* Bubble ⭐
+* Grass ⭐
+* Crystal Ball ⭐
+* Boxster
+* Firetruck
+* Scorpion
+* Wanda
+
+### GeForce 2 era (~2000)
+* Lightning ⭐
+* Grove (both the original and the "Tree9" version) ⭐
+* Cave
+* Small Pond ⭐
+* Gothic Chapel
+* Creature ⭐
+* Toy Soldiers ⭐
+* Principles of Shading ⭐
 
 ### GeForce 3 era (~2001)
 * Zoltar the Magnificent ⭐
-* Chameleon (DirectX and OpenGL versions) ⭐
+* Chameleon (Original DX+GL version and "Multiskin" GL version) ⭐
 * Inferno ⭐
 * Hair
 * Bumpy Shiny Patch
@@ -69,12 +98,15 @@ Blue Hour currently supports 32 techdemos. All demos run faithfully with their o
 ### GeForce GTX 200 era (~2008)
 * Medusa
 
-More demos will be added in the upcoming weeks.
+## Unsupported demos
+* ChameleonMark: it's just Chameleon GL with a script that measures the framerate
+* All third party demos: X-Isle, Isle of Morg, Dagoth Moor, etc.. These demos have nothing to do with Nvidia, they just happened to target Nvidia GPUs of their era, and some of them are so broken that they don't even run on an original GeForce 2. Support may be added in future versions of Blue Hour but it's unlikely
+* All PhysX or CUDA techdemos: while workarounds exist to get CUDA working using Zluda, they are extremely convoluted and compatibility is limited. For this reason, these demos are not supported... yet
 
 ## How it works
 Nvidia techdemos from this era made use of then-new hardware features that were exposed to applications through proprietary OpenGL extensions and non-standard DirectX APIs. These non-standard features were implemented in the drivers of the time, but were later removed as they were obsolete or equivalents became standard; as a result, these demos don't work correctly, if at all, on modern hardware.
 
-This project is not a complete reverse engineering of these demos, instead we give the original code everything it needs to run properly on modern hardware. What this project does is implement patches for Wine, Mesa Zink, and DXVK to implement the necessary proprietary features using modern Vulkan APIs; this way, our beloved vintage techdemos can work on any modern PC.
+This project is not a complete reverse engineering of these demos, instead we give the original code everything it needs to run properly on modern hardware. What this project does is implement patches for Wine, Mesa Zink, DXVK and D7VK to implement the necessary proprietary features using modern Vulkan APIs; this way, our beloved vintage techdemos can work on any modern PC.
 
 For some demos, some patching was needed as well to make them work on modern CPUs.
 

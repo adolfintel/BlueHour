@@ -70,33 +70,13 @@ WINE=$NV_BUILD/wine/bin/wine
 MESA_DIR=$NV_BUILD/mesa
 export WINEPREFIX=${NV_WINEPREFIX:-$DIR/wineprefix}
 
-# The prefix layout produced by install_demos.sh. Both spellings seen in the wild are
-# tried. The search is case-insensitive because Windows paths are: guessing the case
-# once produced a lookup that always failed, and the fallback then selected the wrong
-# demo copy by find(1) order.
-DEMO_ROOT=""
-for cand in \
-    "$WINEPREFIX/drive_c/Program Files (x86)/Nvidia Corporation/Nvidia Demos" \
-    "$WINEPREFIX/drive_c/Program Files (x86)/Nvidia Corporation/NVIDIA Demos" \
-    "$WINEPREFIX/drive_c/Program Files (x86)/NVIDIA Corporation/Nvidia Demos" \
-    "$WINEPREFIX/drive_c/Program Files (x86)/NVIDIA Corporation/NVIDIA Demos" \
-    "$WINEPREFIX/drive_c/Program Files (x86)/NVIDIA Corporation/NVidia demos" \
-    "$WINEPREFIX/drive_c/Program Files (x86)/nvidia corporation/nvidia demos" \
-    "$WINEPREFIX/drive_c/Program Files (x86)/nvidia corporation/Nvidia Demos" \
-    "$WINEPREFIX/drive_c/Program Files/Nvidia Corporation/Nvidia Demos" \
-    "$WINEPREFIX/drive_c/Program Files/Nvidia Corporation/NVIDIA Demos" \
-    "$WINEPREFIX/drive_c/Program Files/NVIDIA Corporation/Nvidia Demos" \
-    "$WINEPREFIX/drive_c/Program Files/NVIDIA Corporation/NVIDIA Demos" \
-    "$WINEPREFIX/drive_c/Program Files/NVIDIA Corporation/NVidia demos" \
-    "$WINEPREFIX/drive_c/Program Files/nvidia corporation/nvidia demos" \
-    "$WINEPREFIX/drive_c/Program Files/nvidia corporation/Nvidia Demos"
-do
-    if [ -d "$cand" ]; then DEMO_ROOT=$cand; break; fi
-done
-if [ -z "$DEMO_ROOT" ]; then
-    DEMO_ROOT=$(find "$WINEPREFIX/drive_c/Program Files" -maxdepth 4 -type d \
-                -ipath '*nvidia*/demos*' 2>/dev/null | head -1)
-fi
+# The prefix layout produced by install_demos.sh.  Several capitalizations exist
+# because the original Windows payloads are case-insensitive while Linux paths are
+# not.  Keep run.sh, run_gui.sh and install_demos.sh on the same helper so future
+# prefix spellings are fixed once.
+# shellcheck source=tools/nv_demo_paths.sh
+. "$DIR/tools/nv_demo_paths.sh"
+DEMO_ROOT=$(nv_demo_first_root "$WINEPREFIX")
 
 # ---------------------------------------------------------------------------
 # How a demo is started

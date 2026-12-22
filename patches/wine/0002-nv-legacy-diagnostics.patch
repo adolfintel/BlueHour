@@ -194,7 +194,7 @@ index 4af1cb2..115b9fd 100644
      switch (rec->ExceptionCode)
      {
 diff --git a/dlls/opengl32/thunks.c b/dlls/opengl32/thunks.c
-index 2461d44..2b3a07a 100644
+index 40f8976..d0172d0 100644
 --- a/dlls/opengl32/thunks.c
 +++ b/dlls/opengl32/thunks.c
 @@ -195,6 +195,28 @@ static void WINAPI nv_prog_param_store( GLenum target, GLuint index, const GLdou
@@ -270,10 +270,10 @@ index f50e7ec..cbe81c1 100644
      if (HandleToULong( client_context ) == (UINT)-1)
      {
 diff --git a/dlls/opengl32/wgl.c b/dlls/opengl32/wgl.c
-index c7a5cb6..b1484ef 100644
+index 4f81c0c..3608936 100644
 --- a/dlls/opengl32/wgl.c
 +++ b/dlls/opengl32/wgl.c
-@@ -38,6 +38,29 @@
+@@ -39,6 +39,29 @@
  #include "wine/glu.h"
  #include "wine/rbtree.h"
  #include "wine/debug.h"
@@ -302,8 +302,8 @@ index c7a5cb6..b1484ef 100644
 +/* nvdbg:end */
  
  WINE_DEFAULT_DEBUG_CHANNEL(opengl);
- WINE_DECLARE_DEBUG_CHANNEL(fps);
-@@ -1138,6 +1161,10 @@ BOOL WINAPI wglDeleteContext( HGLRC handle )
+ 
+@@ -1850,6 +1873,10 @@ BOOL WINAPI wglDeleteContext( HGLRC handle )
  BOOL WINAPI wglMakeCurrent( HDC hdc, HGLRC handle )
  {
      TRACE( "hdc %p, handle %p\n", hdc, handle );
@@ -314,9 +314,9 @@ index c7a5cb6..b1484ef 100644
      if (!hdc && !handle && !NtCurrentTeb()->glCurrentRC)
      {
          RtlSetLastWin32Error( ERROR_INVALID_HANDLE );
-@@ -1154,6 +1181,11 @@ BOOL WINAPI wglMakeContextCurrentARB( HDC draw_hdc, HDC read_hdc, HGLRC handle )
-     NTSTATUS status;
+@@ -1867,6 +1894,11 @@ BOOL WINAPI wglMakeContextCurrentARB( HDC draw_hdc, HDC read_hdc, HGLRC handle )
  
+     nv_gl_batch_flush();
      TRACE( "draw_hdc %p, read_hdc %p, handle %p\n", draw_hdc, read_hdc, handle );
 +    /* nvdbg:begin */
 +    if (nvlegacy_wgl_trace())
@@ -326,7 +326,7 @@ index c7a5cb6..b1484ef 100644
  
      if (!get_context_from_handle( handle, &args.hglrc )) return FALSE;
      if ((context = opengl_client_context_from_handle( handle )) &&
-@@ -1164,6 +1196,11 @@ BOOL WINAPI wglMakeContextCurrentARB( HDC draw_hdc, HDC read_hdc, HGLRC handle )
+@@ -1877,6 +1909,11 @@ BOOL WINAPI wglMakeContextCurrentARB( HDC draw_hdc, HDC read_hdc, HGLRC handle )
      }
  
      if ((status = UNIX_CALL( wglMakeContextCurrentARB, &args ))) WARN( "wglMakeContextCurrentARB returned %#lx\n", status );
@@ -338,7 +338,7 @@ index c7a5cb6..b1484ef 100644
      if (status || !args.ret) return FALSE;
  
      if (context) context->current_tid = GetCurrentThreadId();
-@@ -2237,7 +2274,13 @@ BOOL WINAPI wglChoosePixelFormatARB( HDC hdc, const int *attribs_int, const FLOA
+@@ -2950,7 +2987,13 @@ BOOL WINAPI wglChoosePixelFormatARB( HDC hdc, const int *attribs_int, const FLOA
          int o = 0, i;
          for (i = 0; i < 30 && attribs_int[i*2]; i++)
              o += snprintf( buf + o, sizeof(buf) - o, " %#x=%d", attribs_int[i*2], attribs_int[i*2+1] );
@@ -352,7 +352,7 @@ index c7a5cb6..b1484ef 100644
  
      if (!NtGdiGetDCDword( hdc, NtGdiIsMemDC, &is_memdc )) is_memdc = 0;
  
-@@ -2324,6 +2367,10 @@ BOOL WINAPI wglChoosePixelFormatARB( HDC hdc, const int *attribs_int, const FLOA
+@@ -3037,6 +3080,10 @@ BOOL WINAPI wglChoosePixelFormatARB( HDC hdc, const int *attribs_int, const FLOA
                  filter_format_array( format_array, num_wgl_formats, ctx.attribs[2 * i],
                                       ctx.attribs[2 * i + 1] );
              }
@@ -363,7 +363,7 @@ index c7a5cb6..b1484ef 100644
          }
      }
  
-@@ -2348,6 +2395,31 @@ BOOL WINAPI wglChoosePixelFormatARB( HDC hdc, const int *attribs_int, const FLOA
+@@ -3061,6 +3108,31 @@ BOOL WINAPI wglChoosePixelFormatARB( HDC hdc, const int *attribs_int, const FLOA
          formats[i] = format_array[i] - wgl_formats + 1;
      }
  
@@ -395,7 +395,7 @@ index c7a5cb6..b1484ef 100644
      free( format_array );
      return TRUE;
  }
-@@ -2448,6 +2520,14 @@ BOOL WINAPI wglGetPixelFormatAttribivARB( HDC hdc, int index, int plane, UINT co
+@@ -3161,6 +3233,14 @@ BOOL WINAPI wglGetPixelFormatAttribivARB( HDC hdc, int index, int plane, UINT co
              return FALSE;
          }
          else if (nvlegacy_pbuffer_float_fallback()) nvlegacy_fake_float( &formats[index - 1], attrib, &values[i] );
@@ -410,7 +410,7 @@ index c7a5cb6..b1484ef 100644
      }
  
      return TRUE;
-@@ -2640,8 +2720,16 @@ PROC WINAPI wglGetProcAddress( LPCSTR name )
+@@ -3354,8 +3434,16 @@ PROC WINAPI wglGetProcAddress( LPCSTR name )
           * above all, whether Wine manages to resolve it: cgGL.dll asks for the NV setters of the current
           * vertex attributes (glVertexAttrib2dvNV/3dvNV/4dvNV, verified in its strings) and the demo
           * depends on them for g_scale/g_translate of the composite pass. */
@@ -427,7 +427,7 @@ index c7a5cb6..b1484ef 100644
          WARN( "Function %s unknown\n", name );
          return NULL;
      }
-@@ -3511,6 +3599,9 @@ const GLubyte * WINAPI glGetString( GLenum name )
+@@ -4225,6 +4313,9 @@ const GLubyte * WINAPI glGetString( GLenum name )
  const char * WINAPI wglGetExtensionsStringARB( HDC hdc )
  {
      static int done;
@@ -437,7 +437,7 @@ index c7a5cb6..b1484ef 100644
      TRACE( "hdc %p\n", hdc );
      return wgl_extensions;
  }
-@@ -3518,6 +3609,9 @@ const char * WINAPI wglGetExtensionsStringARB( HDC hdc )
+@@ -4232,6 +4323,9 @@ const char * WINAPI wglGetExtensionsStringARB( HDC hdc )
  const char * WINAPI wglGetExtensionsStringEXT(void)
  {
      static int done;
@@ -3572,76 +3572,6 @@ index 3ed8498..d1c4d72 100644
  
              if (force && !strcmp( force, "primary" ))
              {
-diff --git a/dlls/winex11.drv/event.c b/dlls/winex11.drv/event.c
-index fc85e69..491bc49 100644
---- a/dlls/winex11.drv/event.c
-+++ b/dlls/winex11.drv/event.c
-@@ -806,6 +806,17 @@ static BOOL X11DRV_FocusOut( HWND hwnd, XEvent *xev )
- 
-     if (nv_filter_focus_out())
-     {
-+        /* nvdbg:begin */
-+        {
-+            static unsigned nv_fo_filtered;
-+            if (nv_fo_filtered < 10)
-+            {
-+                FIXME( "nvlegacy FOCUS-OUT filtered: hwnd=%p window=%lx detail=%s mode=%s\n",
-+                       hwnd, event->window, focus_details[event->detail], focus_modes[event->mode] );
-+                nv_fo_filtered++;
-+            }
-+        }
-+        /* nvdbg:end */
-         return TRUE;
-     }
- 
-@@ -990,6 +1001,26 @@ static BOOL X11DRV_ReparentNotify( HWND hwnd, XEvent *xev )
- /***********************************************************************
-  *		X11DRV_ConfigureNotify
-  */
-+/* nvdbg:begin */
-+static unsigned nv_ts_1, nv_ts_2;
-+/* nvdbg:begin */
-+/* nvdbg:begin */
-+/* nvdbg:begin */
-+/* nvdbg:begin */
-+/* nvdbg:begin */
-+static int nvlegacy_trace_size( void )
-+{
-+    static int cached = -1;
-+    const char *v;
-+    if (cached < 0) { v = getenv( "WINE_NV_TRACE_SIZE" ); cached = (v && *v) ? atoi( v ) : 0; }
-+    return cached;
-+}
-+/* nvdbg:end */
-+/* nvdbg:end */
-+/* nvdbg:end */
-+/* nvdbg:end */
-+/* nvdbg:end */
-+/* nvdbg:end */
- 
- static BOOL X11DRV_ConfigureNotify( HWND hwnd, XEvent *xev )
- {
-@@ -1002,6 +1033,20 @@ static BOOL X11DRV_ConfigureNotify( HWND hwnd, XEvent *xev )
-     if (!hwnd) return FALSE;
-     if (!(data = get_win_data( hwnd ))) return FALSE;
- 
-+    /* nvdbg:begin */
-+    if (nvlegacy_trace_size() && nv_ts_1 < nvlegacy_trace_size())
-+    {
-+        FIXME( "nvlegacy SIZE-1 X: hwnd=%p X=%dx%d a(%d,%d) | rects.window=%s rects.client=%s rects.visible=%s"
-+               " | dpi_window=%u | managed=%u embedded=%u | FSHACK=%s MODE=%s\n",
-+               hwnd, event->width, event->height, event->x, event->y,
-+               wine_dbgstr_rect( &data->rects.window ),
-+               wine_dbgstr_rect( &data->rects.client ), wine_dbgstr_rect( &data->rects.visible ),
-+               NtUserGetDpiForWindow( hwnd ), data->managed, data->embedded,
-+               getenv( "WINE_NV_FSHACK" ) ? getenv( "WINE_NV_FSHACK" ) : "(not set)",
-+               getenv( "WINE_NV_FSHACK_MODE" ) ? getenv( "WINE_NV_FSHACK_MODE" ) : "(not set)" );
-+        nv_ts_1++;
-+    }
-+    /* nvdbg:end */
- 
-     /* update our view of the window tree for mouse event coordinate mapping */
-     if (data->whole_window && data->parent && !data->parent_invalid)
 diff --git a/dlls/winex11.drv/init.c b/dlls/winex11.drv/init.c
 index cf11eba..254124e 100644
 --- a/dlls/winex11.drv/init.c
@@ -3681,10 +3611,10 @@ index cf11eba..254124e 100644
              }
          }
 diff --git a/dlls/winex11.drv/mouse.c b/dlls/winex11.drv/mouse.c
-index 5bb9cc3..d4071d7 100644
+index cae5442..36e3c53 100644
 --- a/dlls/winex11.drv/mouse.c
 +++ b/dlls/winex11.drv/mouse.c
-@@ -633,6 +633,9 @@ static BOOL grab_clipping_window( const RECT *clip )
+@@ -634,6 +634,9 @@ static BOOL grab_clipping_window( const RECT *clip )
      /* nvlegacy */
      if (nv_fshack_nograb())
      {
@@ -3694,7 +3624,7 @@ index 5bb9cc3..d4071d7 100644
          /* Proof that this shape is the right one, with the measurement attached: the previous
                   * version called NtUserClipCursor(NULL) from the driver. X11DRV_ClipCursor is written
                   * like this:
-@@ -691,6 +694,10 @@ static BOOL grab_clipping_window( const RECT *clip )
+@@ -692,6 +695,10 @@ static BOOL grab_clipping_window( const RECT *clip )
          int nv_cx = 0, nv_cy = 0, nv_cw = 0, nv_ch = 0;
          if (nv_fshack_clip_real( clip, &nv_cx, &nv_cy, &nv_cw, &nv_ch ))
          {
@@ -3705,7 +3635,7 @@ index 5bb9cc3..d4071d7 100644
              XMoveResizeWindow( data->display, clip_window, nv_cx, nv_cy, nv_cw, nv_ch );
              nv_clip_done = TRUE;
          }
-@@ -712,6 +719,11 @@ static BOOL grab_clipping_window( const RECT *clip )
+@@ -713,6 +720,11 @@ static BOOL grab_clipping_window( const RECT *clip )
                         PointerMotionMask | ButtonPressMask | ButtonReleaseMask,
                         GrabModeAsync, GrabModeAsync, clip_window, None, CurrentTime ))
          clipping_cursor = TRUE;
@@ -3717,7 +3647,7 @@ index 5bb9cc3..d4071d7 100644
  
      SERVER_START_REQ( set_cursor )
      {
-@@ -995,6 +1007,18 @@ static void nv_fshack_mouse_scale_window( HWND hwnd, Window xwindow, POINT *pt )
+@@ -1071,6 +1083,18 @@ static void nv_fshack_mouse_scale_window( HWND hwnd, Window xwindow, POINT *pt )
          if (pt->x > mw - 1) pt->x = mw - 1;
          if (pt->y > mh - 1) pt->y = mh - 1;
  
@@ -3736,7 +3666,7 @@ index 5bb9cc3..d4071d7 100644
      }
  }
  
-@@ -1047,6 +1071,10 @@ static void nv_fshack_mouse_map_screen( HWND hwnd, POINT *pt )
+@@ -1123,6 +1147,10 @@ static void nv_fshack_mouse_map_screen( HWND hwnd, POINT *pt )
               * there is nothing to translate. */
              if (!rw || !rh)
              {
@@ -3747,7 +3677,7 @@ index 5bb9cc3..d4071d7 100644
              }
              else
                  nv_sk++;
-@@ -1087,6 +1115,11 @@ static void nv_fshack_mouse_map_screen( HWND hwnd, POINT *pt )
+@@ -1163,6 +1191,11 @@ static void nv_fshack_mouse_map_screen( HWND hwnd, POINT *pt )
  
      if (nv_fshack_mouse_cnt < 60)
      {
@@ -3759,7 +3689,7 @@ index 5bb9cc3..d4071d7 100644
          nv_fshack_mouse_cnt++;
      }
  }
-@@ -1094,6 +1127,9 @@ static void nv_fshack_mouse_map_screen( HWND hwnd, POINT *pt )
+@@ -1170,6 +1203,9 @@ static void nv_fshack_mouse_map_screen( HWND hwnd, POINT *pt )
  
  static POINT map_event_coords( HWND hwnd, Window window, Window event_root, POINT root, POINT src )
  {
@@ -3769,7 +3699,7 @@ index 5bb9cc3..d4071d7 100644
      struct x11drv_thread_data *thread_data;
      struct x11drv_win_data *data;
      POINT dst = src;
-@@ -1101,6 +1137,29 @@ static POINT map_event_coords( HWND hwnd, Window window, Window event_root, POIN
+@@ -1177,6 +1213,29 @@ static POINT map_event_coords( HWND hwnd, Window window, Window event_root, POIN
      TRACE( "hwnd %p, window %lx, event_root %lx, root %s, src %s\n", hwnd, window, event_root,
             wine_dbgstr_point( &root ), wine_dbgstr_point( &src ) );
  
@@ -3799,7 +3729,7 @@ index 5bb9cc3..d4071d7 100644
  
      /* nv-legacy (fullscreen hack, mouse piece): the coordinate translation must happen BEFORE
           * root_to_virtual_screen. Measured: that function brings real coordinates inside the
-@@ -1115,6 +1174,9 @@ static POINT map_event_coords( HWND hwnd, Window window, Window event_root, POIN
+@@ -1191,6 +1250,9 @@ static POINT map_event_coords( HWND hwnd, Window window, Window event_root, POIN
      }
      else if (event_root == root_window)
      {
@@ -3809,7 +3739,7 @@ index 5bb9cc3..d4071d7 100644
          POINT real_geom = root;
          nv_fshack_mouse_map_screen( hwnd, &real_geom );
          dst = root_to_virtual_screen( real_geom.x, real_geom.y );
-@@ -1124,12 +1186,18 @@ static POINT map_event_coords( HWND hwnd, Window window, Window event_root, POIN
+@@ -1200,12 +1262,18 @@ static POINT map_event_coords( HWND hwnd, Window window, Window event_root, POIN
          thread_data = x11drv_thread_data();
          if (!thread_data->clipping_cursor) return dst;
          if (thread_data->clip_window != window) return dst;
@@ -3828,7 +3758,7 @@ index 5bb9cc3..d4071d7 100644
          if (window == data->client_window)
          {
              nv_fshack_mouse_scale_window( hwnd, window, &dst );
-@@ -1150,6 +1218,18 @@ static POINT map_event_coords( HWND hwnd, Window window, Window event_root, POIN
+@@ -1226,6 +1294,18 @@ static POINT map_event_coords( HWND hwnd, Window window, Window event_root, POIN
      }
  
      TRACE( "mapped %s to %s\n", wine_dbgstr_point( &src ), wine_dbgstr_point( &dst ) );
@@ -3847,7 +3777,7 @@ index 5bb9cc3..d4071d7 100644
      /* nv-legacy (FEATURE): clamp legacy absolute pointer input to the receiving
       * window. NVIDIA-era demos such as Inferno crash when a click inside the window
       * is followed by the cursor leaving it: the application keeps a captured pointer
-@@ -1178,6 +1258,17 @@ static POINT map_event_coords( HWND hwnd, Window window, Window event_root, POIN
+@@ -1254,6 +1334,17 @@ static POINT map_event_coords( HWND hwnd, Window window, Window event_root, POIN
                  if (dst.x >= r.right) dst.x = r.right - 1;
                  if (dst.y >= r.bottom) dst.y = r.bottom - 1;
  
@@ -3865,7 +3795,7 @@ index 5bb9cc3..d4071d7 100644
              }
          }
      }
-@@ -1189,6 +1280,19 @@ static void send_mouse_input( HWND hwnd, POINT pos, UINT flags, UINT data, UINT
+@@ -1265,6 +1356,19 @@ static void send_mouse_input( HWND hwnd, POINT pos, UINT flags, UINT data, UINT
  {
      INPUT input = { .type = INPUT_MOUSE };
  
@@ -3885,7 +3815,7 @@ index 5bb9cc3..d4071d7 100644
  
      if ((flags & MOUSEEVENTF_ABSOLUTE) || pos.x || pos.y) flags |= MOUSEEVENTF_MOVE;
  
-@@ -2327,6 +2431,18 @@ static POINT map_raw_event_coords( XIRawEvent *event, POINT *raw )
+@@ -2411,6 +2515,18 @@ static POINT map_raw_event_coords( XIRawEvent *event, POINT *raw )
      {
          x->value = y->value = 0;
          thread_data->raw_x = thread_data->raw_y = 0;
@@ -3904,7 +3834,7 @@ index 5bb9cc3..d4071d7 100644
      }
  
      TRACE( "event %f,%f value %f,%f input %s, raw %s\n", x_value, y_value, x->value, y->value,
-@@ -2356,9 +2472,25 @@ static BOOL X11DRV_RawMotion( XGenericEventCookie *xev )
+@@ -2440,9 +2556,25 @@ static BOOL X11DRV_RawMotion( XGenericEventCookie *xev )
      }
  
      pt = map_raw_event_coords( event, raw.data );
@@ -3930,7 +3860,7 @@ index 5bb9cc3..d4071d7 100644
          return TRUE;
      }
  
-@@ -2403,6 +2535,9 @@ static BOOL X11DRV_RawButtonEvent( XGenericEventCookie *cookie )
+@@ -2487,6 +2619,9 @@ static BOOL X11DRV_RawButtonEvent( XGenericEventCookie *cookie )
      /* nvlegacy */
      if (nv_fshack_noraw())
      {
@@ -4233,10 +4163,10 @@ index a33eb6f..a08cd3d 100644
      nvlegacy_maxfps_wait();
  
 diff --git a/dlls/winex11.drv/window.c b/dlls/winex11.drv/window.c
-index a375fb6..2fd4694 100644
+index 29a2013..c033df2 100644
 --- a/dlls/winex11.drv/window.c
 +++ b/dlls/winex11.drv/window.c
-@@ -1528,6 +1528,9 @@ static void nv_fshack_window_auto_mode( struct x11drv_win_data *data )
+@@ -1539,6 +1539,9 @@ static void nv_fshack_window_auto_mode( struct x11drv_win_data *data )
  
      snprintf( buf, sizeof(buf), "%dx%d", cw, ch );
      setenv( "WINE_NV_FSHACK_MODE", buf, 1 );
@@ -4246,7 +4176,7 @@ index a375fb6..2fd4694 100644
  }
  
  /* Size of the virtual desktop currently exposed to the application. sysparams keeps the
-@@ -1638,6 +1641,10 @@ static void window_set_config( struct x11drv_win_data *data, RECT rect, BOOL abo
+@@ -1649,6 +1652,10 @@ static void window_set_config( struct x11drv_win_data *data, RECT rect, BOOL abo
          UINT mask_real = mask;
          if (nv_fshack_x_real( data, &changes, &mask_real ))
          {
@@ -4257,7 +4187,7 @@ index a375fb6..2fd4694 100644
              mask = mask_real;
              data->pending_state.rect.left = changes.x;
              data->pending_state.rect.top = changes.y;
-@@ -2193,6 +2200,10 @@ void window_configure_notify( struct x11drv_win_data *data, unsigned long serial
+@@ -2250,6 +2257,10 @@ void window_configure_notify( struct x11drv_win_data *data, unsigned long serial
              {
                  static RECT pinned;
                  SetRect( &pinned, value->left, value->top, value->left + mw, value->top + mh );
