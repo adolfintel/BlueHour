@@ -19,7 +19,7 @@ Here's a prebuilt binary package that should work on almost all distros: [Downlo
 If you prefer, you can also [build it yourself](docs/quickstart.md).
 
 ## Currently supported demos
-Blue Hour currently supports 55 techdemos. All demos run faithfully with their original graphics, for some demos (marked with a ⭐) we were also able to provide an "Enhanced" version with features such as widescreen, native resolution, unlocked framerates, antialiasing and anisotropic filtering; these features are fully optional.
+Blue Hour currently supports 58 techdemos. All demos run faithfully with their original graphics, for some demos (marked with a ⭐) we were also able to provide an "Enhanced" version with features such as widescreen, native resolution, unlocked framerates, antialiasing and anisotropic filtering; these features are fully optional.
 
 ### Riva TNT/TNT2 era (~1998)
 * Zoom
@@ -98,10 +98,23 @@ Blue Hour currently supports 55 techdemos. All demos run faithfully with their o
 ### GeForce GTX 200 era (~2008)
 * Medusa
 
+### GeForce GTX 400 era (~2010)
+* Endless City
+* Stone Giant ⭐
+* Alien vs. Triangles
+
 ## Unsupported demos
-* ChameleonMark: it's just Chameleon GL with a script that measures the framerate
+
+### GeForce 3 era (~2001)
+* ChameleonMark: it's just another version of Chameleon GL with scripts that measure the framerate, no reason to add it
+
+### GeForce GTX 400 era (~2010)
+* Supersonic Sled: CUDA, PhysX, CuFFT
+* Design Garage: CUDA, OptiX, SceneiX, doesn't run on modern hardware
+
+### Others
 * All third party demos: X-Isle, Isle of Morg, Dagoth Moor, etc.. These demos have nothing to do with Nvidia, they just happened to target Nvidia GPUs of their era, and some of them are so broken that they don't even run on an original GeForce 2. Support may be added in future versions of Blue Hour but it's unlikely
-* All PhysX or CUDA techdemos: while workarounds exist to get CUDA working using Zluda, they are extremely convoluted and compatibility is limited. For this reason, these demos are not supported... yet
+* All demos that require CUDA or anything based on it like PhysX. Unfortunately there is no good portable emulator for CUDA yet
 
 ## How it works
 Nvidia techdemos from this era made use of then-new hardware features that were exposed to applications through proprietary OpenGL extensions and non-standard DirectX APIs. These non-standard features were implemented in the drivers of the time, but were later removed as they were obsolete or equivalents became standard; as a result, these demos don't work correctly, if at all, on modern hardware.

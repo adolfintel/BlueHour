@@ -14,12 +14,14 @@
 #   dxvk : https://github.com/doitsujin/dxvk        ref commit 6e25a5e7af5a05e5729e7abc5bf1184df9242e2a
 #
 # Usage:
-#   ./build.sh                     clone + patch + build Mesa, Wine and DXVK
+#   ./build.sh                     clone + patch + build Mesa, Wine, DXVK and D7VK
 #   ./build.sh --mesa-only         Mesa only
 #   ./build.sh --wine-only         Wine only
 #   ./build.sh --dxvk-only         the patched 32-bit DXVK DLLs only
+#   ./build.sh --d7vk-only         the patched 32-bit D7VK DLLs only
 #   ./build.sh --tools-only        build the helper tools required by install/run
 #   ./build.sh --no-dxvk           do not build DXVK
+#   ./build.sh --no-d7vk           do not build D7VK
 #   ./build.sh --fresh             re-clone the sources from scratch
 #   ./build.sh --reconfigure       re-apply the build options (meson/configure)
 #   ./build.sh --configure-only    setup without compiling (fast)
@@ -112,7 +114,7 @@ DXVK_SUBMODULE_DXBC_SPIRV_SPIRV_HEADERS=${DXVK_SUBMODULE_DXBC_SPIRV_SPIRV_HEADER
 # D7VK is a D3D7/D3D6/D3D5/D3D3 translation layer based on DXVK. Toy Soldiers
 # (GeForce2 techdemo 11) needs it because Wine's native Direct3D7 path freezes
 # after a few frames. It is cloned recursively from WinterSnowfall/d7vk and is
-# not built by the normal Mesa+Wine+DXVK default; ask for it with --d7vk.
+# built by the normal Mesa+Wine+DXVK+D7VK default; use --no-d7vk to skip it.
 D7VK_URL=${D7VK_URL:-https://github.com/WinterSnowfall/d7vk}
 D7VK_REF=${D7VK_REF:-devel}
 D7VK_DEFAULT_BRANCH=${D7VK_DEFAULT_BRANCH:-devel}
@@ -194,7 +196,9 @@ MESA_PREFIX=${MESA_PREFIX:-$OUT/mesa}
 WINE_BUILD=${WINE_BUILD:-$OUT/work-wine}
 WINE_PREFIX=${WINE_PREFIX:-$OUT/wine}
 DXVK_BUILD=${DXVK_BUILD:-$OUT/work-dxvk}
+DXVK_BUILD_X64=${DXVK_BUILD_X64:-$OUT/work-dxvk-x64}
 DXVK_PREFIX=${DXVK_PREFIX:-$OUT/dxvk}
+DXVK_PREFIX_X64=${DXVK_PREFIX_X64:-$OUT/dxvk/x64}
 D7VK_BUILD=${D7VK_BUILD:-$OUT/work-d7vk}
 D7VK_PREFIX=${D7VK_PREFIX:-$OUT/d7vk}
 
@@ -258,7 +262,7 @@ fi
 DO_MESA=1
 DO_WINE=1
 DO_DXVK=1
-DO_D7VK=0
+DO_D7VK=1
 ONLY_TOOLS=0
 CONFIGURE_ONLY=0
 NO_PATCHES=0
@@ -317,10 +321,10 @@ while [ $# -gt 0 ]; do
         --mesa-only)      DO_WINE=0; DO_DXVK=0; DO_D7VK=0 ;;
         --wine-only)      DO_MESA=0; DO_DXVK=0; DO_D7VK=0 ;;
         --dxvk-only)      DO_MESA=0; DO_WINE=0; DO_DXVK=1; DO_D7VK=0 ;;
+        --d7vk-only)      DO_MESA=0; DO_WINE=0; DO_DXVK=0; DO_D7VK=1 ;;
         --tools-only)     DO_MESA=0; DO_WINE=0; DO_DXVK=0; DO_D7VK=0; ONLY_TOOLS=1 ;;
         --no-dxvk)        DO_DXVK=0 ;;
         --d7vk)           DO_D7VK=1 ;;
-        --d7vk-only)      DO_MESA=0; DO_WINE=0; DO_DXVK=0; DO_D7VK=1 ;;
         --no-d7vk)        DO_D7VK=0 ;;
         --configure-only) CONFIGURE_ONLY=1 ;;
         --reconfigure)    RECONFIGURE=1 ;;
@@ -360,10 +364,12 @@ if [ "$BUILD_MODE" = release ] && [ "$OUT_EXPLICIT" != 1 ] && [ "$OUT" = "$DIR/b
     MESA_BUILD=$OUT/work-mesa
     WINE_BUILD=$OUT/work-wine
     DXVK_BUILD=$OUT/work-dxvk
+    DXVK_BUILD_X64=$OUT/work-dxvk-x64
     D7VK_BUILD=$OUT/work-d7vk
     MESA_PREFIX=$OUT/mesa
     WINE_PREFIX=$OUT/wine
     DXVK_PREFIX=$OUT/dxvk
+    DXVK_PREFIX_X64=$OUT/dxvk/x64
     D7VK_PREFIX=$OUT/d7vk
     say "release mode: writing to $OUT (pass --out or NV_BUILD to choose another place)"
 fi
@@ -1101,6 +1107,86 @@ dxvk_configure_options() {
     fi
 }
 
+dxvk_configure_options64() {
+    local cross_file=$DXVK_SRC/build-win64.txt
+    DXVK_OPTS_X64=()
+    [ -f "$cross_file" ] || die "DXVK 64-bit cross file missing: $cross_file"
+    DXVK_OPTS_X64+=( --cross-file "$cross_file" )
+    DXVK_OPTS_X64+=( "--buildtype=$DXVK_BUILDTYPE" )
+    DXVK_OPTS_X64+=( -Denable_d3d8=true -Denable_d3d9=true -Denable_dxgi=true )
+    DXVK_OPTS_X64+=( -Denable_d3d10=true -Denable_d3d11=true )
+    if [ "$BUILD_MODE" = release ]; then
+        DXVK_OPTS_X64+=( -Dstrip=true -Db_ndebug=true )
+    elif [ "$BUILD_MODE" = debug ]; then
+        DXVK_OPTS_X64+=( -Ddebug=true -Dstrip=false -Db_ndebug=false )
+    fi
+
+    if [ -d /usr/x86_64-w64-mingw32/include ]; then
+        DXVK_OPTS_X64+=( "-Dc_args=-I/usr/x86_64-w64-mingw32/include" "-Dcpp_args=-I/usr/x86_64-w64-mingw32/include" )
+    fi
+    DXVK_OPTS_X64+=( "-Dc_link_args=-static-libstdc++ -static-libgcc" )
+    DXVK_OPTS_X64+=( "-Dcpp_link_args=-static-libstdc++ -static-libgcc -lm" )
+    if [ -n "$DXVK_EXTRA_OPTS" ]; then
+        eval "DXVK_OPTS_X64+=( $DXVK_EXTRA_OPTS )"
+    fi
+}
+
+install_dxvk_dlls64() {
+    local f
+    mkdir -p "$DXVK_PREFIX_X64"
+    local dlls=(
+        src/dxgi/dxgi.dll
+        src/d3d8/d3d8.dll
+        src/d3d9/d3d9.dll
+        src/d3d10/d3d10core.dll
+        src/d3d11/d3d11.dll
+    )
+    local copied=0 missing=()
+    for f in "${dlls[@]}"; do
+        if [ -f "$DXVK_BUILD_X64/$f" ]; then
+            cp -f "$DXVK_BUILD_X64/$f" "$DXVK_PREFIX_X64/$(basename "$f")"
+            if command -v x86_64-w64-mingw32-strip >/dev/null 2>&1; then
+                x86_64-w64-mingw32-strip --strip-unneeded "$DXVK_PREFIX_X64/$(basename "$f")" 2>/dev/null || true
+            fi
+            copied=$((copied+1))
+        else
+            missing+=("$f")
+        fi
+    done
+    if [ "$copied" -lt 5 ]; then
+        say "DXVK x64: copied $copied DLLs, missing: ${missing[*]}"
+    else
+        say "DXVK x64: copied $copied 64-bit DLLs into $DXVK_PREFIX_X64"
+    fi
+    [ "$copied" -gt 0 ] || die "no DXVK x64 DLLs were copied"
+}
+
+build_dxvk_x64() {
+    command -v x86_64-w64-mingw32-gcc >/dev/null ||
+        die "x86_64-w64-mingw32-gcc is required to build the 64-bit DXVK DLLs"
+
+    dxvk_configure_options64
+    opts_key=$(printf '%s\n' "${DXVK_OPTS_X64[@]}")
+    stamp="$DXVK_BUILD_X64/nv-build-opts.stamp"
+    if [ -f "$DXVK_BUILD_X64/build.ninja" ] && [ "$RECONFIGURE" = 0 ] \
+       && [ -f "$stamp" ] && [ "$(cat "$stamp")" = "$opts_key" ]; then
+        say "DXVK x64: work dir already configured with the requested options: $DXVK_BUILD_X64"
+    elif [ -f "$DXVK_BUILD_X64/build.ninja" ]; then
+        meson setup --reconfigure "${DXVK_OPTS_X64[@]}" "$DXVK_BUILD_X64" "$DXVK_SRC" || die "meson x64 reconfigure failed"
+        printf '%s' "$opts_key" > "$stamp"
+    else
+        mkdir -p "$DXVK_BUILD_X64"
+        meson setup "${DXVK_OPTS_X64[@]}" "$DXVK_BUILD_X64" "$DXVK_SRC" || die "meson x64 setup failed"
+        printf '%s' "$opts_key" > "$stamp"
+    fi
+
+    touch "$DXVK_BUILD_X64/.nv-build-start" 2>/dev/null || true
+    say "DXVK x64: ninja -j $JOBS"
+    ninja -C "$DXVK_BUILD_X64" -j "$JOBS"
+    install_dxvk_dlls64
+    say "installed: $DXVK_PREFIX_X64"
+}
+
 install_dxvk_dlls() {
     local f dest
     mkdir -p "$DXVK_PREFIX/x32"
@@ -1176,6 +1262,7 @@ build_dxvk() {
     fi
 
     if [ "$CONFIGURE_ONLY" = "1" ]; then
+        dxvk_configure_options64
         say "DXVK: setup completed (--configure-only)"
         return 0
     fi
@@ -1188,6 +1275,7 @@ build_dxvk() {
     install_dxvk_dlls
     verify_recompilation DXVK "$DXVK_BUILD" "${TOUCHED_FILES[@]:-}"
     say "installed: $DXVK_PREFIX/x32"
+    build_dxvk_x64
 }
 
 # ---------------------------------------------------------------------------
@@ -1552,6 +1640,10 @@ build_product_tools() {
     local shim_def="$DIR/tools/nv_d3dx10_shim.def"
     local shim_dll="$DIR/tools/nv_d3dx10_shim.dll"
 
+    local cuda_src="$DIR/tools/nv_gf400_nvcuda_stub.c"
+    local cuda_x86="$DIR/tools/nv_gf400_nvcuda_stub_x86.dll"
+    local cuda_x64="$DIR/tools/nv_gf400_nvcuda_stub_x64.dll"
+
     if [ -f "$script" ] || [ -f "$source" ]; then
         [ -f "$script" ] && [ -f "$source" ] ||
             die "tools/nv_display_args source or builder is missing"
@@ -1596,6 +1688,26 @@ build_product_tools() {
                 -o "$shim_dll" "$shim_src" "$shim_def" \
                 -Wl,--kill-at -Wl,--enable-stdcall-fixup -lkernel32 ||
                 die "failed to build tools/nv_d3dx10_shim.dll"
+        fi
+    fi
+
+    if [ -f "$cuda_src" ]; then
+        if nv_tool_needs_rebuild "$cuda_x86" "$cuda_src"; then
+            command -v i686-w64-mingw32-gcc >/dev/null 2>&1 ||
+                die "i686-w64-mingw32-gcc is required to build tools/nv_gf400_nvcuda_stub_x86.dll"
+            say "building tools/nv_gf400_nvcuda_stub_x86.dll"
+            i686-w64-mingw32-gcc -shared -O2 -std=gnu17 -Wall -o "$cuda_x86" "$cuda_src" -Wl,--kill-at ||
+                die "failed to build tools/nv_gf400_nvcuda_stub_x86.dll"
+            chmod 644 "$cuda_x86"
+        fi
+
+        if nv_tool_needs_rebuild "$cuda_x64" "$cuda_src"; then
+            command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1 ||
+                die "x86_64-w64-mingw32-gcc is required to build tools/nv_gf400_nvcuda_stub_x64.dll"
+            say "building tools/nv_gf400_nvcuda_stub_x64.dll"
+            x86_64-w64-mingw32-gcc -shared -O2 -std=gnu17 -Wall -o "$cuda_x64" "$cuda_src" -Wl,--kill-at ||
+                die "failed to build tools/nv_gf400_nvcuda_stub_x64.dll"
+            chmod 644 "$cuda_x64"
         fi
     fi
 }

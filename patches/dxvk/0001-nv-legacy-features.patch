@@ -1081,6 +1081,87 @@ index 008e4c3..37a2bee 100644
      /**
       * \brief Sets HDR metadata
       *
+diff --git a/src/dxvk/dxvk_shader_cache.cpp b/src/dxvk/dxvk_shader_cache.cpp
+index 7d5ff3c..15de9b1 100644
+--- a/src/dxvk/dxvk_shader_cache.cpp
++++ b/src/dxvk/dxvk_shader_cache.cpp
+@@ -1,12 +1,54 @@
+ #include <iomanip>
++#include <sstream>
+ #include <version.h>
+ 
+ #include "dxvk_shader_cache.h"
+ 
++#include "../util/util_bit.h"
++#include "../util/util_env.h"
+ #include "../util/util_time.h"
+ 
+ namespace dxvk {
+ 
++  // The project's patched DXVK converters can change generated SPIR-V without
++  // changing DXVK's upstream version string.  The shader cache is keyed only by
++  // shader name and compile options, so a cache created before a local shader
++  // feature can otherwise continue to supply the old shader binary.
++  //
++  // The cache header stores the DXVK version.  Keep the visible DXVK version for
++  // upstream compatibility but salt it with a project feature revision and with
++  // every environment variable that can alter DXVK's shader conversion.
++  static std::string nvShaderCacheVersion() {
++    static const std::string version = [] {
++      constexpr const char* kFeatureRevision = "nv-legacy-features-v1";
++      uint64_t hash = bit::fnv1a_init();
++
++      auto addString = [&](const char* value) {
++        for (; *value; ++value)
++          hash = bit::fnv1a_iter(hash, uint8_t(*value));
++        hash = bit::fnv1a_iter(hash, uint8_t(0));
++      };
++
++      auto addEnvVar = [&](const char* name) {
++        const std::string value = env::getEnvVar(name);
++        addString(name);
++        addString(value.c_str());
++      };
++
++      addString(DXVK_VERSION);
++      addString(kFeatureRevision);
++      addEnvVar("NV_DXVK_CLAMP_COMPARISON_DREF");
++
++      std::ostringstream out;
++      out << DXVK_VERSION << "-nv1-"
++          << std::hex << std::setw(16u) << std::setfill('0') << hash;
++      return out.str();
++    }();
++
++    return version;
++  }
++
++
+   DxvkShaderCache::Instance DxvkShaderCache::s_instance;
+ 
+   DxvkShaderCache::DxvkShaderCache()
+@@ -187,7 +229,7 @@ namespace dxvk {
+ 
+     LutHeader header = { };
+     header.magic = { 'D', 'X', 'V', 'K' };
+-    header.versionString = DXVK_VERSION;
++    header.versionString = nvShaderCacheVersion();
+ 
+     if (!writeHeader(m_lutFile, header)) {
+       Logger::warn(str::format("Failed to write cache header: ", path + m_filePaths.lutFile));
+@@ -210,9 +252,10 @@ namespace dxvk {
+       return false;
+     }
+ 
+-    if (header.versionString != DXVK_VERSION) {
++    const std::string currentVersion = nvShaderCacheVersion();
++    if (header.versionString != currentVersion) {
+       Logger::warn(str::format("Cache was created with DXVK version ", header.versionString,
+-        ", but current version is ", DXVK_VERSION, ". Discarding old cache."));
++        ", but current version is ", currentVersion, ". Discarding old cache."));
+       return false;
+     }
+ 
 diff --git a/src/dxvk/dxvk_shader_ir.cpp b/src/dxvk/dxvk_shader_ir.cpp
 index 853806d..f173d30 100644
 --- a/src/dxvk/dxvk_shader_ir.cpp
@@ -1117,17 +1198,53 @@ index 5158cd7..30c310a 100644
  
  #include "../util_env.h"
 diff --git a/subprojects/dxbc-spirv/dxbc/dxbc_converter.cpp b/subprojects/dxbc-spirv/dxbc/dxbc_converter.cpp
-index 18b380c..9f5cc7d 100644
+index 18b380c..b8effc3 100644
 --- a/subprojects/dxbc-spirv/dxbc/dxbc_converter.cpp
 +++ b/subprojects/dxbc-spirv/dxbc/dxbc_converter.cpp
-@@ -1,4 +1,6 @@
+@@ -1,10 +1,42 @@
  #include "dxbc_converter.h"
 +#include <cstdlib>
 +#include <cstring>
  #include "dxbc_disasm.h"
  
  #include "../ir/ir_utils.h"
-@@ -1045,7 +1047,7 @@ bool Converter::handleFloatArithmetic(ir::Builder& builder, const Instruction& o
+ 
+ namespace dxbc_spv::dxbc {
+ 
++static bool nvShouldClampComparisonDref(const char* name) {
++  const char* list = std::getenv("NV_DXVK_CLAMP_COMPARISON_DREF");
++  if (!list || !*list || std::strcmp(list, "0") == 0)
++    return false;
++
++  // A bare "1" applies the workaround to every depth-compare sample.  Otherwise
++  // the list contains shader debug names, e.g. "fs.<hash>".
++  if (std::strcmp(list, "1") == 0)
++    return true;
++
++  if (!name || !*name)
++    return false;
++
++  std::string needle;
++  for (const char* c = list; ; c++) {
++    if (*c == ',' || *c == '\0') {
++      if (!needle.empty() && std::strstr(name, needle.c_str()))
++        return true;
++      needle.clear();
++      if (*c == '\0')
++        break;
++      continue;
++    }
++    if (*c != ' ')
++      needle += *c;
++  }
++
++  return false;
++}
++
+ Converter::Converter(Container container, const Options& options)
+ : m_dxbc      (std::move(container))
+ , m_options   (options)
+@@ -1045,7 +1077,7 @@ bool Converter::handleFloatArithmetic(ir::Builder& builder, const Instruction& o
      src.push_back(value);
    }
  
@@ -1136,7 +1253,7 @@ index 18b380c..9f5cc7d 100644
      switch (opCode) {
        case OpCode::eDAdd:
        case OpCode::eAdd:        return ir::Op::FAdd(vectorType, src.at(0u), src.at(1u));
-@@ -1053,7 +1055,17 @@ bool Converter::handleFloatArithmetic(ir::Builder& builder, const Instruction& o
+@@ -1053,7 +1085,17 @@ bool Converter::handleFloatArithmetic(ir::Builder& builder, const Instruction& o
        case OpCode::eDiv:        return ir::Op::FDiv(vectorType, src.at(0u), src.at(1u));
        case OpCode::eExp:        return ir::Op::FExp2(vectorType, src.at(0u));
        case OpCode::eFrc:        return ir::Op::FFract(vectorType, src.at(0u));
@@ -1155,10 +1272,18 @@ index 18b380c..9f5cc7d 100644
        case OpCode::eDMax:
        case OpCode::eMax:        return ir::Op::FMax(vectorType, src.at(0u), src.at(1u));
        case OpCode::eDMin:
-@@ -2381,6 +2393,7 @@ bool Converter::handleSample(ir::Builder& builder, const Instruction& op) {
+@@ -2381,6 +2423,15 @@ bool Converter::handleSample(ir::Builder& builder, const Instruction& op) {
    if (isDepthCompare)
      depthRef = loadSrcModified(builder, op, op.getSrc(3u), ComponentBit::eX, ir::ScalarType::eF32);
  
++  // NVIDIA hardware clamps the comparison reference value of a depth-compare
++  // sample to [0,1].  DXVK otherwise forwards an out-of-range Dref directly to
++  // Vulkan, which can turn an intended shadow value into an accidental hole.
++  if (isDepthCompare && nvShouldClampComparisonDref(m_options.name)) {
++    ir::SsaDef zero = builder.makeConstant(0.0f);
++    ir::SsaDef one = builder.makeConstant(1.0f);
++    depthRef = builder.add(ir::Op::FClamp(ir::Type(ir::ScalarType::eF32), depthRef, zero, one));
++  }
 +
    /* Determine return type of the sample operation itself. */
    ir::BasicType texelType(textureInfo.type, isDepthCompare ? 1u : 4u);

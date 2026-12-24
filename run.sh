@@ -137,7 +137,7 @@ apply_common_exports() {
     # WINE_NV_FSHACK=0 selects native-surface presentation, the gamescope path documented
     # in tools/nv_gamescope.sh. With the hack off, WINE_NV_EMULATE_MODESET is not implied,
     # so the surface stays native and the demo shows it as-is.
-    export WINE_NV_FSHACK_NOGRAB=1               # do not grab the pointer
+    export WINE_NV_FSHACK_NOGRAB=${WINE_NV_FSHACK_NOGRAB:-1}   # do not grab the pointer by default
     # WINEDEBUG is deliberately not set here. Wine already shows err and fixme by default,
     # and our patches report through those channels. Setting -all would hide the real
     # errors along with the noise. Ask for more only when needed:

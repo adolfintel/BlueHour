@@ -34,8 +34,9 @@ zen_escape() {
 }
 
 # Chronological GPU families: Riva TNT/TNT2, GeForce 256, GeForce 2, GeForce 3,
-# GeForce4, GeForce FX, GeForce 6800, GeForce 7800, GeForce 8800 and later.
-# The rows are not installed-filtered here; build_rows skips missing executables.
+# GeForce4, GeForce FX, GeForce 6800, GeForce 7800, GeForce 8800, GeForce GTX
+# 280, and GeForce GTX 400. The rows are not installed-filtered here; build_rows
+# skips missing executables.
 ORDER=(
     # Riva TNT/TNT2 Demo Suite.
     zoom ring bee bike
@@ -96,6 +97,10 @@ ORDER=(
     humanhead humanhead-config
 
     medusa medusa-config
+
+    endlesscity endlesscity-config
+    stonegiant stonegiant-enhanced stonegiant-config
+    alienvstriangles alienvstriangles-config
 )
 
 build_rows() {

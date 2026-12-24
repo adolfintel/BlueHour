@@ -30,7 +30,7 @@ Those exact commit hashes are the ones used to generate the current patch.
 
 ```text
 0001-nv-legacy-features.patch      what the D3D10/D3D9 demos need; compiles and
-                                   renders on its own (19 paths, ~42 kB)
+                                   renders on its own (20 paths, ~45 kB)
 0002-nv-legacy-diagnostics.patch   the stream-output tracer, buffer/CB/SRV dumps,
                                    shader-creation logging, presenter frame
                                    capture, presentation timing logs and the old
@@ -275,9 +275,9 @@ of these is implemented; the deviation lives in the driver.
 
 ### 8. Environment knobs read by `0001`
 
-Eleven: four `NV_DXVK_*` variables, all of them the accepted `DrawAuto` limitation of
-section 7, and seven `WINE_NV_FSHACK*` variables this series reads on the presentation
-side. The authoritative description of those seven lives in the Wine series
+Twelve: five `NV_DXVK_*` variables (the four accepted `DrawAuto` limitations of
+section 7 plus the comparison-sampler `Dref` clamp of section 9), and seven
+`WINE_NV_FSHACK*` variables this series reads on the presentation side. The authoritative description of those seven lives in the Wine series
 (`patches/wine/doc.md` section 2.5); they are named here because this patch reads them,
 which is exactly what the shared gate `tools/nv_knob_documentati.py` checks.
 
@@ -287,6 +287,7 @@ which is exactly what the shared gate `tools/nv_knob_documentati.py` checks.
 | `NV_DXVK_DRAWAUTO_DIRECT_CLAMP` | off | when the counter is larger than the bound buffer, clamp the drawn vertex count to the buffer size ("buffer full") instead of trusting the wrapped value. Measured live in the validated Medusa run: 193 of them |
 | `NV_DXVK_DRAWAUTO_DIRECT_MATCH=<shader names>` | every DrawAuto | comma separated `vs.<hash>`, `gs.<hash>`, `fs.<hash>` names limiting the path above to specific draws. `confs/medusa.conf` deliberately does **not** set it: those names are DXVK shader hashes that fold in the transform-feedback metadata, so they move whenever our own stride derivation changes. The cost of no match is one flush plus readback per `DrawAuto` |
 | `NV_DXVK_DRAWAUTO_DIRECT_SATURATE_NEGATIVE` | off | same idea for counters that came back wrapped or negative. Measured: 3082 counters were unusable and had to be zeroed |
+| `NV_DXVK_CLAMP_COMPARISON_DREF=1|<shader names>` | off | clamps the depth-compare reference (`Dref`) fed to comparison samples to `[0,1]`. The accepted Alien vs. Triangles case is scoped to one shader whose reference GTX 1050 result is equivalent to the clamp; D3D leaves out-of-range behavior undefined, so this is not treated as a universal NVIDIA rule. `1` enables it for every shader; a comma separated list enables it only for shaders whose DXVK name contains one of the entries. See section 9 and `confs/alienvstriangles.conf` |
 | `WINE_NV_FSHACK` | off | master switch of the Wine fullscreen hack; the DXVK presentation code asks it before adapting the present rectangle or publishing a mode |
 | `WINE_NV_FSHACK_AUTO_MODE` | on | `0`/`no`/`off` stops the DXGI layer from publishing the mode the application requested as the Wine virtual desktop |
 | `WINE_NV_FSHACK_MODE` | set by Wine | the virtual desktop size the Wine side settled on; the DXVK side reads it to keep the back buffer at the application mode while presenting over the whole host surface |
@@ -297,6 +298,53 @@ which is exactly what the shared gate `tools/nv_knob_documentati.py` checks.
 
 The `WINE_NV_FSHACK*` variables this series also reads belong to the Wine feature
 and are documented in `patches/wine/doc.md` section 2.5.
+
+### 9. Comparison-sampler `Dref` clamp for Alien vs. Triangles
+
+The Fermi-era TessMan deferred lighting shader `fs.8b55985a...` can compute a
+shadow comparison reference value outside the `[0,1]` range.  The observed GTX
+1050 result matches a reference clamped to `[0,1]` for this shader, while DXVK
+normally forwards the Dref to Vulkan. On a grazing terrain surface the
+unclamped comparison produces a false PCF result and a wide dark band behind the
+character. We do not treat this as a proven universal rule for every NVIDIA
+comparison sampler: D3D leaves out-of-range Dref behavior undefined, and the
+emulation is intentionally scoped to the shader that reproduces the difference.
+
+The feature path is opt-in per profile and scoped through the shader-name list.
+It was measured against the GTX 1050 reference trace replay at call `1701959`:
+
+```text
+NV_DXVK_CLAMP_COMPARISON_DREF off -> mean channel-sum difference 35.6, 697944 pixels > 60
+NV_DXVK_CLAMP_COMPARISON_DREF fs.8b55... -> mean 0.62, 7 pixels > 60
+```
+
+The accepted profile `confs/alienvstriangles.conf` sets the exact shader hash.
+Setting `1` is allowed when an application needs the clamp on every shader, but
+it is deliberately not the product default because the old NVIDIA behaviour was
+not necessary in any other accepted demo measured so far.
+
+### 10. Patched-DXVK shader-cache salt
+
+The DXVK shader cache stores compiled SPIR-V under a key based on the shader
+name and normal compiler options. Its file header only contained the upstream
+DXVK version. A locally patched converter can therefore change generated SPIR-V
+without invalidating a cache written by a previous patched build. This caused a
+false product result during the Alien vs. Triangles Dref investigation: the
+feature was active, but DXVK loaded the old unclamped shader from disk.
+
+The feature series now computes an internal cache version containing:
+
+```text
+DXVK_VERSION
+project feature revision
+NV_DXVK_CLAMP_COMPARISON_DREF and any future shader-affecting NV knob
+```
+
+The visible upstream version remains in the header, followed by `-nv1-<salt>`.
+The shader cache key does not include those environment variables; instead, the
+version header rejects the whole old cache when a shader conversion feature
+changes. This is deliberately conservative and avoids silently mixing SPIR-V
+generated under incompatible local rules.
 
 ## Environment knobs read by `0002` (93)
 

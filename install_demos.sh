@@ -258,6 +258,22 @@ DEMOS=(
 
   # GeForce GTX 280.
   "medusa|Medusa.exe|GeForce GTX 280 - Medusa"
+
+  # GeForce GTX 400 (Fermi era). Endless City is an NSIS-installed D3D11 demo
+  # using hardware tessellation, displacement maps and a procedurally generated
+  # L-system city. The official payload ships both 32-bit and 64-bit demo
+  # executables, but the normal NVIDIA shortcut starts the 64-bit child through
+  # EndlessCityLauncher.exe with the `rundemo` argument.
+  "endlesscity|EndlessCity64.exe|GeForce GTX 400 - Endless City"
+  # Stone Giant is another Fermi-era techdemo from BitSquid/Fatshark. Its payload
+  # is Inno Setup, uses Direct3D11, imports PhysXLoader/NxCharacter and has a
+  # bundled NVIDIA CUDA runtime for texture compression.
+  "stonegiant|stone_giant.exe|GeForce GTX 400 - Stone Giant"
+  # Alien vs. Triangles (TessMan) is another Fermi NSIS techdemo. It starts a
+  # native launcher/configuration program, then launches a 32-bit or 64-bit
+  # D3D11 TessMan executable from bin/. Its payload uses PhysXLoader and
+  # PhysXCooking; the accepted runtime already has the CPU PhysX software.
+  "alienvstriangles|TessMan64.exe|GeForce GTX 400 - Alien vs. Triangles (TessMan)"
 )
 
 # Installers are recognized by content (sha256 + size), not by filename.
@@ -304,7 +320,9 @@ SUPPORTED_INSTALLERS=(
   # recognized separately by SUPPORTED_ARCHIVES.
   "740779b6992291ec7c0031c894cfceb0fc56fb9deed9855e083a22ba82777e10|16263283|toysoldiers|Toy Soldiers (GeForce 2)"
   "c388b984331771901ce24595d3b03133c3bac516f7139213e4f023c6e791df99|35247083|principles|Principles of Shading (GeForce 2)"
-
+  "f304e9eb566fdabd9981f326d87f124061ea69fe47c790adaa300aa68398d707|268184288|endlesscity|Endless City (GeForce GTX 400)"
+  "527f372a5df173e6f7675c97ba4e9fc37e246da9ef37ba4d4a24c8c4cfa08172|383998296|stonegiant|Stone Giant (GeForce GTX 400)"
+  "c6f90835e5dff96c3da3c9b4c75677c3cdb7ba16cf5e9c6b89238dbc5c84a8ca|276613637|alienvstriangles|Alien vs. Triangles (GeForce GTX 400)"
 )
 
 # InstallShield self-extractors whose Setup.exe cannot be relied upon. The
@@ -325,6 +343,12 @@ SUPPORTED_INSTALLSHIELDS=(
 SUPPORTED_INSTALLSHIELD_CABS=(
   "1c0357408804fc5142357a70dba0ab66aac5534c5bd5bff58940dd32aeb90925|59899630|demosuite|Riva TNT/TNT2 Demo Suite|NVDemo2.exe|DemoSuite"
 )
+
+# Windows MSI installers. Fields: hash|size|key|label|prefix target|expected exe.
+# MSI installers are launched through Wine's built-in msiexec in interactive
+# mode, exactly like a normal setup window.  Once the GTX 400-era payload is
+# downloaded, add its hash entry here and register the demo key in DEMOS/confs.
+SUPPORTED_MSIS=()
 
 sha256_of() { sha256sum "$1" 2>/dev/null | cut -d' ' -f1; }
 
@@ -503,6 +527,20 @@ recognize() {  # $1 = installer path; prints "key|label" when the content is kno
     for e in "${SUPPORTED_INSTALLERS[@]}"; do
         IFS='|' read -r eh esz ekey elabel <<<"$e"
         if [ "$h" = "$eh" ] && [ "$sz" = "$esz" ]; then printf '%s|%s\n' "$ekey" "$elabel"; return 0; fi
+    done
+    return 1
+}
+
+recognize_msi() {  # $1 = MSI path; prints "key|label|target|exe" when the content is known
+    local f=$1 h sz e eh esz ekey elabel etarget eexe
+    [ -f "$f" ] || return 1
+    h=$(sha256_of "$f"); sz=$(stat -L -c %s "$f" 2>/dev/null)
+    for e in "${SUPPORTED_MSIS[@]}"; do
+        IFS='|' read -r eh esz ekey elabel etarget eexe <<<"$e"
+        if [ "$h" = "$eh" ] && [ "$sz" = "$esz" ]; then
+            printf '%s|%s|%s|%s\n' "$ekey" "$elabel" "$etarget" "$eexe"
+            return 0
+        fi
     done
     return 1
 }
@@ -1210,6 +1248,29 @@ collect_installers() {
         INSTALLER_ROOTS+=("")
     done < <(find -L "$INSTALLERS" -maxdepth 3 -type f -iname '*.cab' -print0 2>/dev/null | sort -z)
 
+    # Windows MSI installers are interactive payloads. Recognition is by
+    # hash/size, because the MSI's OLE container signature is the same for all
+    # MSIs and would match every installer disc ever made.
+    say "  scanning MSI installers"
+    while IFS= read -r -d '' f; do
+        rec=$(recognize_msi "$f") || continue
+        h=$(sha256_of "$f")
+        case "$seen" in *"|$h|"*) continue ;; esac
+        seen="$seen|$h|"
+        IFS='|' read -r k lbl etarget eexe <<<"$rec"
+        case "$seen_keys" in *"|$k|"*) continue ;; esac
+        seen_keys="$seen_keys|$k|"
+        INSTALLER_FILES+=("$f")
+        INSTALLER_KEYS+=("$k")
+        INSTALLER_LABELS+=("$(demo_display_name "$k" "$lbl")")
+        INSTALLER_ORIG_LABELS+=("$lbl")
+        INSTALLER_KINDS+=("msi")
+        INSTALLER_TARGETS+=("$etarget")
+        INSTALLER_EXES+=("$eexe")
+        INSTALLER_SIGS+=("")
+        INSTALLER_ROOTS+=("")
+    done < <(find -L "$INSTALLERS" -maxdepth 3 -type f -iname '*.msi' -print0 2>/dev/null | sort -z)
+
     if [ -z "$ARCHIVE_TOOL" ] && archive_candidate_find "$INSTALLERS" | grep -qz .; then
         say "notice: archive candidates are present, but no 7z tool was found (7z, 7za or 7zz)"
         return 0
@@ -1367,7 +1428,7 @@ install_preview_dialog() {
         display=$(demo_preview_label "$key" "$desc")
         file=$(installer_descriptor_for_demo "$key" || true)
         if [ -z "$file" ]; then
-            file='ASSENTE'
+            file='Not found'
         else
             found=$((found+1))
         fi
@@ -1613,6 +1674,18 @@ if [ "$ACTION" = list ] || [ "$ACTION" = verify ] || [ "$ACTION" = dry_run ]; th
             fi
         done
 
+        while IFS= read -r -d '' f; do
+            rec=$(recognize_msi "$f")
+            if [ -n "$rec" ]; then
+                IFS='|' read -r k lbl _ _ <<<"$rec"
+                disp=$lbl
+                printf '  FOUND    %-58s -> %-11s %-20s %s\n' "$(basename "$f")" "$k" "$disp" '(MSI installer)'
+            else
+                printf '  SKIPPED  %-58s   MSI content is not in the supported table; sha256=%s\n' \
+                    "$(basename "$f")" "$(sha256_of "$f")"
+            fi
+        done < <(find -L "$INSTALLERS" -maxdepth 3 -type f -iname '*.msi' -print0 2>/dev/null | sort -z)
+
         if [ -n "$ARCHIVE_TOOL" ]; then
             while IFS= read -r -d '' f; do
                 case "$f" in
@@ -1661,6 +1734,8 @@ if [ "$ACTION" = list ] || [ "$ACTION" = verify ] || [ "$ACTION" = dry_run ]; th
                 printf '  %-20s %-8s %s [InstallShield CAB payload]\n' "${SELECTED_LABELS[$i]}" "${SELECTED_KEYS[$i]}" "${SELECTED_FILES[$i]}"
             elif [ "$kind" = installshield_container ]; then
                 printf '  %-20s %-8s %s [ISO InstallShield payload]\n' "${SELECTED_LABELS[$i]}" "${SELECTED_KEYS[$i]}" "${SELECTED_FILES[$i]}"
+            elif [ "$kind" = msi ]; then
+                printf '  %-20s %-8s %s [MSI installer]\n' "${SELECTED_LABELS[$i]}" "${SELECTED_KEYS[$i]}" "${SELECTED_FILES[$i]}"
             else
                 printf '  %-20s %-8s %s [interactive installer]\n' "${SELECTED_LABELS[$i]}" "${SELECTED_KEYS[$i]}" "${SELECTED_FILES[$i]}"
             fi
@@ -1706,7 +1781,8 @@ fi
 select_installers
 scelti=${#SELECTED_FILES[@]}
 total_found=$(find -L "$INSTALLERS" -maxdepth 3 -type f \
-    \( -iname '*.exe' -o -iname '*.zip' -o -iname '*.rar' -o -iname '*.7z' \) \
+    \( -iname '*.exe' -o -iname '*.msi' -o -iname '*.zip' -o -iname '*.rar' \
+       -o -iname '*.7z' \) \
     2>/dev/null | wc -l)
 scartati=$((total_found - ${#INSTALLER_FILES[@]}))
 [ "$scartati" -ge 0 ] || scartati=0
@@ -1748,6 +1824,8 @@ for i in "${!SELECTED_FILES[@]}"; do
         say "InstallShield CAB payload: $name"
     elif [ "$kind" = installshield_container ]; then
         say "ISO InstallShield payload: $name"
+    elif [ "$kind" = msi ]; then
+        say "MSI installer: $name"
     else
         say "installer: $name"
     fi
@@ -1827,6 +1905,13 @@ for i in "${!SELECTED_FILES[@]}"; do
             continue
         fi
         say "  ISO InstallShield payload exited RC=$rc - which proves nothing, so the files are checked below"
+    elif [ "$kind" = msi ]; then
+        say "  interactive MSI: click through msiexec (Next / Install / Finish)."
+        say "  Wine uses its built-in msiexec; no silent switch is added."
+        "$WINE" msiexec.exe /i "$file"
+        rc=$?
+        "$WINE" wineserver -k -w 2>/dev/null
+        say "  MSI installer exited RC=$rc - which proves nothing, so the files are checked below"
     else
         say "  interactive mode: click Next / Install / Finish in the installer window."
         say "  the default directory used by these techdemos is normally:"
@@ -2640,6 +2725,398 @@ if [ -n "$first_medusa" ]; then
         say "  Medusa redist DLLs, DXVK and dxvk.conf are in place next to Medusa.exe"
     else
         say "  FAILED: Medusa runtime files were not completed; run.sh medusa may miss DXVK or a redist DLL"
+        falliti=$((falliti+1))
+    fi
+fi
+
+# Endless City is a Fermi-era D3D11 demo. The 64-bit payload uses the same
+# patched DXVK modules as the D3D10-era demos, but it needs the 64-bit DXVK
+# build. The vendor payload also imports nvcuda.dll; this project installs an
+# honest no-CUDA-device stub rather than pretending to emulate CUDA compute.
+NV_ENDLESS_CITY_DXVKCONF='dxgi.customVendorId = 10de
+dxgi.customDeviceId = 06c0
+dxgi.customDeviceDesc = "NVIDIA GeForce GTX 480"
+dxvk.maxFrameRate = 0
+dxgi.syncInterval = 1
+d3d9.presentInterval = 1'
+
+install_endlesscity_runtime() {
+    local exe=$1 bin x64_dir
+    [ -n "$exe" ] || return 1
+    bin=$(dirname "$exe")
+    shopt -s nocasematch
+    case "$bin" in
+        */'Endless City/bin') ;;
+        *)
+            shopt -u nocasematch
+            echo "  ERROR: refusing to install Endless City runtime in $bin" >&2
+            return 1
+            ;;
+    esac
+    shopt -u nocasematch
+
+    x64_dir=''
+    if [ -d "$DIR/build-release/dxvk/x64" ]; then
+        x64_dir="$DIR/build-release/dxvk/x64"
+    elif [ -d "$DIR/build/dxvk/x64" ]; then
+        x64_dir="$DIR/build/dxvk/x64"
+    fi
+    [ -n "$x64_dir" ] || {
+        say "  ERROR: 64-bit DXVK is missing; run ./build.sh first"
+        return 1
+    }
+
+    local dll
+    for dll in dxgi.dll d3d11.dll d3d9.dll; do
+        [ -f "$x64_dir/$dll" ] || {
+            say "  ERROR: $x64_dir/$dll is missing; run ./build.sh first"
+            return 1
+        }
+        cp -f "$x64_dir/$dll" "$bin/$dll" || return 1
+    done
+
+    local cuda_stub="$DIR/tools/nv_gf400_nvcuda_stub_x64.dll"
+    [ -f "$cuda_stub" ] || {
+        say "  ERROR: tools/nv_gf400_nvcuda_stub_x64.dll is missing; run ./build.sh first"
+        return 1
+    }
+    cp -f "$cuda_stub" "$bin/nvcuda.dll" || return 1
+
+    printf '%s\n' "$NV_ENDLESS_CITY_DXVKCONF" > "$bin/dxvk.conf" || return 1
+    return 0
+}
+
+# Alien vs. Triangles is also a Fermi-era D3D11 demo, but its accepted product
+# path starts through the native TessManLauncher. DXVK reads dxvk.conf from the
+# child's working directory, which is `bin/`, not the product root.
+NV_ALIEN_VS_TRIANGLES_DXVKCONF='dxgi.customVendorId = 10de
+dxgi.customDeviceId = 06c0
+dxgi.customDeviceDesc = "NVIDIA GeForce GTX 480"
+dxvk.maxFrameRate = 0
+dxgi.syncInterval = 1
+d3d9.presentInterval = 1'
+
+install_alienvstriangles_runtime() {
+    local exe=$1 bin x64_dir
+    [ -n "$exe" ] || return 1
+    bin=$(dirname "$exe")
+    shopt -s nocasematch
+    case "$bin" in
+        */'Alien vs. Triangles/bin') ;;
+        *)
+            shopt -u nocasematch
+            echo "  ERROR: refusing to install Alien vs. Triangles runtime in $bin" >&2
+            return 1
+            ;;
+    esac
+    shopt -u nocasematch
+
+    x64_dir=''
+    if [ -d "$DIR/build-release/dxvk/x64" ]; then
+        x64_dir="$DIR/build-release/dxvk/x64"
+    elif [ -d "$DIR/build/dxvk/x64" ]; then
+        x64_dir="$DIR/build/dxvk/x64"
+    fi
+    [ -n "$x64_dir" ] || {
+        say "  ERROR: 64-bit DXVK is missing; run ./build.sh first"
+        return 1
+    }
+
+    local dll
+    for dll in dxgi.dll d3d11.dll; do
+        [ -f "$x64_dir/$dll" ] || {
+            say "  ERROR: $x64_dir/$dll is missing; run ./build.sh first"
+            return 1
+        }
+        cp -f "$x64_dir/$dll" "$bin/$dll" || return 1
+    done
+
+    local cuda_stub="$DIR/tools/nv_gf400_nvcuda_stub_x64.dll"
+    [ -f "$cuda_stub" ] || {
+        say "  ERROR: tools/nv_gf400_nvcuda_stub_x64.dll is missing; run ./build.sh first"
+        return 1
+    }
+    cp -f "$cuda_stub" "$bin/nvcuda.dll" || return 1
+
+    printf '%s\n' "$NV_ALIEN_VS_TRIANGLES_DXVKCONF" > "$bin/dxvk.conf" || return 1
+
+    # Accepted product display mode.
+    #
+    # TessMan stores display and rendered resolutions separately. The installer
+    # supplies the validated 1280x720 pair when the user has not configured the
+    # demo. Existing native settings are left untouched.
+    local display_args="$bin/displayArgs.txt"
+    if [ ! -f "$display_args" ]; then
+        printf '1280 720\t// display resolution (width height)\n1280 720\t// rendered resolution (width height)\ntrue\t\t// is fullscreen (true|false)\nfalse\t\t// is vsynced (true|false)\n' >"$display_args" || return 1
+    fi
+    return 0
+}
+
+first_alienvstriangles=$(find_exe TessMan64.exe | grep -F -i 'Alien vs. Triangles/bin/TessMan64.exe' | head -1)
+if [ -n "$first_alienvstriangles" ]; then
+    if install_alienvstriangles_runtime "$first_alienvstriangles"; then
+        say "  Alien vs. Triangles DXVK x64, GTX 480 dxvk.conf and nvcuda no-device stub installed"
+    else
+        say "  FAILED: Alien vs. Triangles runtime files were not completed; run.sh alienvstriangles will not start"
+        falliti=$((falliti+1))
+    fi
+fi
+
+# Stone Giant installs itself at the top-level Program Files (x86) path. The
+# accepted product layout keeps it beside the other techdemos. The move is only
+# performed when the installer wrote the native path and no moved copy exists.
+NV_STONE_GIANT_DXVKCONF='dxgi.customVendorId = 10de
+dxgi.customDeviceId = 06c0
+dxgi.customDeviceDesc = "NVIDIA GeForce GTX 480"
+dxvk.maxFrameRate = 0
+dxgi.syncInterval = 1
+d3d9.presentInterval = 1'
+
+NV_STONE_GIANT_PHYSX_NAME='PhysX_9.10.0129_SystemSoftware.exe'
+NV_STONE_GIANT_PHYSX_SHA256='057c7bdb7a15dc7e8fb9ef5c8029dec15dd3719d234988e6e4528c3f04fbc33a'
+NV_STONE_GIANT_PHYSX_SIZE='34135392'
+
+# Windows paths are case-insensitive, but the prefix is a Linux tree. Stone
+# Giant's Inno payload is installed under the top-level Program Files (x86)
+# path, and the product layout puts it under an already existing
+# "Nvidia Corporation" root.  That root can be seen with several spellings,
+# depending on which installer created it first.  Do not hard-code one Linux
+# spelling when moving or checking the runtime: find the existing tree.
+stonegiant_windows_path() {
+    local path=$1 relative
+    case "$path" in
+        "$PREFIX/drive_c/"*)
+            relative=${path#"$PREFIX/drive_c"}
+            relative=${relative//\//\\}
+            printf 'C:%s\n' "$relative"
+            ;;
+        *)
+            local name=${path##*/}
+            printf 'C:\\Program Files (x86)\\%s\n' "$name"
+            ;;
+    esac
+}
+
+stonegiant_nvidia_demos_roots() {
+    local program_files="$PREFIX/drive_c/Program Files (x86)" root
+    {
+        nv_demo_root_candidates "$PREFIX" | grep -F -- "$program_files/" 2>/dev/null
+        find "$program_files" -maxdepth 2 -type d \
+            -ipath '*/nvidia corporation/*demos*' 2>/dev/null
+    } | sort -u | while IFS= read -r root; do
+        [ -d "$root" ] && printf '%s\n' "$root"
+    done
+}
+
+stonegiant_existing_accepted_path() {
+    local program_files="$PREFIX/drive_c/Program Files (x86)" root
+
+    while IFS= read -r root; do
+        if [ -d "$root/Stone Giant" ]; then
+            printf '%s\n' "$root/Stone Giant"
+            return 0
+        fi
+    done < <(stonegiant_nvidia_demos_roots)
+
+    find "$program_files" -maxdepth 3 -type d -iname 'Stone Giant' \
+        -ipath '*/nvidia corporation/*' 2>/dev/null | sort | head -1
+}
+
+stonegiant_target_accepted_path() {
+    local program_files="$PREFIX/drive_c/Program Files (x86)" existing root corp
+
+    existing=$(stonegiant_existing_accepted_path)
+    if [ -n "$existing" ]; then
+        printf '%s\n' "$existing"
+        return 0
+    fi
+
+    while IFS= read -r root; do
+        printf '%s/Stone Giant\n' "$root"
+        return 0
+    done < <(stonegiant_nvidia_demos_roots)
+
+    corp=$(find "$program_files" -maxdepth 1 -type d -iname 'nvidia corporation' \
+        2>/dev/null | sort | head -1)
+    if [ -n "$corp" ]; then
+        printf '%s/Nvidia Demos/Stone Giant\n' "$corp"
+        return 0
+    fi
+
+    printf '%s/Nvidia Corporation/Nvidia Demos/Stone Giant\n' "$program_files"
+}
+
+stonegiant_physx_installed() {
+    local program_files="$PREFIX/drive_c/Program Files (x86)" corp_root root
+
+    while IFS= read -r corp_root; do
+        root="$corp_root/PhysX"
+        if [ -f "$root/Common/PhysXLoader.dll" ] &&
+           [ -f "$root/Engine/v2.8.3/PhysXCore.dll" ]; then
+            return 0
+        fi
+    done < <(find "$program_files" -maxdepth 1 -type d -iname 'nvidia corporation' \
+        2>/dev/null | sort)
+
+    return 1
+}
+
+# The Inno installer normally launches its bundled PhysX package through a
+# ShellExecuteEx helper. That helper failed on Wine, while the Stone Giant game
+# payload itself was installed. This fallback re-launches the exact known
+# package bundled in the accepted payload interactively, with no silent switch,
+# no response file and no simulated clicks.
+stonegiant_physx_fallback() {
+    local root=$1 sidecar=$1/install/$NV_STONE_GIANT_PHYSX_NAME h s
+
+    if [ -z "$root" ]; then
+        say "  ERROR: Stone Giant PhysX fallback received no installation root"
+        return 1
+    fi
+
+    if stonegiant_physx_installed; then
+        return 0
+    fi
+
+    if [ ! -f "$sidecar" ]; then
+        say "  ERROR: Stone Giant's bundled NVIDIA PhysX installer is missing; run.sh stonegiant may fail to start"
+        return 1
+    fi
+
+    h=$(sha256_of "$sidecar")
+    s=$(stat -c '%s' "$sidecar" 2>/dev/null || stat -f '%z' "$sidecar" 2>/dev/null)
+    if [ "$h" != "$NV_STONE_GIANT_PHYSX_SHA256" ] ||
+       [ "$s" != "$NV_STONE_GIANT_PHYSX_SIZE" ]; then
+        say "  ERROR: Stone Giant's bundled PhysX installer has an unexpected hash or size; not launching it"
+        return 1
+    fi
+
+    say "  Stone Giant: PhysX runtime is missing; launching the bundled NVIDIA PhysX installer interactively"
+    say "               follow the NVIDIA prompts. This fallback does not use silent flags or synthetic clicks."
+    if ! ( cd "$root/install" && "$WINE" "$NV_STONE_GIANT_PHYSX_NAME" ); then
+        say "  WARNING: the bundled PhysX installer exited with an error"
+    fi
+
+    if stonegiant_physx_installed; then
+        say "  Stone Giant: PhysX runtime installed"
+        return 0
+    fi
+
+    say "  FAILED: PhysX runtime is still missing after the bundled installer"
+    return 1
+}
+
+stonegiant_move_if_needed() {
+    local program_files="$PREFIX/drive_c/Program Files (x86)"
+    local native="$program_files/Stone Giant"
+    local accepted win_native win_accepted
+
+    accepted=$(stonegiant_target_accepted_path)
+    win_native=$(stonegiant_windows_path "$native")
+    win_accepted=$(stonegiant_windows_path "$accepted")
+
+    if [ -d "$native/exe" ] && [ ! -d "$accepted/exe" ]; then
+        if [ -d "$accepted" ]; then
+            if ! rmdir "$accepted" 2>/dev/null; then
+                say "  ERROR: Stone Giant target exists but has no payload: $accepted"
+                say "         refusing to create a nested duplicate"
+                return 1
+            fi
+        fi
+        mkdir -p "$(dirname "$accepted")" || return 1
+        mv "$native" "$accepted" || return 1
+        say "  Stone Giant: moved $win_native to $win_accepted"
+
+        # Keep the Inno uninstall registry pointing at the product path.
+        "$WINE" reg add 'HKLM\Software\Microsoft\Windows\CurrentVersion\Uninstall\Stone Giant_is1' /v 'Inno Setup: App Path' /d "$win_accepted" /f >/dev/null 2>&1
+        "$WINE" reg add 'HKLM\Software\Microsoft\Windows\CurrentVersion\Uninstall\Stone Giant_is1' /v 'InstallLocation' /d "$win_accepted\\" /f >/dev/null 2>&1
+        "$WINE" reg add 'HKLM\Software\Microsoft\Windows\CurrentVersion\Uninstall\Stone Giant_is1' /v 'UninstallString' /d "\\"$win_accepted\\unins000.exe\\"" /f >/dev/null 2>&1
+        "$WINE" reg add 'HKLM\Software\Microsoft\Windows\CurrentVersion\Uninstall\Stone Giant_is1' /v 'QuietUninstallString' /d "\\"$win_accepted\\unins000.exe\\" /SILENT" /f >/dev/null 2>&1
+    fi
+}
+
+install_stonegiant_runtime() {
+    local exe=$1 bin root x32_dir
+    [ -n "$exe" ] || return 1
+    bin=$(dirname "$exe")
+    root=$(dirname "$bin")
+    shopt -s nocasematch
+    case "$bin" in
+        */'Stone Giant/exe') ;;
+        *)
+            shopt -u nocasematch
+            echo "  ERROR: refusing to install Stone Giant runtime in $bin" >&2
+            return 1
+            ;;
+    esac
+    shopt -u nocasematch
+
+    x32_dir=''
+    if [ -d "$DIR/build-release/dxvk/x32" ]; then
+        x32_dir="$DIR/build-release/dxvk/x32"
+    elif [ -d "$DIR/build/dxvk/x32" ]; then
+        x32_dir="$DIR/build/dxvk/x32"
+    fi
+    [ -n "$x32_dir" ] || {
+        say "  ERROR: 32-bit DXVK is missing; run ./build.sh first"
+        return 1
+    }
+
+    local dll
+    for dll in dxgi.dll d3d11.dll d3d9.dll; do
+        [ -f "$x32_dir/$dll" ] || {
+            say "  ERROR: $x32_dir/$dll is missing; run ./build.sh first"
+            return 1
+        }
+        cp -f "$x32_dir/$dll" "$bin/$dll" || return 1
+    done
+
+    local cuda_stub="$DIR/tools/nv_gf400_nvcuda_stub_x86.dll"
+    [ -f "$cuda_stub" ] || {
+        say "  ERROR: tools/nv_gf400_nvcuda_stub_x86.dll is missing; run ./build.sh first"
+        return 1
+    }
+    cp -f "$cuda_stub" "$bin/nvcuda.dll" || return 1
+
+    # DXVK reads `$PWD/dxvk.conf`. Stone Giant must run from its product root to
+    # find `-bundle-dir bundle`, so the configuration lives in the root, not in
+    # the exe directory where the DLLs live.
+    printf '%s\n' "$NV_STONE_GIANT_DXVKCONF" > "$root/dxvk.conf" || return 1
+    rm -f "$bin/dxvk.conf"
+    return 0
+}
+
+first_endlesscity=$(find_exe EndlessCity64.exe | grep -F -i 'Endless City/bin/EndlessCity64.exe' | head -1)
+if [ -n "$first_endlesscity" ]; then
+    if install_endlesscity_runtime "$first_endlesscity"; then
+        say "  Endless City DXVK x64, GTX 480 dxvk.conf and nvcuda no-device stub installed"
+    else
+        say "  FAILED: Endless City runtime files were not completed; run.sh endlesscity will not start"
+        falliti=$((falliti+1))
+    fi
+fi
+
+if ! stonegiant_move_if_needed; then
+    say "  FAILED: Stone Giant could not be moved to the product demo directory"
+    falliti=$((falliti+1))
+fi
+stonegiant_accepted=$(stonegiant_target_accepted_path)
+first_stonegiant=''
+if [ -f "$stonegiant_accepted/exe/stone_giant.exe" ]; then
+    first_stonegiant="$stonegiant_accepted/exe/stone_giant.exe"
+else
+    first_stonegiant=$(find_exe stone_giant.exe | grep -F -i 'Stone Giant/exe/stone_giant.exe' | head -1)
+fi
+if [ -n "$first_stonegiant" ]; then
+    stonegiant_root=$(dirname "$(dirname "$first_stonegiant")")
+    if install_stonegiant_runtime "$first_stonegiant"; then
+        say "  Stone Giant DXVK x32, GTX 480 dxvk.conf and nvcuda no-device stub installed"
+    else
+        say "  FAILED: Stone Giant runtime files were not completed; run.sh stonegiant will not start"
+        falliti=$((falliti+1))
+    fi
+    if ! stonegiant_physx_fallback "$stonegiant_root"; then
+        say "  FAILED: Stone Giant PhysX runtime is incomplete"
         falliti=$((falliti+1))
     fi
 fi

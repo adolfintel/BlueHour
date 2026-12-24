@@ -32831,7 +32831,7 @@ index cf032cb..cf11eba 100644
      client_surface_update_offscreen( hwnd, surface );
  }
 diff --git a/dlls/winex11.drv/mouse.c b/dlls/winex11.drv/mouse.c
-index cb79ed5..cae5442 100644
+index cb79ed5..bd04354 100644
 --- a/dlls/winex11.drv/mouse.c
 +++ b/dlls/winex11.drv/mouse.c
 @@ -60,6 +60,7 @@ MAKE_FUNCPTR(XcursorLibraryLoadCursor);
@@ -33090,7 +33090,7 @@ index cb79ed5..cae5442 100644
      XMapWindow( data->display, clip_window );
  
      /* if the rectangle is shrinking we may get a pointer warp */
-@@ -564,6 +786,388 @@ static BOOL is_old_motion_event( unsigned long serial )
+@@ -564,6 +786,410 @@ static BOOL is_old_motion_event( unsigned long serial )
  
  
  /* Map the input event coordinates so they're relative to the desktop. */
@@ -33235,6 +33235,28 @@ index cb79ed5..cae5442 100644
 +        m = getenv( "WINE_NV_FSHACK" );
 +        v = getenv( "WINE_NV_FSHACK_NORAW" );
 +        if (m && *m && strcmp( m, "0" ) && v && *v && strcmp( v, "0" )) is_active = initial = 1;
++    }
++    return is_active ? TRUE : FALSE;
++}
++
++/* nv-legacy lab (fullscreen hack, mouse piece): GetCursorPos can be an inverse of the
++ * event mapping. Without this opt-in the X11 driver reads a root/child coordinate and
++ * only translates it by the virtual-screen origin. That is correct for the real desktop
++ * but not for a fake FSHack mode: the root coordinate must first pass through the same
++ * fit rectangle used by mouse events. This is intentionally opt-in while testing. */
++static BOOL nv_fshack_cursor_pos( void )
++{
++    static int initial = -1, is_active = 0;
++    const char *m, *v;
++
++    if (initial < 0)
++    {
++        initial = 0;
++        m = getenv( "WINE_NV_FSHACK" );
++        v = getenv( "WINE_NV_FSHACK_CURSOR_POS" );
++        if (m && *m && strcmp( m, "0" ) && v && *v &&
++            strcmp( v, "0" ) && strcmp( v, "no" ) && strcmp( v, "off" ))
++            is_active = initial = 1;
 +    }
 +    return is_active ? TRUE : FALSE;
 +}
@@ -33479,7 +33501,7 @@ index cb79ed5..cae5442 100644
  static POINT map_event_coords( HWND hwnd, Window window, Window event_root, POINT root, POINT src )
  {
      struct x11drv_thread_data *thread_data;
-@@ -573,13 +1177,30 @@ static POINT map_event_coords( HWND hwnd, Window window, Window event_root, POIN
+@@ -573,13 +1199,30 @@ static POINT map_event_coords( HWND hwnd, Window window, Window event_root, POIN
      TRACE( "hwnd %p, window %lx, event_root %lx, root %s, src %s\n", hwnd, window, event_root,
             wine_dbgstr_point( &root ), wine_dbgstr_point( &src ) );
  
@@ -33512,7 +33534,7 @@ index cb79ed5..cae5442 100644
          dst.x += clip_rect.left;
          dst.y += clip_rect.top;
      }
-@@ -587,11 +1208,17 @@ static POINT map_event_coords( HWND hwnd, Window window, Window event_root, POIN
+@@ -587,11 +1230,17 @@ static POINT map_event_coords( HWND hwnd, Window window, Window event_root, POIN
      {
          if (window == data->client_window)
          {
@@ -33530,7 +33552,7 @@ index cb79ed5..cae5442 100644
              dst.x += data->rects.visible.left;
              dst.y += data->rects.visible.top;
          }
-@@ -599,6 +1226,38 @@ static POINT map_event_coords( HWND hwnd, Window window, Window event_root, POIN
+@@ -599,6 +1248,38 @@ static POINT map_event_coords( HWND hwnd, Window window, Window event_root, POIN
      }
  
      TRACE( "mapped %s to %s\n", wine_dbgstr_point( &src ), wine_dbgstr_point( &dst ) );
@@ -33569,7 +33591,7 @@ index cb79ed5..cae5442 100644
      return dst;
  }
  
-@@ -606,6 +1265,7 @@ static void send_mouse_input( HWND hwnd, POINT pos, UINT flags, UINT data, UINT
+@@ -606,6 +1287,7 @@ static void send_mouse_input( HWND hwnd, POINT pos, UINT flags, UINT data, UINT
  {
      INPUT input = { .type = INPUT_MOUSE };
  
@@ -33577,7 +33599,7 @@ index cb79ed5..cae5442 100644
      if ((flags & MOUSEEVENTF_ABSOLUTE) || pos.x || pos.y) flags |= MOUSEEVENTF_MOVE;
  
      input.mi.dx = pos.x;
-@@ -1432,6 +2092,13 @@ BOOL X11DRV_SetCursorPos( INT x, INT y )
+@@ -1432,6 +2114,13 @@ BOOL X11DRV_SetCursorPos( INT x, INT y )
      struct x11drv_thread_data *data = x11drv_init_thread_data();
      POINT pos = virtual_screen_to_root( x, y );
  
@@ -33591,7 +33613,7 @@ index cb79ed5..cae5442 100644
      if (keyboard_grabbed)
      {
          WARN( "refusing to warp to %u, %u\n", pos.x, pos.y );
-@@ -1439,9 +2106,10 @@ BOOL X11DRV_SetCursorPos( INT x, INT y )
+@@ -1439,9 +2128,10 @@ BOOL X11DRV_SetCursorPos( INT x, INT y )
      }
  
      if (!clipping_cursor &&
@@ -33604,7 +33626,28 @@ index cb79ed5..cae5442 100644
      {
          WARN( "refusing to warp pointer to %u, %u without exclusive grab\n", pos.x, pos.y );
          return FALSE;
-@@ -1685,6 +2353,7 @@ static POINT map_raw_event_coords( XIRawEvent *event, POINT *raw )
+@@ -1474,7 +2164,19 @@ BOOL X11DRV_GetCursorPos(LPPOINT pos)
+     if (ret)
+     {
+         POINT old = *pos;
+-        *pos = root_to_virtual_screen( winX, winY );
++
++        if (nv_fshack_cursor_pos())
++        {
++            POINT real = { rootX, rootY };
++
++            nv_fshack_mouse_map_screen( NtUserGetForegroundWindow(), &real );
++            *pos = root_to_virtual_screen( real.x, real.y );
++        }
++        else
++        {
++            *pos = root_to_virtual_screen( winX, winY );
++        }
++
+         TRACE( "pointer at %s server pos %s\n", wine_dbgstr_point(pos), wine_dbgstr_point(&old) );
+     }
+     return ret;
+@@ -1685,6 +2387,7 @@ static POINT map_raw_event_coords( XIRawEvent *event, POINT *raw )
      XIValuatorClassInfo *x = &thread_data->x_valuator, *y = &thread_data->y_valuator;
      const double *values = event->valuators.values, *raw_values = event->raw_values;
      double x_value = 0, y_value = 0, x_scale, y_scale;
@@ -33612,7 +33655,7 @@ index cb79ed5..cae5442 100644
      POINT pt = { 0, 0 };
      RECT virtual_rect;
      int i;
-@@ -1701,12 +2370,14 @@ static POINT map_raw_event_coords( XIRawEvent *event, POINT *raw )
+@@ -1701,12 +2404,14 @@ static POINT map_raw_event_coords( XIRawEvent *event, POINT *raw )
      if (y->max <= y->min) y_scale = 1;
      else y_scale = (virtual_rect.bottom - virtual_rect.top) / (y->max - y->min);
  
@@ -33628,7 +33671,7 @@ index cb79ed5..cae5442 100644
              raw->x = round( thread_data->raw_x );
              thread_data->raw_x -= raw->x;
              x_value = *values;
-@@ -1714,7 +2385,7 @@ static POINT map_raw_event_coords( XIRawEvent *event, POINT *raw )
+@@ -1714,7 +2419,7 @@ static POINT map_raw_event_coords( XIRawEvent *event, POINT *raw )
          }
          if (i == y->number)
          {
@@ -33637,7 +33680,7 @@ index cb79ed5..cae5442 100644
              raw->y = round( thread_data->raw_y );
              thread_data->raw_y -= raw->y;
              y_value = *values;
-@@ -1735,6 +2406,13 @@ static POINT map_raw_event_coords( XIRawEvent *event, POINT *raw )
+@@ -1735,6 +2440,13 @@ static POINT map_raw_event_coords( XIRawEvent *event, POINT *raw )
      pt.x = round( x->value );
      pt.y = round( y->value );
  
@@ -33651,7 +33694,7 @@ index cb79ed5..cae5442 100644
      TRACE( "event %f,%f value %f,%f input %s, raw %s\n", x_value, y_value, x->value, y->value,
             wine_dbgstr_point( &pt ), wine_dbgstr_point( raw ) );
  
-@@ -1762,6 +2440,12 @@ static BOOL X11DRV_RawMotion( XGenericEventCookie *xev )
+@@ -1762,6 +2474,12 @@ static BOOL X11DRV_RawMotion( XGenericEventCookie *xev )
      }
  
      pt = map_raw_event_coords( event, raw.data );
@@ -33664,7 +33707,7 @@ index cb79ed5..cae5442 100644
      send_mouse_input( NULL, pt, 0, 0, time, &raw );
      return TRUE;
  }
-@@ -1800,6 +2484,12 @@ static BOOL X11DRV_RawButtonEvent( XGenericEventCookie *cookie )
+@@ -1800,6 +2518,12 @@ static BOOL X11DRV_RawButtonEvent( XGenericEventCookie *cookie )
      }
  
      pt = map_raw_event_coords( event, raw.data );

@@ -3611,7 +3611,7 @@ index cf11eba..254124e 100644
              }
          }
 diff --git a/dlls/winex11.drv/mouse.c b/dlls/winex11.drv/mouse.c
-index cae5442..36e3c53 100644
+index bd04354..9d22515 100644
 --- a/dlls/winex11.drv/mouse.c
 +++ b/dlls/winex11.drv/mouse.c
 @@ -634,6 +634,9 @@ static BOOL grab_clipping_window( const RECT *clip )
@@ -3647,7 +3647,7 @@ index cae5442..36e3c53 100644
  
      SERVER_START_REQ( set_cursor )
      {
-@@ -1071,6 +1083,18 @@ static void nv_fshack_mouse_scale_window( HWND hwnd, Window xwindow, POINT *pt )
+@@ -1093,6 +1105,18 @@ static void nv_fshack_mouse_scale_window( HWND hwnd, Window xwindow, POINT *pt )
          if (pt->x > mw - 1) pt->x = mw - 1;
          if (pt->y > mh - 1) pt->y = mh - 1;
  
@@ -3666,7 +3666,7 @@ index cae5442..36e3c53 100644
      }
  }
  
-@@ -1123,6 +1147,10 @@ static void nv_fshack_mouse_map_screen( HWND hwnd, POINT *pt )
+@@ -1145,6 +1169,10 @@ static void nv_fshack_mouse_map_screen( HWND hwnd, POINT *pt )
               * there is nothing to translate. */
              if (!rw || !rh)
              {
@@ -3677,7 +3677,7 @@ index cae5442..36e3c53 100644
              }
              else
                  nv_sk++;
-@@ -1163,6 +1191,11 @@ static void nv_fshack_mouse_map_screen( HWND hwnd, POINT *pt )
+@@ -1185,6 +1213,11 @@ static void nv_fshack_mouse_map_screen( HWND hwnd, POINT *pt )
  
      if (nv_fshack_mouse_cnt < 60)
      {
@@ -3689,7 +3689,7 @@ index cae5442..36e3c53 100644
          nv_fshack_mouse_cnt++;
      }
  }
-@@ -1170,6 +1203,9 @@ static void nv_fshack_mouse_map_screen( HWND hwnd, POINT *pt )
+@@ -1192,6 +1225,9 @@ static void nv_fshack_mouse_map_screen( HWND hwnd, POINT *pt )
  
  static POINT map_event_coords( HWND hwnd, Window window, Window event_root, POINT root, POINT src )
  {
@@ -3699,7 +3699,7 @@ index cae5442..36e3c53 100644
      struct x11drv_thread_data *thread_data;
      struct x11drv_win_data *data;
      POINT dst = src;
-@@ -1177,6 +1213,29 @@ static POINT map_event_coords( HWND hwnd, Window window, Window event_root, POIN
+@@ -1199,6 +1235,29 @@ static POINT map_event_coords( HWND hwnd, Window window, Window event_root, POIN
      TRACE( "hwnd %p, window %lx, event_root %lx, root %s, src %s\n", hwnd, window, event_root,
             wine_dbgstr_point( &root ), wine_dbgstr_point( &src ) );
  
@@ -3729,7 +3729,7 @@ index cae5442..36e3c53 100644
  
      /* nv-legacy (fullscreen hack, mouse piece): the coordinate translation must happen BEFORE
           * root_to_virtual_screen. Measured: that function brings real coordinates inside the
-@@ -1191,6 +1250,9 @@ static POINT map_event_coords( HWND hwnd, Window window, Window event_root, POIN
+@@ -1213,6 +1272,9 @@ static POINT map_event_coords( HWND hwnd, Window window, Window event_root, POIN
      }
      else if (event_root == root_window)
      {
@@ -3739,7 +3739,7 @@ index cae5442..36e3c53 100644
          POINT real_geom = root;
          nv_fshack_mouse_map_screen( hwnd, &real_geom );
          dst = root_to_virtual_screen( real_geom.x, real_geom.y );
-@@ -1200,12 +1262,18 @@ static POINT map_event_coords( HWND hwnd, Window window, Window event_root, POIN
+@@ -1222,12 +1284,18 @@ static POINT map_event_coords( HWND hwnd, Window window, Window event_root, POIN
          thread_data = x11drv_thread_data();
          if (!thread_data->clipping_cursor) return dst;
          if (thread_data->clip_window != window) return dst;
@@ -3758,7 +3758,7 @@ index cae5442..36e3c53 100644
          if (window == data->client_window)
          {
              nv_fshack_mouse_scale_window( hwnd, window, &dst );
-@@ -1226,6 +1294,18 @@ static POINT map_event_coords( HWND hwnd, Window window, Window event_root, POIN
+@@ -1248,6 +1316,18 @@ static POINT map_event_coords( HWND hwnd, Window window, Window event_root, POIN
      }
  
      TRACE( "mapped %s to %s\n", wine_dbgstr_point( &src ), wine_dbgstr_point( &dst ) );
@@ -3777,7 +3777,7 @@ index cae5442..36e3c53 100644
      /* nv-legacy (FEATURE): clamp legacy absolute pointer input to the receiving
       * window. NVIDIA-era demos such as Inferno crash when a click inside the window
       * is followed by the cursor leaving it: the application keeps a captured pointer
-@@ -1254,6 +1334,17 @@ static POINT map_event_coords( HWND hwnd, Window window, Window event_root, POIN
+@@ -1276,6 +1356,17 @@ static POINT map_event_coords( HWND hwnd, Window window, Window event_root, POIN
                  if (dst.x >= r.right) dst.x = r.right - 1;
                  if (dst.y >= r.bottom) dst.y = r.bottom - 1;
  
@@ -3795,7 +3795,7 @@ index cae5442..36e3c53 100644
              }
          }
      }
-@@ -1265,6 +1356,19 @@ static void send_mouse_input( HWND hwnd, POINT pos, UINT flags, UINT data, UINT
+@@ -1287,6 +1378,19 @@ static void send_mouse_input( HWND hwnd, POINT pos, UINT flags, UINT data, UINT
  {
      INPUT input = { .type = INPUT_MOUSE };
  
@@ -3815,7 +3815,7 @@ index cae5442..36e3c53 100644
  
      if ((flags & MOUSEEVENTF_ABSOLUTE) || pos.x || pos.y) flags |= MOUSEEVENTF_MOVE;
  
-@@ -2411,6 +2515,18 @@ static POINT map_raw_event_coords( XIRawEvent *event, POINT *raw )
+@@ -2445,6 +2549,18 @@ static POINT map_raw_event_coords( XIRawEvent *event, POINT *raw )
      {
          x->value = y->value = 0;
          thread_data->raw_x = thread_data->raw_y = 0;
@@ -3834,7 +3834,7 @@ index cae5442..36e3c53 100644
      }
  
      TRACE( "event %f,%f value %f,%f input %s, raw %s\n", x_value, y_value, x->value, y->value,
-@@ -2440,9 +2556,25 @@ static BOOL X11DRV_RawMotion( XGenericEventCookie *xev )
+@@ -2474,9 +2590,25 @@ static BOOL X11DRV_RawMotion( XGenericEventCookie *xev )
      }
  
      pt = map_raw_event_coords( event, raw.data );
@@ -3860,7 +3860,7 @@ index cae5442..36e3c53 100644
          return TRUE;
      }
  
-@@ -2487,6 +2619,9 @@ static BOOL X11DRV_RawButtonEvent( XGenericEventCookie *cookie )
+@@ -2521,6 +2653,9 @@ static BOOL X11DRV_RawButtonEvent( XGenericEventCookie *cookie )
      /* nvlegacy */
      if (nv_fshack_noraw())
      {

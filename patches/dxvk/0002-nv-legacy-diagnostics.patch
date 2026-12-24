@@ -6962,12 +6962,12 @@ index f173d30..ac7c23b 100644
      return SpirvCodeBuffer(std::move(code));
    }
 diff --git a/subprojects/dxbc-spirv/dxbc/dxbc_converter.cpp b/subprojects/dxbc-spirv/dxbc/dxbc_converter.cpp
-index 9f5cc7d..012d4ce 100644
+index b8effc3..109f379 100644
 --- a/subprojects/dxbc-spirv/dxbc/dxbc_converter.cpp
 +++ b/subprojects/dxbc-spirv/dxbc/dxbc_converter.cpp
-@@ -2393,6 +2393,15 @@ bool Converter::handleSample(ir::Builder& builder, const Instruction& op) {
-   if (isDepthCompare)
-     depthRef = loadSrcModified(builder, op, op.getSrc(3u), ComponentBit::eX, ir::ScalarType::eF32);
+@@ -2339,6 +2339,15 @@ bool Converter::handleAtomicCounter(ir::Builder& builder, const Instruction& op)
+   return storeDstModified(builder, op, dst, value);
+ }
  
 +  // nvdiag: begin sample-cmp-one
 +  if (isDepthCompare) {
@@ -6979,5 +6979,5 @@ index 9f5cc7d..012d4ce 100644
 +  }
 +  // nvdiag: end sample-cmp-one
  
-   /* Determine return type of the sample operation itself. */
-   ir::BasicType texelType(textureInfo.type, isDepthCompare ? 1u : 4u);
+ bool Converter::handleSample(ir::Builder& builder, const Instruction& op) {
+   /* Sample operations have the following basic operand layout:
