@@ -6962,12 +6962,20 @@ index f173d30..ac7c23b 100644
      return SpirvCodeBuffer(std::move(code));
    }
 diff --git a/subprojects/dxbc-spirv/dxbc/dxbc_converter.cpp b/subprojects/dxbc-spirv/dxbc/dxbc_converter.cpp
-index b8effc3..109f379 100644
+index b8effc3..ec57b40 100644
 --- a/subprojects/dxbc-spirv/dxbc/dxbc_converter.cpp
 +++ b/subprojects/dxbc-spirv/dxbc/dxbc_converter.cpp
-@@ -2339,6 +2339,15 @@ bool Converter::handleAtomicCounter(ir::Builder& builder, const Instruction& op)
+@@ -2339,7 +2339,6 @@ bool Converter::handleAtomicCounter(ir::Builder& builder, const Instruction& op)
    return storeDstModified(builder, op, dst, value);
  }
+ 
+-
+ bool Converter::handleSample(ir::Builder& builder, const Instruction& op) {
+   /* Sample operations have the following basic operand layout:
+    * (dst0) Sampled destination value
+@@ -2423,6 +2422,16 @@ bool Converter::handleSample(ir::Builder& builder, const Instruction& op) {
+   if (isDepthCompare)
+     depthRef = loadSrcModified(builder, op, op.getSrc(3u), ComponentBit::eX, ir::ScalarType::eF32);
  
 +  // nvdiag: begin sample-cmp-one
 +  if (isDepthCompare) {
@@ -6978,6 +6986,7 @@ index b8effc3..109f379 100644
 +    }
 +  }
 +  // nvdiag: end sample-cmp-one
- 
- bool Converter::handleSample(ir::Builder& builder, const Instruction& op) {
-   /* Sample operations have the following basic operand layout:
++
+   // NVIDIA hardware clamps the comparison reference value of a depth-compare
+   // sample to [0,1].  DXVK otherwise forwards an out-of-range Dref directly to
+   // Vulkan, which can turn an intended shadow value into an accidental hole.

@@ -12,6 +12,7 @@
 #   wine : https://gitlab.winehq.org/wine/wine      ref wine-11.18  (tag)
 #   mesa : https://gitlab.freedesktop.org/mesa/mesa ref mesa-26.2.3 (tag; branch 26.2)
 #   dxvk : https://github.com/doitsujin/dxvk        ref commit 6e25a5e7af5a05e5729e7abc5bf1184df9242e2a
+#   dxvk-nvapi : https://github.com/jp7677/dxvk-nvapi ref commit 1e0dc821639b505bd0a950e37074eb3a5d32efd0 (v0.9.3)
 #
 # Usage:
 #   ./build.sh                     clone + patch + build Mesa, Wine, DXVK and D7VK
@@ -19,9 +20,11 @@
 #   ./build.sh --wine-only         Wine only
 #   ./build.sh --dxvk-only         the patched 32-bit DXVK DLLs only
 #   ./build.sh --d7vk-only         the patched 32-bit D7VK DLLs only
+#   ./build.sh --nvapi-only        the unpatched DXVK-NVAPI DLLs only
 #   ./build.sh --tools-only        build the helper tools required by install/run
 #   ./build.sh --no-dxvk           do not build DXVK
 #   ./build.sh --no-d7vk           do not build D7VK
+#   ./build.sh --no-nvapi          do not build DXVK-NVAPI
 #   ./build.sh --fresh             re-clone the sources from scratch
 #   ./build.sh --reconfigure       re-apply the build options (meson/configure)
 #   ./build.sh --configure-only    setup without compiling (fast)
@@ -80,6 +83,9 @@
 #   $NV_BUILD/mesa/lib64/...   installed Mesa (libgallium, libGL, lib64/dri/)
 #   $NV_BUILD/wine/bin/wine    installed Wine
 #   $NV_BUILD/dxvk/x32/*.dll   patched 32-bit DXVK DLLs (D3D10-era demos)
+#   $NV_BUILD/dxvk/x64/*.dll   patched 64-bit DXVK DLLs (D3D11-era demos)
+#   $NV_BUILD/dxvk-nvapi/x32/nvapi.dll   unpatched upstream DXVK-NVAPI x86 DLL
+#   $NV_BUILD/dxvk-nvapi/x64/nvapi64.dll unpatched upstream DXVK-NVAPI x64 DLL
 #   $NV_BUILD/wine.env         file with the variables to export in order to use them
 #
 # Why these patches exist at all: see docs/quickstart.md and patches/*/doc.md.
@@ -125,6 +131,19 @@ D7VK_SUBMODULE_INCLUDE_VULKAN=${D7VK_SUBMODULE_INCLUDE_VULKAN:-6802bb4733b63ed5e
 D7VK_SUBMODULE_DXBC_SPIRV=${D7VK_SUBMODULE_DXBC_SPIRV:-2ecf5bc90a18faf8ed54d2e54f5bb973fdfc445f}
 D7VK_SUBMODULE_LIBDISPLAY_INFO=${D7VK_SUBMODULE_LIBDISPLAY_INFO:-e31831929007a7b46c4150a43597a2ba73d0db76}
 D7VK_SUBMODULE_DXBC_SPIRV_SPIRV_HEADERS=${D7VK_SUBMODULE_DXBC_SPIRV_SPIRV_HEADERS:-c8ad050fcb29e42a2f57d9f59e97488f465c436d}
+
+# DXVK-NVAPI is an unpatched auxiliary Windows DLL used by the GeForce GTX 690
+# A New Dawn profile. It provides native NVAPI/NVOFAPI entry points that DXVK
+# detects as extension points; Wine's builtin NVAPI is not the accepted runtime.
+# The commit below is the exact tree whose DLLs were proven in the current prefix.
+DXVK_NVAPI_URL=${DXVK_NVAPI_URL:-https://github.com/jp7677/dxvk-nvapi}
+DXVK_NVAPI_REF=${DXVK_NVAPI_REF:-master}
+DXVK_NVAPI_DEFAULT_BRANCH=${DXVK_NVAPI_DEFAULT_BRANCH:-master}
+DXVK_NVAPI_SEEN_COMMIT=${DXVK_NVAPI_SEEN_COMMIT:-${DXVK_NVAPI_COMMIT_VISTO:-1e0dc821639b505bd0a950e37074eb3a5d32efd0}}
+DXVK_NVAPI_SUBMODULE_DIRECTX_HEADERS=${DXVK_NVAPI_SUBMODULE_DIRECTX_HEADERS:-ea2799ce66647c69710a81338e828b19973e0370}
+DXVK_NVAPI_SUBMODULE_VULKAN_HEADERS=${DXVK_NVAPI_SUBMODULE_VULKAN_HEADERS:-e3b1eec08173d6b825cd3ac88c885a63b621504a}
+DXVK_NVAPI_SUBMODULE_NVAPI=${DXVK_NVAPI_SUBMODULE_NVAPI:-51e5aae4bc40c3ccd3fb7d4dfd94256e7bfc496e}
+DXVK_NVAPI_SUBMODULE_VKROOTS=${DXVK_NVAPI_SUBMODULE_VKROOTS:-20733b938267dcac60f6ac105dbb757f9cc8df9c}
 
 # The Mesa patches are applied in fileName order:
 #   0001-nv-legacy-features.patch    the NV features (what makes the demos work)
@@ -191,6 +210,7 @@ else
     DXVK_SRC=${DXVK_SRC:-$SRC/dxvk}
 fi
 D7VK_SRC=${D7VK_SRC:-$SRC/d7vk-src}
+DXVK_NVAPI_SRC=${DXVK_NVAPI_SRC:-$SRC/dxvk-nvapi-src}
 MESA_BUILD=${MESA_BUILD:-$OUT/work-mesa}
 MESA_PREFIX=${MESA_PREFIX:-$OUT/mesa}
 WINE_BUILD=${WINE_BUILD:-$OUT/work-wine}
@@ -201,6 +221,11 @@ DXVK_PREFIX=${DXVK_PREFIX:-$OUT/dxvk}
 DXVK_PREFIX_X64=${DXVK_PREFIX_X64:-$OUT/dxvk/x64}
 D7VK_BUILD=${D7VK_BUILD:-$OUT/work-d7vk}
 D7VK_PREFIX=${D7VK_PREFIX:-$OUT/d7vk}
+DXVK_NVAPI_BUILD_X32=${DXVK_NVAPI_BUILD_X32:-$OUT/work-dxvk-nvapi-x32}
+DXVK_NVAPI_BUILD_X64=${DXVK_NVAPI_BUILD_X64:-$OUT/work-dxvk-nvapi-x64}
+DXVK_NVAPI_PREFIX=${DXVK_NVAPI_PREFIX:-$OUT/dxvk-nvapi}
+DXVK_NVAPI_PREFIX_X32=${DXVK_NVAPI_PREFIX_X32:-$OUT/dxvk-nvapi/x32}
+DXVK_NVAPI_PREFIX_X64=${DXVK_NVAPI_PREFIX_X64:-$OUT/dxvk-nvapi/x64}
 
 MESA_DRIVERS=${MESA_DRIVERS:-zink}
 MESA_VULKAN=${MESA_VULKAN:-}
@@ -263,6 +288,7 @@ DO_MESA=1
 DO_WINE=1
 DO_DXVK=1
 DO_D7VK=1
+DO_DXVK_NVAPI=1
 ONLY_TOOLS=0
 CONFIGURE_ONLY=0
 NO_PATCHES=0
@@ -318,14 +344,17 @@ pristine_tree() {
 
 while [ $# -gt 0 ]; do
     case "$1" in
-        --mesa-only)      DO_WINE=0; DO_DXVK=0; DO_D7VK=0 ;;
-        --wine-only)      DO_MESA=0; DO_DXVK=0; DO_D7VK=0 ;;
-        --dxvk-only)      DO_MESA=0; DO_WINE=0; DO_DXVK=1; DO_D7VK=0 ;;
-        --d7vk-only)      DO_MESA=0; DO_WINE=0; DO_DXVK=0; DO_D7VK=1 ;;
-        --tools-only)     DO_MESA=0; DO_WINE=0; DO_DXVK=0; DO_D7VK=0; ONLY_TOOLS=1 ;;
+        --mesa-only)      DO_WINE=0; DO_DXVK=0; DO_D7VK=0; DO_DXVK_NVAPI=0 ;;
+        --wine-only)      DO_MESA=0; DO_DXVK=0; DO_D7VK=0; DO_DXVK_NVAPI=0 ;;
+        --dxvk-only)      DO_MESA=0; DO_WINE=0; DO_DXVK=1; DO_D7VK=0; DO_DXVK_NVAPI=0 ;;
+        --d7vk-only)      DO_MESA=0; DO_WINE=0; DO_DXVK=0; DO_D7VK=1; DO_DXVK_NVAPI=0 ;;
+        --nvapi-only)     DO_MESA=0; DO_WINE=0; DO_DXVK=0; DO_D7VK=0; DO_DXVK_NVAPI=1 ;;
+        --tools-only)     DO_MESA=0; DO_WINE=0; DO_DXVK=0; DO_D7VK=0; DO_DXVK_NVAPI=0; ONLY_TOOLS=1 ;;
         --no-dxvk)        DO_DXVK=0 ;;
         --d7vk)           DO_D7VK=1 ;;
         --no-d7vk)        DO_D7VK=0 ;;
+        --nvapi)          DO_DXVK_NVAPI=1 ;;
+        --no-nvapi)       DO_DXVK_NVAPI=0 ;;
         --configure-only) CONFIGURE_ONLY=1 ;;
         --reconfigure)    RECONFIGURE=1 ;;
         --wine-diag)      WINE_WITH_DIAG=1 ;;
@@ -342,8 +371,8 @@ while [ $# -gt 0 ]; do
         --no-patches)     NO_PATCHES=1 ;;
         --clean-wine|--pulisci-wine)   CLEAN_WINE=1 ;;
         --fresh)          FRESH=1 ;;
-        --src)            [ $# -ge 2 ] || die "--src needs a directory"; SRC=$2; MESA_SRC=$SRC/mesa; WINE_SRC=$SRC/wine; DXVK_SRC=$SRC/dxvk-src; D7VK_SRC=$SRC/d7vk-src; shift ;;
-        --out)            [ $# -ge 2 ] || die "--out needs a directory"; OUT=$2; MESA_BUILD=$OUT/work-mesa; WINE_BUILD=$OUT/work-wine; DXVK_BUILD=$OUT/work-dxvk; D7VK_BUILD=$OUT/work-d7vk; MESA_PREFIX=$OUT/mesa; WINE_PREFIX=$OUT/wine; DXVK_PREFIX=$OUT/dxvk; D7VK_PREFIX=$OUT/d7vk; OUT_EXPLICIT=1; shift ;;
+        --src)            [ $# -ge 2 ] || die "--src needs a directory"; SRC=$2; MESA_SRC=$SRC/mesa; WINE_SRC=$SRC/wine; DXVK_SRC=$SRC/dxvk-src; D7VK_SRC=$SRC/d7vk-src; DXVK_NVAPI_SRC=$SRC/dxvk-nvapi-src; shift ;;
+        --out)            [ $# -ge 2 ] || die "--out needs a directory"; OUT=$2; MESA_BUILD=$OUT/work-mesa; WINE_BUILD=$OUT/work-wine; DXVK_BUILD=$OUT/work-dxvk; D7VK_BUILD=$OUT/work-d7vk; DXVK_NVAPI_BUILD_X32=$OUT/work-dxvk-nvapi-x32; DXVK_NVAPI_BUILD_X64=$OUT/work-dxvk-nvapi-x64; MESA_PREFIX=$OUT/mesa; WINE_PREFIX=$OUT/wine; DXVK_PREFIX=$OUT/dxvk; D7VK_PREFIX=$OUT/d7vk; DXVK_NVAPI_PREFIX=$OUT/dxvk-nvapi; OUT_EXPLICIT=1; shift ;;
         -h|--help)        sed -n '2,/^set -eu$/p' "$0" | sed '$d'; exit 0 ;;
         *) echo "unknown option: $1" >&2; exit 2 ;;
     esac
@@ -366,6 +395,8 @@ if [ "$BUILD_MODE" = release ] && [ "$OUT_EXPLICIT" != 1 ] && [ "$OUT" = "$DIR/b
     DXVK_BUILD=$OUT/work-dxvk
     DXVK_BUILD_X64=$OUT/work-dxvk-x64
     D7VK_BUILD=$OUT/work-d7vk
+    DXVK_NVAPI_BUILD_X32=$OUT/work-dxvk-nvapi-x32
+    DXVK_NVAPI_BUILD_X64=$OUT/work-dxvk-nvapi-x64
     MESA_PREFIX=$OUT/mesa
     WINE_PREFIX=$OUT/wine
     DXVK_PREFIX=$OUT/dxvk
@@ -1488,6 +1519,207 @@ build_d7vk() {
     say "installed: $D7VK_PREFIX/x32"
 }
 
+# ---------------------------------------------------------------------------
+# DXVK-NVAPI: auxiliary NVAPI DLLs, unpatched upstream MinGW build.
+# ---------------------------------------------------------------------------
+# Why this build exists: the GeForce GTX 690 A New Dawn payload queries NVAPI
+# during launcher initialization. The accepted runtime uses DXVK-NVAPI as a
+# native Windows DLL alongside patched DXVK and an honest no-device nvcuda stub.
+# There is no NV legacy patch series for this component: it must remain the
+# upstream library, pinned to the commit whose hashes were tested.
+
+dxvk_nvapi_is_dirty() {
+    local src=$1
+    [ -d "$src/.git" ] || return 1
+    local status
+    status=$(cd "$src" && git status --porcelain 2>/dev/null)
+    [ -z "$status" ]
+}
+
+fetch_dxvk_nvapi_src() {
+    local dest=$DXVK_NVAPI_SRC
+    if [ "$FRESH" = "1" ] && [ -d "$dest" ]; then
+        say "removing $dest (--fresh)"
+        rm -rf "$dest"
+    fi
+
+    if [ -d "$dest/.git" ]; then
+        have=$(git_head "$dest")
+        if [ -z "$have" ] || [ "$have" = "(not git)" ]; then
+            say "  ERROR: $dest has .git but no valid HEAD (interrupted clone?)"
+            die "delete $dest and try again, or use --fresh"
+        fi
+        say "source already present: $dest (HEAD $have)"
+        if [ "$have" != "$DXVK_NVAPI_SEEN_COMMIT" ]; then
+            if dxvk_nvapi_is_dirty "$dest"; then
+                say "  notice: the tree has local changes: NOT resetting it (use --fresh for the pinned DXVK-NVAPI commit)"
+            else
+                say "  HEAD differs from the pinned DXVK-NVAPI commit: trying to move it to $DXVK_NVAPI_SEEN_COMMIT"
+                (cd "$dest" && git fetch origin "$DXVK_NVAPI_SEEN_COMMIT" && git checkout -q FETCH_HEAD) ||
+                (cd "$dest" && git fetch origin "$DXVK_NVAPI_DEFAULT_BRANCH" && git checkout -q "$DXVK_NVAPI_SEEN_COMMIT") ||
+                    say "  notice: the update did not work, using the current tree"
+                (cd "$dest" && git submodule update --init --recursive) ||
+                    die "git submodule update failed in $dest"
+            fi
+        fi
+    else
+        if [ -d "$dest" ] && [ ! -d "$dest/.git" ] && [ -n "$(ls -A "$dest" 2>/dev/null)" ]; then
+            say "  ERROR: $dest exists, is not empty and is not a git repository"
+            die "delete $dest (or use --fresh), or point at a tree you already have: DXVK_NVAPI_SRC=/path/to/dxvk-nvapi"
+        fi
+        mkdir -p "$(dirname "$dest")"
+        say "recursive clone $DXVK_NVAPI_URL (branch $DXVK_NVAPI_DEFAULT_BRANCH, pinned commit $DXVK_NVAPI_SEEN_COMMIT) -> $dest"
+        git clone --branch "$DXVK_NVAPI_DEFAULT_BRANCH" --recurse-submodules "$DXVK_NVAPI_URL" "$dest" ||
+            die "clone failed: $DXVK_NVAPI_URL $DXVK_NVAPI_DEFAULT_BRANCH"
+        (cd "$dest" && git checkout -q "$DXVK_NVAPI_SEEN_COMMIT" && git submodule update --init --recursive) ||
+        (cd "$dest" && git fetch origin "$DXVK_NVAPI_SEEN_COMMIT" && git checkout -q FETCH_HEAD && git submodule update --init --recursive) ||
+            say "  WARNING: cannot check out DXVK_NVAPI_SEEN_COMMIT $DXVK_NVAPI_SEEN_COMMIT; continuing with $DXVK_NVAPI_DEFAULT_BRANCH"
+    fi
+
+    head=$(git_head "$dest")
+    say "  HEAD: $head  $(cd "$dest" && git log -1 --format='%ad %s' --date=short 2>/dev/null)"
+    if [ -n "$DXVK_NVAPI_SEEN_COMMIT" ] && [ "$head" != "$DXVK_NVAPI_SEEN_COMMIT" ]; then
+        say "  WARNING: HEAD $head differs from $DXVK_NVAPI_SEEN_COMMIT (the commit the runtime was proven with)"
+    fi
+
+    (cd "$dest" && git submodule update --init --recursive) ||
+        die "git submodule update failed in $dest"
+    dxvk_nvapi_verify_submodule_pins "$dest"
+    dxvk_nvapi_show_submodule_pins "$dest"
+}
+
+dxvk_nvapi_verify_submodule_pin() {
+    local dest=$1 path=$2 expected=$3 actual
+    [ -n "$path" ] && [ -n "$expected" ] || return 0
+    actual=$(cd "$dest" && git -C "$path" rev-parse HEAD 2>/dev/null) || {
+        say "  ERROR: DXVK-NVAPI submodule is missing: $path"
+        return 1
+    }
+    if [ "$actual" != "$expected" ]; then
+        say "  DXVK-NVAPI submodule $path is at $actual, expected $expected"
+        (cd "$dest" && git -C "$path" fetch origin "$expected" && git checkout -q FETCH_HEAD) ||
+            (cd "$dest" && git submodule update --init --checkout "$path") || return 1
+        actual=$(cd "$dest" && git -C "$path" rev-parse HEAD 2>/dev/null) || return 1
+        if [ "$actual" != "$expected" ]; then
+            say "  ERROR: cannot pin DXVK-NVAPI submodule $path to $expected"
+            return 1
+        fi
+    fi
+    return 0
+}
+
+dxvk_nvapi_verify_submodule_pins() {
+    local dest=$1
+    dxvk_nvapi_verify_submodule_pin "$dest" external/DirectX-Headers "$DXVK_NVAPI_SUBMODULE_DIRECTX_HEADERS" || return 1
+    dxvk_nvapi_verify_submodule_pin "$dest" external/Vulkan-Headers "$DXVK_NVAPI_SUBMODULE_VULKAN_HEADERS" || return 1
+    dxvk_nvapi_verify_submodule_pin "$dest" external/nvapi "$DXVK_NVAPI_SUBMODULE_NVAPI" || return 1
+    dxvk_nvapi_verify_submodule_pin "$dest" external/vkroots "$DXVK_NVAPI_SUBMODULE_VKROOTS" || return 1
+}
+
+dxvk_nvapi_show_submodule_pins() {
+    local dest=$1 line
+    while IFS= read -r line; do
+        [ -n "$line" ] || continue
+        printf '  submodule: %s\n' "$line"
+    done < <(cd "$dest" && git submodule status 2>/dev/null)
+}
+
+dxvk_nvapi_setup_arch() {   # <arch x32|x64>
+    local arch=$1 build crossfile dll
+    if [ "$arch" = x32 ]; then
+        build=$DXVK_NVAPI_BUILD_X32
+        crossfile=$DXVK_NVAPI_SRC/build-mingw-win32.txt
+    else
+        build=$DXVK_NVAPI_BUILD_X64
+        crossfile=$DXVK_NVAPI_SRC/build-mingw-win64.txt
+    fi
+    [ -f "$crossfile" ] || die "DXVK-NVAPI cross file is missing: $crossfile"
+
+    local opts=(
+        --cross-file "$crossfile"
+        --buildtype release
+        --strip
+        -Denable_tests=false
+    )
+    opts_key=$(printf '%s\n' "${opts[@]}")
+    stamp="$build/nv-build-opts.stamp"
+    # The upstream build scripts generate `version.h`/`config.h` into the source
+    # tree when packaged. Those files are gitignored, but stale copies from a
+    # previous build can still shadow the meson-generated headers; clear them.
+    rm -f "$DXVK_NVAPI_SRC/version.h" "$DXVK_NVAPI_SRC/config.h"
+    if [ -f "$build/build.ninja" ] && [ "$RECONFIGURE" = "0" ] \
+       && [ -f "$stamp" ] && [ "$(cat "$stamp")" = "$opts_key" ]; then
+        say "DXVK-NVAPI $arch: work dir already configured: $build"
+    elif [ -f "$build/build.ninja" ]; then
+        meson setup --reconfigure "${opts[@]}" "$build" "$DXVK_NVAPI_SRC" ||
+            die "meson DXVK-NVAPI $arch reconfigure failed"
+        printf '%s' "$opts_key" > "$stamp"
+    else
+        mkdir -p "$build"
+        meson setup "${opts[@]}" "$build" "$DXVK_NVAPI_SRC" ||
+            die "meson DXVK-NVAPI $arch setup failed"
+        printf '%s' "$opts_key" > "$stamp"
+    fi
+
+    if [ "$CONFIGURE_ONLY" = "1" ]; then
+        say "DXVK-NVAPI $arch: setup completed (--configure-only)"
+        return 0
+    fi
+
+    touch "$build/.nv-build-start" 2>/dev/null || true
+    say "DXVK-NVAPI $arch: ninja -j $JOBS"
+    ninja -C "$build" -j "$JOBS"
+}
+
+install_dxvk_nvapi_dll() {   # <build> <prefix> <source dll> <arch>
+    local build=$1 prefix=$2 dll=$3 arch=$4
+    mkdir -p "$prefix"
+    local src="$build/src/$dll"
+    [ -f "$src" ] || {
+        # Some meson versions put the target directly in the build directory.
+        if [ -f "$build/$dll" ]; then
+            src="$build/$dll"
+        else
+            say "  ERROR: DXVK-NVAPI did not produce $dll (looked in $build/src and $build)"
+            return 1
+        fi
+    }
+    cp -f "$src" "$prefix/$dll" || return 1
+    if [ "$arch" = x32 ] && command -v i686-w64-mingw32-strip >/dev/null 2>&1; then
+        i686-w64-mingw32-strip --strip-unneeded "$prefix/$dll" 2>/dev/null || true
+    elif [ "$arch" = x64 ] && command -v x86_64-w64-mingw32-strip >/dev/null 2>&1; then
+        x86_64-w64-mingw32-strip --strip-unneeded "$prefix/$dll" 2>/dev/null || true
+    fi
+    return 0
+}
+
+build_dxvk_nvapi() {
+    command -v meson >/dev/null || die "meson is not installed"
+    command -v ninja >/dev/null || die "ninja is not installed"
+    command -v i686-w64-mingw32-g++ >/dev/null ||
+        die "i686-w64-mingw32-g++ is required to build the 32-bit DXVK-NVAPI nvapi.dll"
+    command -v x86_64-w64-mingw32-g++ >/dev/null ||
+        die "x86_64-w64-mingw32-g++ is required to build the 64-bit DXVK-NVAPI nvapi64.dll"
+
+    fetch_dxvk_nvapi_src
+
+    dxvk_nvapi_setup_arch x32
+    dxvk_nvapi_setup_arch x64
+
+    if [ "$CONFIGURE_ONLY" = "1" ]; then
+        say "DXVK-NVAPI: setup completed (--configure-only)"
+        return 0
+    fi
+
+    install_dxvk_nvapi_dll "$DXVK_NVAPI_BUILD_X32" "$DXVK_NVAPI_PREFIX_X32" nvapi.dll x32 ||
+        die "DXVK-NVAPI x32 installation failed"
+    install_dxvk_nvapi_dll "$DXVK_NVAPI_BUILD_X64" "$DXVK_NVAPI_PREFIX_X64" nvapi64.dll x64 ||
+        die "DXVK-NVAPI x64 installation failed"
+
+    say "installed: $DXVK_NVAPI_PREFIX/x32/nvapi.dll"
+    say "installed: $DXVK_NVAPI_PREFIX/x64/nvapi64.dll"
+}
+
 # realign_annotated_tree: after a features-only build the annotated source tree is
 # left as "pristine + 0001", i.e. partial.  That is a trap, because the series are
 # generated FROM that tree: measured 2026-11-04 at 07:27, with the partial tree
@@ -1743,6 +1975,7 @@ EOF
 [ "$DO_WINE" = "1" ] && build_wine
 [ "$DO_DXVK" = "1" ] && build_dxvk
 [ "$DO_D7VK" = "1" ] && build_d7vk
+[ "$DO_DXVK_NVAPI" = "1" ] && build_dxvk_nvapi
 build_product_tools
 if [ "$ONLY_TOOLS" = "1" ]; then
     say "mode: tools only"

@@ -274,6 +274,11 @@ DEMOS=(
   # D3D11 TessMan executable from bin/. Its payload uses PhysXLoader and
   # PhysXCooking; the accepted runtime already has the CPU PhysX software.
   "alienvstriangles|TessMan64.exe|GeForce GTX 400 - Alien vs. Triangles (TessMan)"
+  # A New Dawn is a GeForce GTX 690-era Direct3D11 techdemo. It uses the native
+  # NRender DemoLauncher, whose `rundemo` argument starts the 64-bit Dawn payload
+  # from bin/. The product runtime uses patched 64-bit DXVK and an honest
+  # no-device nvcuda stub.
+  "anewdawn|DemoLauncher.exe|GeForce GTX 690 - A New Dawn"
 )
 
 # Installers are recognized by content (sha256 + size), not by filename.
@@ -323,6 +328,7 @@ SUPPORTED_INSTALLERS=(
   "f304e9eb566fdabd9981f326d87f124061ea69fe47c790adaa300aa68398d707|268184288|endlesscity|Endless City (GeForce GTX 400)"
   "527f372a5df173e6f7675c97ba4e9fc37e246da9ef37ba4d4a24c8c4cfa08172|383998296|stonegiant|Stone Giant (GeForce GTX 400)"
   "c6f90835e5dff96c3da3c9b4c75677c3cdb7ba16cf5e9c6b89238dbc5c84a8ca|276613637|alienvstriangles|Alien vs. Triangles (GeForce GTX 400)"
+  "c561706a1985ea9e60b19a287734da3ccd9026c0ad28d74b27f365918d6692bb|809008142|anewdawn|A New Dawn (GeForce GTX 690)"
 )
 
 # InstallShield self-extractors whose Setup.exe cannot be relied upon. The
@@ -2858,6 +2864,97 @@ if [ -n "$first_alienvstriangles" ]; then
         say "  Alien vs. Triangles DXVK x64, GTX 480 dxvk.conf and nvcuda no-device stub installed"
     else
         say "  FAILED: Alien vs. Triangles runtime files were not completed; run.sh alienvstriangles will not start"
+        falliti=$((falliti+1))
+    fi
+fi
+
+NV_A_NEW_DAWN_DXVKCONF='dxgi.customVendorId = 10de
+dxgi.customDeviceId = 1b80
+dxgi.customDeviceDesc = "NVIDIA GeForce GTX 1080"
+dxvk.maxFrameRate = 0
+dxgi.syncInterval = 1
+d3d9.presentInterval = 1'
+
+install_anewdawn_runtime() {
+    local launcher=$1 bin root x64_dir sibling
+    [ -n "$launcher" ] || return 1
+    bin=$(dirname "$launcher")
+    root=$(dirname "$bin")
+    shopt -s nocasematch
+    case "$bin" in
+        */'A New Dawn/bin') ;;
+        *)
+            shopt -u nocasematch
+            echo "  ERROR: refusing to install A New Dawn runtime in $bin" >&2
+            return 1
+            ;;
+    esac
+    shopt -u nocasematch
+
+    x64_dir=''
+    if [ -d "$DIR/build-release/dxvk/x64" ]; then
+        x64_dir="$DIR/build-release/dxvk/x64"
+    elif [ -d "$DIR/build/dxvk/x64" ]; then
+        x64_dir="$DIR/build/dxvk/x64"
+    fi
+    [ -n "$x64_dir" ] || {
+        say "  ERROR: 64-bit DXVK is missing; run ./build.sh first"
+        return 1
+    }
+
+    local cuda_stub="$DIR/tools/nv_gf400_nvcuda_stub_x64.dll"
+    [ -f "$cuda_stub" ] || {
+        say "  ERROR: tools/nv_gf400_nvcuda_stub_x64.dll is missing; run ./build.sh first"
+        return 1
+    }
+
+    local nvapi_x32='' nvapi_x64=''
+    if [ -f "$DIR/build-release/dxvk-nvapi/x32/nvapi.dll" ] &&
+       [ -f "$DIR/build-release/dxvk-nvapi/x64/nvapi64.dll" ]; then
+        nvapi_x32="$DIR/build-release/dxvk-nvapi/x32/nvapi.dll"
+        nvapi_x64="$DIR/build-release/dxvk-nvapi/x64/nvapi64.dll"
+    elif [ -f "$DIR/build/dxvk-nvapi/x32/nvapi.dll" ] &&
+         [ -f "$DIR/build/dxvk-nvapi/x64/nvapi64.dll" ]; then
+        nvapi_x32="$DIR/build/dxvk-nvapi/x32/nvapi.dll"
+        nvapi_x64="$DIR/build/dxvk-nvapi/x64/nvapi64.dll"
+    fi
+    [ -n "$nvapi_x32" ] && [ -n "$nvapi_x64" ] || {
+        say "  ERROR: DXVK-NVAPI runtime files are missing; run ./build.sh first"
+        return 1
+    }
+
+    sibling=''
+    [ -d "$root/bin64" ] && sibling="$root/bin64"
+
+    local dir
+    for dir in "$bin" $sibling; do
+        local dll
+        for dll in dxgi.dll d3d11.dll; do
+            [ -f "$x64_dir/$dll" ] || {
+                say "  ERROR: $x64_dir/$dll is missing; run ./build.sh first"
+                return 1
+            }
+            cp -f "$x64_dir/$dll" "$dir/$dll" || return 1
+        done
+        cp -f "$cuda_stub" "$dir/nvcuda.dll" || return 1
+        cp -f "$nvapi_x32" "$dir/nvapi.dll" || return 1
+        cp -f "$nvapi_x64" "$dir/nvapi64.dll" || return 1
+        printf '%s\n' "$NV_A_NEW_DAWN_DXVKCONF" > "$dir/dxvk.conf" || return 1
+    done
+
+    # A New Dawn's native launcher enumerates the modes exposed by DXVK and
+    # writes its own compatible `settings/displayArgs.txt` on first run. Do not
+    # synthesize a displayArgs file here: a fixed mode/refresh pair can disagree
+    # with the detected desktop mode and produces an avoidable native warning.
+    return 0
+}
+
+first_anewdawn=$(find_exe DemoLauncher.exe | grep -F -i 'A New Dawn/bin/DemoLauncher.exe' | head -1)
+if [ -n "$first_anewdawn" ]; then
+    if install_anewdawn_runtime "$first_anewdawn"; then
+        say "  A New Dawn DXVK x64, DXVK-NVAPI x32/x64, GTX 1080 dxvk.conf and nvcuda no-device stub installed"
+    else
+        say "  FAILED: A New Dawn runtime files were not completed; run.sh anewdawn will not start"
         falliti=$((falliti+1))
     fi
 fi

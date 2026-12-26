@@ -1082,10 +1082,10 @@ index 008e4c3..37a2bee 100644
       * \brief Sets HDR metadata
       *
 diff --git a/src/dxvk/dxvk_shader_cache.cpp b/src/dxvk/dxvk_shader_cache.cpp
-index 7d5ff3c..15de9b1 100644
+index 7d5ff3c..b19650b 100644
 --- a/src/dxvk/dxvk_shader_cache.cpp
 +++ b/src/dxvk/dxvk_shader_cache.cpp
-@@ -1,12 +1,54 @@
+@@ -1,12 +1,55 @@
  #include <iomanip>
 +#include <sstream>
  #include <version.h>
@@ -1126,6 +1126,7 @@ index 7d5ff3c..15de9b1 100644
 +      addString(DXVK_VERSION);
 +      addString(kFeatureRevision);
 +      addEnvVar("NV_DXVK_CLAMP_COMPARISON_DREF");
++      addEnvVar("NV_DXVK_FORCE_PS_INTERP");
 +
 +      std::ostringstream out;
 +      out << DXVK_VERSION << "-nv1-"
@@ -1140,7 +1141,7 @@ index 7d5ff3c..15de9b1 100644
    DxvkShaderCache::Instance DxvkShaderCache::s_instance;
  
    DxvkShaderCache::DxvkShaderCache()
-@@ -187,7 +229,7 @@ namespace dxvk {
+@@ -187,7 +230,7 @@ namespace dxvk {
  
      LutHeader header = { };
      header.magic = { 'D', 'X', 'V', 'K' };
@@ -1149,7 +1150,7 @@ index 7d5ff3c..15de9b1 100644
  
      if (!writeHeader(m_lutFile, header)) {
        Logger::warn(str::format("Failed to write cache header: ", path + m_filePaths.lutFile));
-@@ -210,9 +252,10 @@ namespace dxvk {
+@@ -210,9 +253,10 @@ namespace dxvk {
        return false;
      }
  
@@ -1288,6 +1289,178 @@ index 18b380c..b8effc3 100644
    /* Determine return type of the sample operation itself. */
    ir::BasicType texelType(textureInfo.type, isDepthCompare ? 1u : 4u);
    ir::Type returnType(texelType);
+diff --git a/subprojects/dxbc-spirv/dxbc/dxbc_io_map.cpp b/subprojects/dxbc-spirv/dxbc/dxbc_io_map.cpp
+index d1e9dc2..2f45d4a 100644
+--- a/subprojects/dxbc-spirv/dxbc/dxbc_io_map.cpp
++++ b/subprojects/dxbc-spirv/dxbc/dxbc_io_map.cpp
+@@ -1,4 +1,7 @@
+ #include <algorithm>
++#include <cstdlib>
++#include <cstring>
++#include <string>
+ 
+ #include "dxbc_converter.h"
+ #include "dxbc_io_map.h"
+@@ -8,6 +11,115 @@
+ 
+ namespace dxbc_spv::dxbc {
+ 
++  static bool nvInterpTokenEquals(const char* begin, const char* end, const char* token) {
++    if (!begin || !end || begin >= end || !token)
++      return false;
++    size_t len = strlen(token);
++    return size_t(end - begin) == len && memcmp(begin, token, len) == 0;
++  }
++
++  static ir::InterpolationModes nvInterpModeFromName(const char* begin, const char* end) {
++    if (nvInterpTokenEquals(begin, end, "centroid"))
++      return ir::InterpolationMode::eCentroid;
++    if (nvInterpTokenEquals(begin, end, "sample"))
++      return ir::InterpolationMode::eSample;
++    if (nvInterpTokenEquals(begin, end, "linear") || nvInterpTokenEquals(begin, end, "perspective"))
++      return ir::InterpolationMode();
++    if (nvInterpTokenEquals(begin, end, "noperspective"))
++      return ir::InterpolationMode::eNoPerspective;
++    return ir::InterpolationModes();
++  }
++
++  static bool nvInterpLocationMatches(const char* begin, const char* end, uint32_t index) {
++    if (!begin || begin >= end)
++      return true;
++
++    for (const char* c = begin; c < end; ) {
++      while (c < end && (*c == ' ' || *c == ','))
++        c++;
++      if (c >= end)
++        break;
++
++      const char* token = c;
++      while (c < end && *c != ',')
++        c++;
++
++      char* pos = nullptr;
++      if (token < c && *token == '*')
++        return true;
++
++      if (token >= c || *token < '0' || *token > '9')
++        continue;
++
++      uint32_t lo = uint32_t(strtoul(token, &pos, 10));
++      uint32_t hi = lo;
++      bool haveLo = pos != token;
++      if (haveLo && pos && pos < c && *pos == '-') {
++        char* end2 = nullptr;
++        hi = uint32_t(strtoul(pos + 1, &end2, 10));
++      }
++
++      if (haveLo && lo <= index && index <= hi)
++        return true;
++    }
++
++    return false;
++  }
++
++  static ir::InterpolationModes nvForcedPsInterp(const char* name, uint32_t regIndex) {
++    const char* env = getenv("NV_DXVK_FORCE_PS_INTERP");
++    if (!env || !*env || strcmp(env, "0") == 0)
++      return ir::InterpolationModes();
++
++    const char* p = env;
++    while (*p) {
++      const char* end = strchr(p, ';');
++      if (!end)
++        end = p + strlen(p);
++
++      const char* colon = nullptr;
++      for (const char* c = p; c < end; c++) {
++        if (*c == ':') {
++          colon = c;
++          break;
++        }
++      }
++
++      const char* equals = nullptr;
++      if (colon) {
++        for (const char* c = colon + 1; c < end; c++) {
++          if (*c == '=') {
++            equals = c;
++            break;
++          }
++        }
++      }
++
++      if (colon && equals && name) {
++        std::string shaderName;
++        for (const char* c = p; c < colon; c++)
++          if (*c != ' ')
++            shaderName += *c;
++
++        bool shaderMatch = shaderName.empty() || shaderName == "*" || shaderName == "all" ||
++                           strstr(name, shaderName.c_str());
++        if (shaderMatch) {
++          std::string locations;
++          for (const char* c = colon + 1; c < equals; c++)
++            if (*c != ' ')
++              locations += *c;
++
++          if (nvInterpLocationMatches(locations.c_str(), locations.c_str() + locations.size(), regIndex))
++            return nvInterpModeFromName(equals + 1, end);
++        }
++      }
++
++      p = (*end) ? end + 1 : end;
++    }
++
++    return ir::InterpolationModes();
++  }
++
+ IoMap::IoMap(Converter& converter)
+ : m_converter(converter) {
+ 
+@@ -591,7 +703,7 @@ bool IoMap::declareIoRegisters(ir::Builder& builder, const Instruction& op, Regi
+   auto componentMask = operand.getWriteMask();
+   auto sv = determineSysval(op);
+ 
+-  auto interpolation = determineInterpolationMode(op);
++  auto interpolation = determineInterpolationMode(op, regIndex);
+ 
+   bool result = true;
+ 
+@@ -2021,7 +2133,7 @@ Sysval IoMap::determineSysval(const Instruction& op) const {
+ }
+ 
+ 
+-ir::InterpolationModes IoMap::determineInterpolationMode(const Instruction& op) const {
++ir::InterpolationModes IoMap::determineInterpolationMode(const Instruction& op, uint32_t regIndex) const {
+   auto opCode = op.getOpToken().getOpCode();
+ 
+   /* Assume basic linear interpolation for float types */
+@@ -2032,6 +2144,12 @@ ir::InterpolationModes IoMap::determineInterpolationMode(const Instruction& op)
+   if (!hasInterpolation)
+     return ir::InterpolationModes();
+ 
++  if (m_shaderType == ShaderType::ePixel) {
++    auto forced = nvForcedPsInterp(m_converter.m_options.name, regIndex);
++    if (forced)
++      return forced;
++  }
++
+   /* Decode and translate interpolation mode flags from the opcode token */
+   auto result = resolveInterpolationMode(op.getOpToken().getInterpolationMode());
+ 
+diff --git a/subprojects/dxbc-spirv/dxbc/dxbc_io_map.h b/subprojects/dxbc-spirv/dxbc/dxbc_io_map.h
+index 8b1be96..61ee440 100644
+--- a/subprojects/dxbc-spirv/dxbc/dxbc_io_map.h
++++ b/subprojects/dxbc-spirv/dxbc/dxbc_io_map.h
+@@ -403,7 +403,7 @@ private:
+ 
+   Sysval determineSysval(const Instruction& op) const;
+ 
+-  ir::InterpolationModes determineInterpolationMode(const Instruction& op) const;
++  ir::InterpolationModes determineInterpolationMode(const Instruction& op, uint32_t regIndex) const;
+ 
+   RegisterType normalizeRegisterType(RegisterType regType) const;
+ 
 diff --git a/subprojects/dxbc-spirv/ir/passes/ir_pass_arithmetic.cpp b/subprojects/dxbc-spirv/ir/passes/ir_pass_arithmetic.cpp
 index dcd5533..1bd0b13 100644
 --- a/subprojects/dxbc-spirv/ir/passes/ir_pass_arithmetic.cpp

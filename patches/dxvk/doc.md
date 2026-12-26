@@ -30,12 +30,12 @@ Those exact commit hashes are the ones used to generate the current patch.
 
 ```text
 0001-nv-legacy-features.patch      what the D3D10/D3D9 demos need; compiles and
-                                   renders on its own (20 paths, ~45 kB)
+                                   renders on its own (22 paths, ~52 kB)
 0002-nv-legacy-diagnostics.patch   the stream-output tracer, buffer/CB/SRV dumps,
                                    shader-creation logging, presenter frame
                                    capture, presentation timing logs and the old
                                    stride/DrawAuto A/B experiments (11 paths,
-                                   ~289 kB)
+                                   ~290 kB)
 ```
 
 The split follows the Mesa/Wine convention: a release build applies only 0001.
@@ -275,8 +275,9 @@ of these is implemented; the deviation lives in the driver.
 
 ### 8. Environment knobs read by `0001`
 
-Twelve: five `NV_DXVK_*` variables (the four accepted `DrawAuto` limitations of
-section 7 plus the comparison-sampler `Dref` clamp of section 9), and seven
+Thirteen: six `NV_DXVK_*` variables (the four accepted `DrawAuto` limitations of
+section 7, the comparison-sampler `Dref` clamp of section 9 and the
+pixel-shader interpolation override of section 10), and seven
 `WINE_NV_FSHACK*` variables this series reads on the presentation side. The authoritative description of those seven lives in the Wine series
 (`patches/wine/doc.md` section 2.5); they are named here because this patch reads them,
 which is exactly what the shared gate `tools/nv_knob_documentati.py` checks.
@@ -288,6 +289,7 @@ which is exactly what the shared gate `tools/nv_knob_documentati.py` checks.
 | `NV_DXVK_DRAWAUTO_DIRECT_MATCH=<shader names>` | every DrawAuto | comma separated `vs.<hash>`, `gs.<hash>`, `fs.<hash>` names limiting the path above to specific draws. `confs/medusa.conf` deliberately does **not** set it: those names are DXVK shader hashes that fold in the transform-feedback metadata, so they move whenever our own stride derivation changes. The cost of no match is one flush plus readback per `DrawAuto` |
 | `NV_DXVK_DRAWAUTO_DIRECT_SATURATE_NEGATIVE` | off | same idea for counters that came back wrapped or negative. Measured: 3082 counters were unusable and had to be zeroed |
 | `NV_DXVK_CLAMP_COMPARISON_DREF=1|<shader names>` | off | clamps the depth-compare reference (`Dref`) fed to comparison samples to `[0,1]`. The accepted Alien vs. Triangles case is scoped to one shader whose reference GTX 1050 result is equivalent to the clamp; D3D leaves out-of-range behavior undefined, so this is not treated as a universal NVIDIA rule. `1` enables it for every shader; a comma separated list enables it only for shaders whose DXVK name contains one of the entries. See section 9 and `confs/alienvstriangles.conf` |
+| `NV_DXVK_FORCE_PS_INTERP=<shader>:<input registers>=<mode>;...` | off | rewrites selected pixel-shader input interpolation modes in the generated IR. `centroid`, `sample`, `linear` and `noperspective` are supported. Entries are semicolon separated so register lists may use commas. See section 10 and `confs/anewdawn.conf` |
 | `WINE_NV_FSHACK` | off | master switch of the Wine fullscreen hack; the DXVK presentation code asks it before adapting the present rectangle or publishing a mode |
 | `WINE_NV_FSHACK_AUTO_MODE` | on | `0`/`no`/`off` stops the DXGI layer from publishing the mode the application requested as the Wine virtual desktop |
 | `WINE_NV_FSHACK_MODE` | set by Wine | the virtual desktop size the Wine side settled on; the DXVK side reads it to keep the back buffer at the application mode while presenting over the whole host surface |
@@ -323,7 +325,39 @@ Setting `1` is allowed when an application needs the clamp on every shader, but
 it is deliberately not the product default because the old NVIDIA behaviour was
 not necessary in any other accepted demo measured so far.
 
-### 10. Patched-DXVK shader-cache salt
+### 10. Pixel-shader input interpolation override for A New Dawn volumetric passes
+
+`A New Dawn` (GeForce GTX 690 era) draws volumetric lantern glow with D3D11
+pixel shaders that declare their `CORNER`, `TEXCOORD` and `TEXCOORD1` inputs
+`noperspective`. On AMD/RADV, DXVK's Vulkan lowering of that interpolation can
+overflow when the lantern geometry has large or behind-plane clip positions and
+the interpolated input becomes NaN/Inf; the NVIDIA reference produces finite
+values. The standalone D3D11 proof of concept for `vs.82eaf2eab555687d2d18a978cf04e548`
+plus `fs.c1dd4926250e1f3b8fa2cc60b6e0d7d7` confirmed that the per-vertex shader
+outputs themselves are identical and finite between NVIDIA and AMD, while the
+NoPerspective-interpolated input register 1 diverges. `ClipDistance` and software
+near-plane clipping were tested and are not used here because they did not
+reproduce the reference PS discard behavior.
+
+The accepted product rule is opt-in and scoped: the three volumetric pixel shaders
+use `centroid` interpolation for input registers 1,2,3. The original application
+DXBC is preserved; only DXVK's interpolation decoration is changed for those
+inputs. The live visual comparison against the GTX 1050 reference showed clean
+lanterns and normal wings/SSS. A later camera-specific background flash required
+adding the third shader to the accepted group. The rule is deliberately **not**
+global and is
+not claimed as a universal D3D11 interpolation rule. It is a scoped
+hardware-matching compatibility conversion.
+
+The three accepted shader names are:
+
+```text
+fs.c1dd4926250e1f3b8fa2cc60b6e0d7d7
+fs.1db780bb094ef32bfdf89a77cef3192a
+fs.a62e08675298afd2380b17c55fcd9cdd
+```
+
+### 11. Patched-DXVK shader-cache salt
 
 The DXVK shader cache stores compiled SPIR-V under a key based on the shader
 name and normal compiler options. Its file header only contained the upstream
@@ -337,7 +371,8 @@ The feature series now computes an internal cache version containing:
 ```text
 DXVK_VERSION
 project feature revision
-NV_DXVK_CLAMP_COMPARISON_DREF and any future shader-affecting NV knob
+NV_DXVK_CLAMP_COMPARISON_DREF,
+NV_DXVK_FORCE_PS_INTERP and any future shader-affecting NV knob
 ```
 
 The visible upstream version remains in the header, followed by `-nv1-<salt>`.

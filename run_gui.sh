@@ -33,6 +33,109 @@ zen_escape() {
     printf '%s' "${s//&/&&}"
 }
 
+# Some vendor launchers are short-lived: they start a child `.exe`, the Wine
+# parent returns, and the GUI would immediately show zenity again while the
+# real demo is still running. These keys need an explicit child watcher. Other
+# demos are started directly by `run.sh`, whose Wine process stays alive until
+# the demo window closes.
+child_watching_keys() {
+    case "$1" in
+        anewdawn|anewdawn-config|alienvstriangles|alienvstriangles-config|endlesscity|endlesscity-config)
+            return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+target_pattern_for_key() {
+    local key=$1 cfg exec_path rel_dir root n existing found
+    cfg=$CONF_DIR/$key.conf
+    [ -f "$cfg" ] || return 1
+    exec_path=$(extract_single_quoted "$cfg" DEMO_EXEC)
+    [ -n "$exec_path" ] || return 1
+    rel_dir=$(dirname "$exec_path")
+
+    local -a names=()
+    add_name() {
+        local candidate=$1
+        [ -n "$candidate" ] || return 0
+        existing=''
+        for existing in ${names[@]+"${names[@]}"}; do
+            [ "$existing" = "$candidate" ] && return 0
+        done
+        names+=("$candidate")
+    }
+
+    while IFS= read -r root; do
+        [ -n "$root" ] || continue
+        if [ -d "$root/$rel_dir" ]; then
+            while IFS= read -r n; do
+                add_name "$n"
+            done < <(find "$root/$rel_dir" -maxdepth 1 -type f -iname '*.exe' -printf '%f\n' 2>/dev/null)
+        fi
+    done < <(nv_demo_existing_roots "$NV_WINEPREFIX")
+
+    add_name "$(basename "$exec_path")"
+    [ "${#names[@]}" -gt 0 ] || return 1
+
+    local pattern=''
+    for n in "${names[@]}"; do
+        local esc=${n//./\\.}
+        [ -n "$pattern" ] && pattern+='|'
+        pattern+="$esc"
+    done
+    printf '%s' "$pattern"
+}
+
+run_watched_key() {
+    local selected=$1 pattern initial_pids current p new_current runpid grace
+    pattern=$(target_pattern_for_key "$selected") || {
+        "$DIR/run.sh" "$selected" || true
+        return
+    }
+
+    initial_pids=$(pgrep -f "$pattern" || true)
+    local initial_set=' '
+    for p in $initial_pids; do
+        initial_set+="$p "
+    done
+
+    "$DIR/run.sh" "$selected" &
+    runpid=$!
+    grace=5
+
+    while true; do
+        current=$(pgrep -f "$pattern" || true)
+        new_current=''
+        for p in $current; do
+            case "$initial_set" in
+                *" $p "*) ;;
+                *) new_current+="$p " ;;
+            esac
+        done
+
+        if [ -n "$new_current" ]; then
+            grace=5
+            sleep 0.5
+            continue
+        fi
+
+        if kill -0 "$runpid" 2>/dev/null; then
+            sleep 0.5
+            continue
+        fi
+
+        if [ "$grace" -gt 0 ]; then
+            grace=$((grace - 1))
+            sleep 0.5
+            continue
+        fi
+
+        break
+    done
+
+    wait "$runpid" || true
+}
+
 # Chronological GPU families: Riva TNT/TNT2, GeForce 256, GeForce 2, GeForce 3,
 # GeForce4, GeForce FX, GeForce 6800, GeForce 7800, GeForce 8800, GeForce GTX
 # 280, and GeForce GTX 400. The rows are not installed-filtered here; build_rows
@@ -101,6 +204,7 @@ ORDER=(
     endlesscity endlesscity-config
     stonegiant stonegiant-enhanced stonegiant-config
     alienvstriangles alienvstriangles-config
+    anewdawn anewdawn-config
 )
 
 build_rows() {
@@ -148,6 +252,21 @@ build_rows() {
     done
 }
 
+if [ "${1:-}" = '--target-pattern' ]; then
+    target_pattern_for_key "${2:-}"
+    exit 0
+fi
+
+if [ "${1:-}" = '--run-watched' ]; then
+    selected=${2:-}
+    if [ -z "$selected" ]; then
+        printf 'usage: %s --run-watched <demo-key>\n' "$0" >&2
+        exit 2
+    fi
+    run_watched_key "$selected"
+    exit $?
+fi
+
 while true; do
     build_rows
 
@@ -169,5 +288,9 @@ Run install_demos.sh first.'
         exit 0
     fi
 
-    "$DIR/run.sh" "$selected" || true
+    if child_watching_keys "$selected"; then
+        run_watched_key "$selected"
+    else
+        "$DIR/run.sh" "$selected" || true
+    fi
 done

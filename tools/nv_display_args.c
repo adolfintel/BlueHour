@@ -36,8 +36,25 @@ enum fmt {
    FMT_CS,
    FMT_GRACE,
    FMT_TOYSETUP,
-   FMT_CREATURESETUP
+   FMT_CREATURESETUP,
+   FMT_SKINNYSETTINGS
 };
+
+struct skinny_edit {
+   const char *value;
+   size_t offset;
+   size_t len;
+};
+
+static bool skinny_find_resolution(const char *text, size_t len,
+                                   struct skinny_edit *width,
+                                   struct skinny_edit *height);
+static bool skinny_find_bool(const char *text, size_t len, const char *key,
+                             struct skinny_edit *value);
+static bool get_skinnysettings(const char *path);
+static bool set_skinnysettings(char **text, size_t *len,
+                               const char *width, const char *height,
+                               const char *samples, const char *fullscreen);
 
 static bool parse_bool(const char *s, bool *out);
 static bool parse_int(const char *s, int *out);
@@ -223,6 +240,10 @@ static enum fmt detect_format(const char *text)
 {
    const char *p;
 
+   if (strstr(text, "screen_resolution") != NULL &&
+       strstr(text, "render_config") != NULL)
+      return FMT_SKINNYSETTINGS;
+
    if (strstr(text, "display resolution") != NULL)
       return FMT_DISPLAYARGS;
 
@@ -376,6 +397,7 @@ static const char *fmt_name(enum fmt f)
    case FMT_GRACE: return "grace";
    case FMT_TOYSETUP: return "toysetup";
    case FMT_CREATURESETUP: return "creaturesetup";
+   case FMT_SKINNYSETTINGS: return "skinnysettings";
    case FMT_COMMON: return "common";
    default: return "unknown";
    }
@@ -911,6 +933,8 @@ static int get_cmd(const char *path, enum fmt forced)
       return get_toysetup(path) ? 0 : 1;
    case FMT_CREATURESETUP:
       return get_creaturesetup(path) ? 0 : 1;
+   case FMT_SKINNYSETTINGS:
+      return get_skinnysettings(path) ? 0 : 1;
    case FMT_CANDIDATE:
       return parse_candidate(path) ? 0 : 1;
    case FMT_COMMON:
@@ -1954,6 +1978,243 @@ static bool set_creaturesetup(char **text, size_t *len,
    return found_any;
 }
 
+static size_t skinny_skip_ws_comments(const char *text, size_t len, size_t pos)
+{
+   while (pos < len) {
+      if (isspace((unsigned char) text[pos])) {
+         pos++;
+      } else if (pos + 1 < len && text[pos] == '/' && text[pos + 1] == '/') {
+         pos += 2;
+         while (pos < len && text[pos] != '\n')
+            pos++;
+      } else {
+         break;
+      }
+   }
+
+   return pos;
+}
+
+static bool skinny_read_token(const char *text, size_t len, size_t *pos,
+                              char *value, size_t *tok_len,
+                              size_t *offset)
+{
+   size_t start;
+   size_t n;
+
+   if (text == NULL || pos == NULL || value == NULL || tok_len == NULL ||
+       offset == NULL || len == 0)
+      return false;
+
+   *pos = skinny_skip_ws_comments(text, len, *pos);
+   if (*pos >= len)
+      return false;
+
+   if (text[*pos] == '=' || text[*pos] == '[' || text[*pos] == ']') {
+      value[0] = text[*pos];
+      value[1] = 0;
+      *tok_len = 1;
+      *offset = *pos;
+      (*pos)++;
+      return true;
+   }
+
+   start = *pos;
+   while (*pos < len && !isspace((unsigned char) text[*pos]) &&
+          text[*pos] != '=' && text[*pos] != '[' && text[*pos] != ']' &&
+          !(text[*pos] == '/' && *pos + 1 < len && text[*pos + 1] == '/'))
+      (*pos)++;
+
+   n = *pos - start;
+   if (n == 0)
+      return false;
+
+   if (n >= 64)
+      n = 63;
+
+   memcpy(value, text + start, n);
+   value[n] = 0;
+   *tok_len = n;
+   *offset = start;
+   return true;
+}
+
+static bool skinny_find_resolution(const char *text, size_t len,
+                                   struct skinny_edit *width,
+                                   struct skinny_edit *height)
+{
+   size_t pos = 0;
+   char token[64], next[64];
+   size_t tok_len, next_len;
+   size_t offset, next_offset;
+   size_t width_offset = 0, height_offset = 0;
+   size_t width_len = 0, height_len = 0;
+
+   if (text == NULL || width == NULL || height == NULL)
+      return false;
+
+   while (skinny_read_token(text, len, &pos, token, &tok_len, &offset)) {
+      if (strcmp(token, "screen_resolution") != 0)
+         continue;
+
+      if (!skinny_read_token(text, len, &pos, next, &next_len, &next_offset) ||
+          strcmp(next, "=") != 0)
+         continue;
+
+      if (!skinny_read_token(text, len, &pos, next, &next_len, &next_offset) ||
+          strcmp(next, "[") != 0)
+         continue;
+
+      if (!skinny_read_token(text, len, &pos, next, &next_len, &next_offset) ||
+          !parse_int(next, NULL))
+         continue;
+
+      width_offset = next_offset;
+      width_len = next_len;
+
+      if (!skinny_read_token(text, len, &pos, next, &next_len, &next_offset) ||
+          !parse_int(next, NULL))
+         continue;
+
+      height_offset = next_offset;
+      height_len = next_len;
+
+      if (!skinny_read_token(text, len, &pos, next, &next_len, &next_offset) ||
+          strcmp(next, "]") != 0)
+         continue;
+
+      width->offset = width_offset;
+      width->len = width_len;
+      height->offset = height_offset;
+      height->len = height_len;
+      return true;
+   }
+
+   return false;
+}
+
+static bool skinny_find_bool(const char *text, size_t len, const char *key,
+                             struct skinny_edit *value)
+{
+   size_t pos = 0;
+   char token[64], next[64];
+   size_t tok_len, next_len;
+   size_t offset, next_offset;
+   bool b;
+
+   if (text == NULL || key == NULL || value == NULL)
+      return false;
+
+   while (skinny_read_token(text, len, &pos, token, &tok_len, &offset)) {
+      if (strcmp(token, key) != 0)
+         continue;
+
+      if (!skinny_read_token(text, len, &pos, next, &next_len, &next_offset) ||
+          strcmp(next, "=") != 0)
+         continue;
+
+      if (!skinny_read_token(text, len, &pos, next, &next_len, &next_offset) ||
+          !parse_bool(next, &b))
+         continue;
+
+      value->offset = next_offset;
+      value->len = next_len;
+      return true;
+   }
+
+   return false;
+}
+
+static bool get_skinnysettings(const char *path)
+{
+   size_t len = 0;
+   char *text = read_file(path, &len);
+   struct skinny_edit w, h, fs;
+
+   if (text == NULL)
+      return false;
+
+   if (!skinny_find_resolution(text, len, &w, &h)) {
+      free(text);
+      return false;
+   }
+
+   {
+      char *s;
+
+      s = dup_range(text + w.offset, w.len);
+      print_pair("width", s);
+      free(s);
+
+      s = dup_range(text + h.offset, h.len);
+      print_pair("height", s);
+      free(s);
+   }
+
+   if (skinny_find_bool(text, len, "fullscreen", &fs)) {
+      char *s = dup_range(text + fs.offset, fs.len);
+      print_pair("fullscreen", s);
+      free(s);
+   }
+
+   free(text);
+   return true;
+}
+
+static bool set_skinnysettings(char **text, size_t *len,
+                               const char *width, const char *height,
+                               const char *samples, const char *fullscreen)
+{
+   struct skinny_edit edits[3];
+   struct skinny_edit w, h, fs;
+   struct skinny_edit tmp;
+   int n = 0;
+   int i, j;
+
+   if (text == NULL || len == NULL)
+      return false;
+
+   if (width != NULL && height != NULL) {
+      if (!skinny_find_resolution(*text, *len, &w, &h))
+         return false;
+
+      w.value = width;
+      h.value = height;
+      edits[n++] = w;
+      edits[n++] = h;
+   }
+
+   if (fullscreen != NULL) {
+      if (!skinny_find_bool(*text, *len, "fullscreen", &fs))
+         return false;
+
+      fs.value = fullscreen;
+      edits[n++] = fs;
+   }
+
+   if (n == 0)
+      return false;
+
+   (void) samples;
+
+   for (i = 0; i < n; i++) {
+      for (j = i + 1; j < n; j++) {
+         if (edits[j].offset > edits[i].offset) {
+            tmp = edits[i];
+            edits[i] = edits[j];
+            edits[j] = tmp;
+         }
+      }
+   }
+
+   for (i = 0; i < n; i++) {
+      if (!replace_at(text, len, edits[i].offset, edits[i].len, edits[i].value))
+         return false;
+   }
+
+   return true;
+}
+
 static bool set_file(const char *path, enum fmt fmt,
                      const char *width, const char *height,
                      const char *rw, const char *rh,
@@ -1991,6 +2252,9 @@ static bool set_file(const char *path, enum fmt fmt,
       break;
    case FMT_CREATURESETUP:
       ok = set_creaturesetup(&text, &len, width, height, fullscreen);
+      break;
+   case FMT_SKINNYSETTINGS:
+      ok = set_skinnysettings(&text, &len, width, height, samples, fullscreen);
       break;
    case FMT_CASCADES:
    case FMT_COMMON:
@@ -2048,6 +2312,8 @@ static enum fmt parse_format_name(const char *s)
       return FMT_TOYSETUP;
    if (_stricmp(s, "creaturesetup") == 0)
       return FMT_CREATURESETUP;
+   if (_stricmp(s, "skinnysettings") == 0)
+      return FMT_SKINNYSETTINGS;
    return FMT_UNKNOWN;
 }
 
@@ -2291,7 +2557,7 @@ static void usage(void)
       "             [--samples N] [--scene-target WxH[@SAMPLES]]\n"
       "             [--reflection-target WxH[@SAMPLES]]\n"
       "             [--fullscreen true|false]\n"
-      "             [--format auto|common|displayargs|cascades|candidate|demoparams|cs|grace|toysetup|creaturesetup]\n"
+      "             [--format auto|common|displayargs|cascades|candidate|demoparams|cs|grace|toysetup|creaturesetup|skinnysettings]\n"
       "  modes [--list] [--test WxH[@FREQ]] [--set WxH[@FREQ]] [--restore]\n");
 }
 

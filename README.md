@@ -103,6 +103,9 @@ Blue Hour currently supports 58 techdemos. All demos run faithfully with their o
 * Stone Giant ⭐
 * Alien vs. Triangles
 
+### GeForce GTX 600 era (~2012)
+* A New Dawn
+
 ## Unsupported demos
 
 ### GeForce 3 era (~2001)
