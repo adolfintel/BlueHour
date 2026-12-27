@@ -40,6 +40,18 @@ zen_escape() {
     printf '%s' "${s//&/&&}"
 }
 
+# Some vendor configuration programs are intentionally hidden from the GUI
+# because their vanilla key starts the same launcher/configuration program. The
+# conf files remain available through run.sh as explicit aliases. Gate tooling
+# reads this list so hidden run.sh-only profiles are not reported as stale.
+hidden_gui_config_keys() {
+    case "$1" in
+        endlesscity-config|stonegiant-config|alienvstriangles-config|anewdawn-config|faceworks-config)
+            return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
 # Some vendor launchers are short-lived: they start a child `.exe`, the Wine
 # parent returns, and the GUI would immediately show zenity again while the
 # real demo is still running. These keys need an explicit child watcher. Other
@@ -47,19 +59,27 @@ zen_escape() {
 # the demo window closes.
 child_watching_keys() {
     case "$1" in
-        anewdawn|anewdawn-config|alienvstriangles|alienvstriangles-config|endlesscity|endlesscity-config|faceworks-config)
+        anewdawn|alienvstriangles|endlesscity|faceworks|stonegiant)
             return 0 ;;
         *) return 1 ;;
     esac
 }
 
 target_pattern_for_key() {
-    local key=$1 cfg exec_path rel_dir root n existing found
+    local key=$1 cfg exec_path rel_dir root n existing found maxdepth
     cfg=$CONF_DIR/$key.conf
     [ -f "$cfg" ] || return 1
     exec_path=$(extract_single_quoted "$cfg" DEMO_EXEC)
     [ -n "$exec_path" ] || return 1
     rel_dir=$(dirname "$exec_path")
+
+    # Stone Giant's native launcher lives in the product root while its payload
+    # child lives in `exe/`. Scanning one extra level lets the GUI watcher see
+    # that child. Other native launchers keep their payload in the same directory.
+    case "$key" in
+        stonegiant|stonegiant-config) maxdepth=2 ;;
+        *) maxdepth=1 ;;
+    esac
 
     local -a names=()
     add_name() {
@@ -77,7 +97,7 @@ target_pattern_for_key() {
         if [ -d "$root/$rel_dir" ]; then
             while IFS= read -r n; do
                 add_name "$n"
-            done < <(find "$root/$rel_dir" -maxdepth 1 -type f -iname '*.exe' -printf '%f\n' 2>/dev/null)
+            done < <(find "$root/$rel_dir" -maxdepth "$maxdepth" -type f -iname '*.exe' -printf '%f\n' 2>/dev/null)
         fi
     done < <(nv_demo_existing_roots "$NV_WINEPREFIX")
 
@@ -208,12 +228,11 @@ ORDER=(
 
     medusa medusa-config
 
-    endlesscity endlesscity-config
-    stonegiant stonegiant-enhanced stonegiant-config
-    alienvstriangles alienvstriangles-config
-    anewdawn anewdawn-config
+    endlesscity
+    stonegiant stonegiant-enhanced
+    alienvstriangles
+    anewdawn
     faceworks
-    faceworks-config
     apollo11
     apollo11-enhanced
 )

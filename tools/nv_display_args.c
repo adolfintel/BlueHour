@@ -1658,7 +1658,7 @@ static bool set_candidate(char **text, size_t *len,
    return changed;
 }
 
-static bool write_file(const char *path, const char *text, size_t len)
+static bool write_file(const char *path, const char *text, size_t len, bool no_backup)
 {
    char backup[512];
    FILE *f;
@@ -1669,15 +1669,17 @@ static bool write_file(const char *path, const char *text, size_t len)
    }
 
    SetFileAttributesA(path, FILE_ATTRIBUTE_NORMAL);
-   snprintf(backup, sizeof(backup), "%s.nvargsorig", path);
-   if (GetFileAttributesA(backup) == INVALID_FILE_ATTRIBUTES) {
-      /* A UE4 config created by this tool can legitimately have no previous
-       * file: there is nothing to back up. */
-      if (GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES &&
-          !CopyFileA(path, backup, TRUE)) {
-         fprintf(stderr, "cannot create backup %s: %lu\n", backup,
-                 (unsigned long) GetLastError());
-         return false;
+   if (!no_backup) {
+      snprintf(backup, sizeof(backup), "%s.nvargsorig", path);
+      if (GetFileAttributesA(backup) == INVALID_FILE_ATTRIBUTES) {
+         /* A UE4 config created by this tool can legitimately have no previous
+          * file: there is nothing to back up. */
+         if (GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES &&
+             !CopyFileA(path, backup, TRUE)) {
+            fprintf(stderr, "cannot create backup %s: %lu\n", backup,
+                    (unsigned long) GetLastError());
+            return false;
+         }
       }
    }
 
@@ -2028,7 +2030,8 @@ static bool skinny_read_token(const char *text, size_t len, size_t *pos,
    if (*pos >= len)
       return false;
 
-   if (text[*pos] == '=' || text[*pos] == '[' || text[*pos] == ']') {
+   if (text[*pos] == '=' || text[*pos] == '[' || text[*pos] == ']' ||
+       text[*pos] == ',' || text[*pos] == '{' || text[*pos] == '}') {
       value[0] = text[*pos];
       value[1] = 0;
       *tok_len = 1;
@@ -2037,9 +2040,32 @@ static bool skinny_read_token(const char *text, size_t len, size_t *pos,
       return true;
    }
 
+   if (text[*pos] == '"') {
+      start = *pos;
+      (*pos)++;
+      while (*pos < len && text[*pos] != '"')
+         (*pos)++;
+      if (*pos < len)
+         (*pos)++;
+
+      n = *pos - start;
+      if (n == 0)
+         return false;
+
+      if (n >= 64)
+         n = 63;
+
+      memcpy(value, text + start, n);
+      value[n] = 0;
+      *tok_len = n;
+      *offset = start;
+      return true;
+   }
+
    start = *pos;
    while (*pos < len && !isspace((unsigned char) text[*pos]) &&
           text[*pos] != '=' && text[*pos] != '[' && text[*pos] != ']' &&
+          text[*pos] != ',' && text[*pos] != '{' && text[*pos] != '}' &&
           !(text[*pos] == '/' && *pos + 1 < len && text[*pos + 1] == '/'))
       (*pos)++;
 
@@ -2091,8 +2117,15 @@ static bool skinny_find_resolution(const char *text, size_t len,
       width_len = next_len;
 
       if (!skinny_read_token(text, len, &pos, next, &next_len, &next_offset) ||
-          !parse_int(next, NULL))
-         continue;
+          strcmp(next, "]") != 0) {
+         if (strcmp(next, ",") == 0) {
+            if (!skinny_read_token(text, len, &pos, next, &next_len, &next_offset) ||
+                !parse_int(next, NULL))
+               continue;
+         } else if (!parse_int(next, NULL)) {
+            continue;
+         }
+      }
 
       height_offset = next_offset;
       height_len = next_len;
@@ -2137,6 +2170,31 @@ static bool skinny_find_bool(const char *text, size_t len, const char *key,
 
       value->offset = next_offset;
       value->len = next_len;
+      return true;
+   }
+
+   return false;
+}
+
+static bool skinny_find_line_start(const char *text, size_t len, const char *key,
+                                   size_t *line_start)
+{
+   size_t pos = 0;
+   char token[64];
+   size_t tok_len;
+   size_t offset;
+
+   if (text == NULL || key == NULL || line_start == NULL)
+      return false;
+
+   while (skinny_read_token(text, len, &pos, token, &tok_len, &offset)) {
+      if (strcmp(token, key) != 0)
+         continue;
+
+      while (offset > 0 && text[offset - 1] != '\n')
+         offset--;
+
+      *line_start = offset;
       return true;
    }
 
@@ -2188,6 +2246,7 @@ static bool set_skinnysettings(char **text, size_t *len,
    struct skinny_edit tmp;
    int n = 0;
    int i, j;
+   bool insert_fullscreen = false;
 
    if (text == NULL || len == NULL)
       return false;
@@ -2203,14 +2262,15 @@ static bool set_skinnysettings(char **text, size_t *len,
    }
 
    if (fullscreen != NULL) {
-      if (!skinny_find_bool(*text, *len, "fullscreen", &fs))
-         return false;
-
-      fs.value = fullscreen;
-      edits[n++] = fs;
+      if (skinny_find_bool(*text, *len, "fullscreen", &fs)) {
+         fs.value = fullscreen;
+         edits[n++] = fs;
+      } else {
+         insert_fullscreen = true;
+      }
    }
 
-   if (n == 0)
+   if (n == 0 && !insert_fullscreen)
       return false;
 
    (void) samples;
@@ -2230,6 +2290,22 @@ static bool set_skinnysettings(char **text, size_t *len,
          return false;
    }
 
+   if (insert_fullscreen) {
+      char ins[128];
+      int ins_len;
+      size_t insert_at = *len;
+
+      ins_len = snprintf(ins, sizeof(ins), "fullscreen = %s\n", fullscreen);
+      if (ins_len <= 0 || (size_t) ins_len >= sizeof(ins))
+         return false;
+
+      if (!skinny_find_line_start(*text, *len, "screen_resolution", &insert_at))
+         insert_at = *len;
+
+      if (!replace_at(text, len, insert_at, 0, ins))
+         return false;
+   }
+
    return true;
 }
 
@@ -2238,7 +2314,8 @@ static bool set_file(const char *path, enum fmt fmt,
                      const char *rw, const char *rh,
                      const char *samples, const char *fullscreen,
                      const char *scene_w, const char *scene_h, const char *scene_samples,
-                     const char *refl_w, const char *refl_h, const char *refl_samples)
+                     const char *refl_w, const char *refl_h, const char *refl_samples,
+                     bool no_backup)
 {
    size_t len = 0;
    char *text;
@@ -2293,7 +2370,7 @@ static bool set_file(const char *path, enum fmt fmt,
    }
 
    if (ok)
-      ok = write_file(path, text, len);
+      ok = write_file(path, text, len, no_backup);
 
    free(text);
    return ok;
@@ -2632,7 +2709,8 @@ static int set_cmd(const char *path, enum fmt forced,
                    const char *rw, const char *rh,
                    const char *samples, const char *fullscreen,
                    const char *scene_w, const char *scene_h, const char *scene_samples,
-                   const char *refl_w, const char *refl_h, const char *refl_samples)
+                   const char *refl_w, const char *refl_h, const char *refl_samples,
+                   bool no_backup)
 {
    enum fmt fmt = forced;
 
@@ -2648,7 +2726,8 @@ static int set_cmd(const char *path, enum fmt forced,
    }
 
    return set_file(path, fmt, width, height, rw, rh, samples, fullscreen,
-                   scene_w, scene_h, scene_samples, refl_w, refl_h, refl_samples) ? 0 : 1;
+                   scene_w, scene_h, scene_samples, refl_w, refl_h, refl_samples,
+                   no_backup) ? 0 : 1;
 }
 
 static bool primary_device_name(char *name, size_t name_len)
@@ -2866,7 +2945,7 @@ static void usage(void)
       "             [--render-height N] [--render-target-primary WxH]\n"
       "             [--samples N] [--scene-target WxH[@SAMPLES]]\n"
       "             [--reflection-target WxH[@SAMPLES]]\n"
-      "             [--fullscreen true|false]\n"
+      "             [--fullscreen true|false] [--no-backup]\n"
       "             [--format auto|common|displayargs|cascades|candidate|demoparams|cs|grace|toysetup|creaturesetup|skinnysettings]\n"
       "  modes [--list] [--test WxH[@FREQ]] [--set WxH[@FREQ]] [--restore]\n");
 }
@@ -2885,7 +2964,7 @@ int main(int argc, char **argv)
    char rlw_buf[32], rlh_buf[32], rls_buf[32];
    const char *samples = NULL, *fullscreen = NULL;
    const char *test_res = NULL, *set_res = NULL;
-   bool list = false, restore = false;
+   bool list = false, restore = false, no_backup = false;
    int i;
 
    if (cmd == NULL) {
@@ -2963,6 +3042,8 @@ int main(int argc, char **argv)
          samples = argv[++i];
       else if (_stricmp(a, "--fullscreen") == 0 && i + 1 < argc)
          fullscreen = argv[++i];
+      else if (_stricmp(a, "--no-backup") == 0)
+         no_backup = true;
       else if (_stricmp(a, "--format") == 0 && i + 1 < argc)
          fmt = parse_format_name(argv[++i]);
       else if (_stricmp(a, "--list") == 0)
@@ -3000,7 +3081,7 @@ int main(int argc, char **argv)
          return 2;
       }
       return set_cmd(path, fmt, width, height, rw, rh, samples, fullscreen,
-                     scw, sch, scs, rlw, rlh, rls);
+                     scw, sch, scs, rlw, rlh, rls, no_backup);
    }
 
    if (_stricmp(cmd, "modes") == 0)

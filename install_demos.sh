@@ -3366,6 +3366,11 @@ install_stonegiant_runtime() {
     # the exe directory where the DLLs live.
     printf '%s\n' "$NV_STONE_GIANT_DXVKCONF" > "$root/dxvk.conf" || return 1
     rm -f "$bin/dxvk.conf"
+
+    # The vanilla Stone Giant path is now the native launcher, so there is no
+    # direct payload profile that restores a previous enhanced-settings backup.
+    # Remove a stale `.nvargsorig` created by older toolchain versions.
+    rm -f "$root/bundle/settings.ini.nvargsorig"
     return 0
 }
 

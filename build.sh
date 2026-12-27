@@ -372,7 +372,7 @@ while [ $# -gt 0 ]; do
         --clean-wine|--pulisci-wine)   CLEAN_WINE=1 ;;
         --fresh)          FRESH=1 ;;
         --src)            [ $# -ge 2 ] || die "--src needs a directory"; SRC=$2; MESA_SRC=$SRC/mesa; WINE_SRC=$SRC/wine; DXVK_SRC=$SRC/dxvk-src; D7VK_SRC=$SRC/d7vk-src; DXVK_NVAPI_SRC=$SRC/dxvk-nvapi-src; shift ;;
-        --out)            [ $# -ge 2 ] || die "--out needs a directory"; OUT=$2; MESA_BUILD=$OUT/work-mesa; WINE_BUILD=$OUT/work-wine; DXVK_BUILD=$OUT/work-dxvk; D7VK_BUILD=$OUT/work-d7vk; DXVK_NVAPI_BUILD_X32=$OUT/work-dxvk-nvapi-x32; DXVK_NVAPI_BUILD_X64=$OUT/work-dxvk-nvapi-x64; MESA_PREFIX=$OUT/mesa; WINE_PREFIX=$OUT/wine; DXVK_PREFIX=$OUT/dxvk; D7VK_PREFIX=$OUT/d7vk; DXVK_NVAPI_PREFIX=$OUT/dxvk-nvapi; OUT_EXPLICIT=1; shift ;;
+        --out)            [ $# -ge 2 ] || die "--out needs a directory"; OUT=$2; MESA_BUILD=$OUT/work-mesa; WINE_BUILD=$OUT/work-wine; DXVK_BUILD=$OUT/work-dxvk; DXVK_BUILD_X64=$OUT/work-dxvk-x64; D7VK_BUILD=$OUT/work-d7vk; DXVK_NVAPI_BUILD_X32=$OUT/work-dxvk-nvapi-x32; DXVK_NVAPI_BUILD_X64=$OUT/work-dxvk-nvapi-x64; MESA_PREFIX=$OUT/mesa; WINE_PREFIX=$OUT/wine; DXVK_PREFIX=$OUT/dxvk; DXVK_PREFIX_X64=$OUT/dxvk/x64; D7VK_PREFIX=$OUT/d7vk; DXVK_NVAPI_PREFIX=$OUT/dxvk-nvapi; DXVK_NVAPI_PREFIX_X32=$OUT/dxvk-nvapi/x32; DXVK_NVAPI_PREFIX_X64=$OUT/dxvk-nvapi/x64; OUT_EXPLICIT=1; shift ;;
         -h|--help)        sed -n '2,/^set -eu$/p' "$0" | sed '$d'; exit 0 ;;
         *) echo "unknown option: $1" >&2; exit 2 ;;
     esac
