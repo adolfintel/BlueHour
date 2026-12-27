@@ -11,7 +11,7 @@
      get <file>
      set <file> [--width N] [--height N] [--render-width N] [--render-height N]
                  [--samples N] [--fullscreen true|false]
-                 [--format auto|common|displayargs|cascades|candidate|grace|toysetup|creaturesetup]
+                 [--format auto|common|displayargs|cascades|candidate|grace|toysetup|creaturesetup|ue4]
      modes [--list] [--test WxH[@FREQ]] [--set WxH[@FREQ]] [--restore]
 */
 
@@ -37,7 +37,8 @@ enum fmt {
    FMT_GRACE,
    FMT_TOYSETUP,
    FMT_CREATURESETUP,
-   FMT_SKINNYSETTINGS
+   FMT_SKINNYSETTINGS,
+   FMT_UE4
 };
 
 struct skinny_edit {
@@ -55,6 +56,14 @@ static bool get_skinnysettings(const char *path);
 static bool set_skinnysettings(char **text, size_t *len,
                                const char *width, const char *height,
                                const char *samples, const char *fullscreen);
+
+static bool get_ue4_game_user_settings(const char *path);
+static bool set_ue4_game_user_settings(char **text, size_t *len,
+                                        const char *width, const char *height,
+                                        const char *samples, const char *fullscreen);
+static bool ue4_key_exists(const char *text, size_t len, const char *key);
+static bool ue4_set_default_key(char **text, size_t *len, const char *key,
+                                const char *value);
 
 static bool parse_bool(const char *s, bool *out);
 static bool parse_int(const char *s, int *out);
@@ -244,6 +253,9 @@ static enum fmt detect_format(const char *text)
        strstr(text, "render_config") != NULL)
       return FMT_SKINNYSETTINGS;
 
+   if (strstr(text, "[/Script/Engine.GameUserSettings]") != NULL)
+      return FMT_UE4;
+
    if (strstr(text, "display resolution") != NULL)
       return FMT_DISPLAYARGS;
 
@@ -398,6 +410,7 @@ static const char *fmt_name(enum fmt f)
    case FMT_TOYSETUP: return "toysetup";
    case FMT_CREATURESETUP: return "creaturesetup";
    case FMT_SKINNYSETTINGS: return "skinnysettings";
+   case FMT_UE4: return "ue4";
    case FMT_COMMON: return "common";
    default: return "unknown";
    }
@@ -935,6 +948,8 @@ static int get_cmd(const char *path, enum fmt forced)
       return get_creaturesetup(path) ? 0 : 1;
    case FMT_SKINNYSETTINGS:
       return get_skinnysettings(path) ? 0 : 1;
+   case FMT_UE4:
+      return get_ue4_game_user_settings(path) ? 0 : 1;
    case FMT_CANDIDATE:
       return parse_candidate(path) ? 0 : 1;
    case FMT_COMMON:
@@ -1656,7 +1671,10 @@ static bool write_file(const char *path, const char *text, size_t len)
    SetFileAttributesA(path, FILE_ATTRIBUTE_NORMAL);
    snprintf(backup, sizeof(backup), "%s.nvargsorig", path);
    if (GetFileAttributesA(backup) == INVALID_FILE_ATTRIBUTES) {
-      if (!CopyFileA(path, backup, TRUE)) {
+      /* A UE4 config created by this tool can legitimately have no previous
+       * file: there is nothing to back up. */
+      if (GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES &&
+          !CopyFileA(path, backup, TRUE)) {
          fprintf(stderr, "cannot create backup %s: %lu\n", backup,
                  (unsigned long) GetLastError());
          return false;
@@ -2223,11 +2241,19 @@ static bool set_file(const char *path, enum fmt fmt,
                      const char *refl_w, const char *refl_h, const char *refl_samples)
 {
    size_t len = 0;
-   char *text = read_file(path, &len);
+   char *text;
    bool ok;
 
-   if (text == NULL)
-      return false;
+   text = read_file(path, &len);
+   if (text == NULL) {
+      if (fmt != FMT_UE4)
+         return false;
+
+      len = 0;
+      text = calloc(1, 1);
+      if (text == NULL)
+         return false;
+   }
 
    switch (fmt) {
    case FMT_DISPLAYARGS:
@@ -2255,6 +2281,9 @@ static bool set_file(const char *path, enum fmt fmt,
       break;
    case FMT_SKINNYSETTINGS:
       ok = set_skinnysettings(&text, &len, width, height, samples, fullscreen);
+      break;
+   case FMT_UE4:
+      ok = set_ue4_game_user_settings(&text, &len, width, height, samples, fullscreen);
       break;
    case FMT_CASCADES:
    case FMT_COMMON:
@@ -2314,7 +2343,288 @@ static enum fmt parse_format_name(const char *s)
       return FMT_CREATURESETUP;
    if (_stricmp(s, "skinnysettings") == 0)
       return FMT_SKINNYSETTINGS;
+   if (_stricmp(s, "ue4") == 0 || _stricmp(s, "gameusersettings") == 0)
+      return FMT_UE4;
    return FMT_UNKNOWN;
+}
+
+static bool ue4_line_key(const char *line, size_t llen, const char *key)
+{
+   size_t start = 0;
+   size_t klen = strlen(key);
+
+   while (start < llen && isspace((unsigned char) line[start]))
+      start++;
+
+   if (start + klen >= llen)
+      return false;
+   if (_strnicmp(line + start, key, klen) != 0)
+      return false;
+   if (line[start + klen] != '=')
+      return false;
+
+   return true;
+}
+
+static bool ue4_get_value(const char *text, size_t len, const char *key,
+                          char *out, size_t out_len)
+{
+   size_t offset = 0;
+   size_t klen = strlen(key);
+
+   while (offset < len) {
+      const char *nl = memchr(text + offset, '\n', len - offset);
+      size_t llen = nl == NULL ? len - offset : (size_t) (nl - (text + offset));
+
+      if (ue4_line_key(text + offset, llen, key)) {
+         size_t start = 0;
+         size_t end = llen;
+
+         while (start < end && isspace((unsigned char) text[offset + start]))
+            start++;
+         while (start + klen < end && text[offset + start + klen] != '=')
+            start++;
+         start += klen + 1;
+
+         while (end > start && isspace((unsigned char) text[offset + end - 1]))
+            end--;
+
+         {
+            size_t vlen = end > start ? end - start : 0;
+            if (vlen >= out_len)
+               vlen = out_len - 1;
+            memcpy(out, text + offset + start, vlen);
+            out[vlen] = 0;
+         }
+         return true;
+      }
+
+      if (nl == NULL)
+         break;
+      offset += llen + 1;
+   }
+
+   return false;
+}
+
+static bool get_ue4_game_user_settings(const char *path)
+{
+   char *text;
+   size_t len = 0;
+   char val[64];
+
+   text = read_file(path, &len);
+   if (text == NULL)
+      return false;
+
+   if (ue4_get_value(text, len, "ResolutionSizeX", val, sizeof(val)))
+      print_pair("width", val);
+   if (ue4_get_value(text, len, "ResolutionSizeY", val, sizeof(val)))
+      print_pair("height", val);
+   if (ue4_get_value(text, len, "LastUserConfirmedResolutionSizeX", val, sizeof(val)))
+      print_pair("confirmed_width", val);
+   if (ue4_get_value(text, len, "LastUserConfirmedResolutionSizeY", val, sizeof(val)))
+      print_pair("confirmed_height", val);
+   if (ue4_get_value(text, len, "FullscreenMode", val, sizeof(val)))
+      print_pair("fullscreen_mode", val);
+
+   free(text);
+   return true;
+}
+
+static bool ue4_key_exists(const char *text, size_t len, const char *key)
+{
+   size_t offset = 0;
+
+   while (offset < len) {
+      const char *nl = memchr(text + offset, '\n', len - offset);
+      size_t llen = nl == NULL ? len - offset : (size_t) (nl - (text + offset));
+
+      if (ue4_line_key(text + offset, llen, key))
+         return true;
+
+      if (nl == NULL)
+         break;
+      offset += llen + 1;
+   }
+
+   return false;
+}
+
+static bool ue4_set_key(char **text, size_t *len, const char *key, const char *value)
+{
+   bool found = false;
+   size_t offset = 0;
+
+   if (strstr(*text, "[/Script/Engine.GameUserSettings]") == NULL) {
+      if (!replace_at(text, len, 0, 0, "[/Script/Engine.GameUserSettings]\r\n"))
+         return false;
+   }
+
+   while (offset < *len) {
+      char *nl = memchr(*text + offset, '\n', *len - offset);
+      size_t llen = nl == NULL ? *len - offset : (size_t) (nl - (*text + offset));
+
+      if (ue4_line_key(*text + offset, llen, key)) {
+         bool crlf = nl != NULL && llen > 0 && (*text + offset)[llen - 1] == '\r';
+
+         if (!found) {
+            size_t new_len = strlen(key) + 1 + strlen(value) + (crlf ? 1 : 0);
+            char *replacement = malloc(new_len + 1);
+
+            if (replacement == NULL)
+               return false;
+
+            memcpy(replacement, key, strlen(key));
+            replacement[strlen(key)] = '=';
+            memcpy(replacement + strlen(key) + 1, value, strlen(value));
+            if (crlf)
+               replacement[new_len - 1] = '\r';
+            replacement[new_len] = 0;
+
+            if (!replace_at(text, len, offset, llen, replacement)) {
+               free(replacement);
+               return false;
+            }
+            free(replacement);
+            found = true;
+            offset += new_len + (nl == NULL ? 0 : 1);
+            continue;
+         }
+
+         /* A duplicate key is not expected in UE4 ini; remove later ones. */
+         if (!replace_at(text, len, offset, llen + (nl == NULL ? 0 : 1), ""))
+            return false;
+         continue;
+      }
+
+      offset += llen + (nl == NULL ? 0 : 1);
+   }
+
+   if (!found) {
+      size_t sep_len = 0;
+      size_t tail_len = 0;
+      const char *sep = NULL;
+      const char *tail = NULL;
+      char *replacement;
+      size_t new_len;
+      bool crlf = false;
+
+      if (*len >= 2 && (*text)[*len - 2] == '\r' && (*text)[*len - 1] == '\n')
+         crlf = true;
+      else if (*len > 0 && (*text)[*len - 1] == '\n')
+         crlf = false;
+      else if (*len >= 1 && (*text)[*len - 1] == '\r')
+         crlf = true;
+      else
+         crlf = true;
+
+      tail = crlf ? "\r\n" : "\n";
+      tail_len = strlen(tail);
+
+      if (*len == 0 || (*len > 0 && (*text)[*len - 1] == '\n'))
+         sep = "";
+      else if (*len > 0 && (*text)[*len - 1] == '\r')
+         sep = crlf ? "\n" : "\r\n";
+      else
+         sep = crlf ? "\r\n" : "\n";
+
+      sep_len = strlen(sep);
+      new_len = sep_len + strlen(key) + 1 + strlen(value) + tail_len;
+      replacement = malloc(new_len + 1);
+      if (replacement == NULL)
+         return false;
+
+      memcpy(replacement, sep, sep_len);
+      memcpy(replacement + sep_len, key, strlen(key));
+      replacement[sep_len + strlen(key)] = '=';
+      memcpy(replacement + sep_len + strlen(key) + 1, value, strlen(value));
+      memcpy(replacement + sep_len + strlen(key) + 1 + strlen(value), tail, tail_len);
+      replacement[new_len] = 0;
+
+      if (!replace_at(text, len, *len, 0, replacement)) {
+         free(replacement);
+         return false;
+      }
+      free(replacement);
+   }
+
+   return true;
+}
+
+static bool ue4_set_default_key(char **text, size_t *len, const char *key,
+                                const char *value)
+{
+   if (ue4_key_exists(*text, *len, key))
+      return true;
+
+   return ue4_set_key(text, len, key, value);
+}
+
+static bool set_ue4_game_user_settings(char **text, size_t *len,
+                                       const char *width, const char *height,
+                                       const char *samples, const char *fullscreen)
+{
+   const char *fs_value = NULL;
+
+   if (width != NULL && *width != 0) {
+      if (!ue4_set_key(text, len, "ResolutionSizeX", width))
+         return false;
+   }
+
+   if (height != NULL && *height != 0) {
+      if (!ue4_set_key(text, len, "ResolutionSizeY", height))
+         return false;
+   }
+
+   if (width != NULL && *width != 0) {
+      if (!ue4_set_key(text, len, "LastUserConfirmedResolutionSizeX", width))
+         return false;
+   }
+
+   if (height != NULL && *height != 0) {
+      if (!ue4_set_key(text, len, "LastUserConfirmedResolutionSizeY", height))
+         return false;
+   }
+
+   if (fullscreen != NULL && *fullscreen != 0) {
+      bool fs;
+
+      if (!parse_bool(fullscreen, &fs))
+         return false;
+
+      /* UE4 FullscreenMode values: 0=fullscreen, 1=windowed, 2=fullscreen-windowed. */
+      fs_value = fs ? "0" : "1";
+
+      if (!ue4_set_key(text, len, "FullscreenMode", fs_value))
+         return false;
+      if (!ue4_set_key(text, len, "LastConfirmedFullscreenMode", fs_value))
+         return false;
+
+      if (width != NULL && height != NULL && *width != 0 && *height != 0) {
+         if (!ue4_set_key(text, len, "bUseDesktopResolutionForFullscreen", "False"))
+            return false;
+      }
+   }
+
+   /* Keep the file complete enough for UE4's own loader on first creation.
+    * Existing user choices are not overwritten. Version=5 is what UE4 uses to
+    * know that this config has already been migrated. */
+   if (!ue4_set_default_key(text, len, "bUseVSync", "False"))
+      return false;
+   if (!ue4_set_default_key(text, len, "WindowPosX", "-1"))
+      return false;
+   if (!ue4_set_default_key(text, len, "WindowPosY", "-1"))
+      return false;
+   if (!ue4_set_default_key(text, len, "Version", "5"))
+      return false;
+
+   /* UE4 GameUserSettings has no sample-count key: `--samples` is accepted for
+    * command-line symmetry but intentionally does not synthesize a quality
+    * setting here. */
+   (void) samples;
+
+   return true;
 }
 
 static int set_cmd(const char *path, enum fmt forced,

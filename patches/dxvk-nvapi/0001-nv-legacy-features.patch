@@ -1,0 +1,175 @@
+# DXVK-NVAPI features per il percorso GameWorks Maxwell di Apollo 11.
+# Accetta gli hint SLI di NvAPI_D3D_SetResourceHint() e crea gli stati
+# rasterizer NVAPI usando la via conservative D3D11.3 equivalente quando il
+# desc lo richiede. NvAPI_D3D11_CreateGeometryShaderEx_2() resta non
+# implementata perche' porta semantica proprietaria NVIDIA (viewport mask e
+# coordinate swizzle) che DXVK non puo' replicare senza alterare gli shader.
+
+diff --git a/src/nvapi_d3d.cpp b/src/nvapi_d3d.cpp
+index e718673..65fed39 100644
+--- a/src/nvapi_d3d.cpp
++++ b/src/nvapi_d3d.cpp
+@@ -34,12 +34,25 @@ NVAPI_FUNCTION NvAPI_D3D_GetObjectHandleForResource(IUnknown* pDevice, IUnknown*
+ 
+ NVAPI_FUNCTION NvAPI_D3D_SetResourceHint(IUnknown* pDev, NVDX_ObjectHandle obj, NVAPI_D3D_SETRESOURCEHINT_CATEGORY dwHintCategory, NvU32 dwHintName, NvU32* pdwHintValue) {
+     static constexpr auto n = FUNC;
+-    thread_local bool alreadyLogged = false;
++    thread_local bool alreadyLoggedOk = false;
++    thread_local bool alreadyLoggedNoImplementation = false;
+ 
+     if (log::tracing())
+         log::trace(n, log::fmt::ptr(pDev), log::fmt::hnd(obj), dwHintCategory, dwHintName, log::fmt::ptr(pdwHintValue));
+ 
+-    return NoImplementation(n, alreadyLogged);
++    if (!pDev)
++        return InvalidArgument(n);
++
++    // These hints only affect NVIDIA multi-GPU synchronization. DXVK has one logical
++    // GPU, so accepting and returning a stable hint value without side effects keeps
++    // Maxwell-era GameWorks code on its normal path.
++    if (dwHintCategory != NVAPI_D3D_SRH_CATEGORY_SLI)
++        return NoImplementation(n, alreadyLoggedNoImplementation);
++
++    if (pdwHintValue)
++        *pdwHintValue = 0;
++
++    return Ok(n, alreadyLoggedOk);
+ }
+ 
+ NVAPI_FUNCTION NvAPI_D3D_BeginResourceRendering(IUnknown* pDeviceOrContext, NVDX_ObjectHandle obj, NvU32 Flags) {
+diff --git a/src/nvapi_d3d11.cpp b/src/nvapi_d3d11.cpp
+index 8b437d4..b6709ff 100644
+--- a/src/nvapi_d3d11.cpp
++++ b/src/nvapi_d3d11.cpp
+@@ -5,6 +5,8 @@
+ #include "util/util_op_code.h"
+ #include "util/util_string.h"
+ 
++#include <d3d11_3.h>
++
+ using namespace dxvk;
+ 
+ NVAPI_FUNCTION NvAPI_D3D11_CreateDevice(IDXGIAdapter* pAdapter, D3D_DRIVER_TYPE DriverType, HMODULE Software, UINT Flags, CONST D3D_FEATURE_LEVEL* pFeatureLevels, UINT FeatureLevels, UINT SDKVersion, ID3D11Device** ppDevice, D3D_FEATURE_LEVEL* pFeatureLevel, ID3D11DeviceContext** ppImmediateContext, NVAPI_DEVICE_FEATURE_LEVEL* pSupportedLevel) {
+@@ -546,3 +548,110 @@ NVAPI_FUNCTION NvAPI_D3D11_GetCudaTextureObject(ID3D11Device* pDevice, NvU32 srv
+             return Error(n, alreadyLoggedError);
+     }
+ }
++
++NVAPI_FUNCTION NvAPI_D3D11_CreateRasterizerState(ID3D11Device* pDevice,
++                                                  const NvAPI_D3D11_RASTERIZER_DESC_EX* pRasterizerDesc,
++                                                  ID3D11RasterizerState** ppRasterizerState) {
++    static constexpr auto n = FUNC;
++    thread_local bool alreadyLoggedError = false;
++    thread_local bool alreadyLoggedOk = false;
++
++    if (log::tracing())
++        log::trace(n, log::fmt::ptr(pDevice), log::fmt::ptr(pRasterizerDesc), log::fmt::ptr(ppRasterizerState));
++
++    if (!pDevice || !pRasterizerDesc || !ppRasterizerState)
++        return InvalidArgument(n);
++
++    if (pRasterizerDesc) {
++        log::info(str::format(
++            n, " desc fill=", int(pRasterizerDesc->FillMode),
++            " cull=", int(pRasterizerDesc->CullMode),
++            " ccw=", pRasterizerDesc->FrontCounterClockwise ? 1 : 0,
++            " depthBias=", pRasterizerDesc->DepthBias,
++            " depthClip=", pRasterizerDesc->DepthClipEnable ? 1 : 0,
++            " scissor=", pRasterizerDesc->ScissorEnable ? 1 : 0,
++            " multisample=", pRasterizerDesc->MultisampleEnable ? 1 : 0,
++            " forcedSample=", pRasterizerDesc->ForcedSampleCount,
++            " programmableSample=", pRasterizerDesc->ProgrammableSamplePositionsEnable ? 1 : 0,
++            " interleaved=", pRasterizerDesc->InterleavedSamplingEnable ? 1 : 0,
++            " sampleCount=", int(pRasterizerDesc->SampleCount),
++            " conservative=", pRasterizerDesc->ConservativeRasterEnable ? 1 : 0,
++            " quadFill=", int(pRasterizerDesc->QuadFillMode),
++            " postZCoverage=", pRasterizerDesc->PostZCoverageEnable ? 1 : 0,
++            " coverageToColor=", pRasterizerDesc->CoverageToColorEnable ? 1 : 0,
++            " coverageRT=", int(pRasterizerDesc->CoverageToColorRTIndex),
++            " targetIndepDepth=", pRasterizerDesc->TargetIndepentRasterWithDepth ? 1 : 0));
++    }
++
++    D3D11_RASTERIZER_DESC2 desc2{};
++    desc2.FillMode = pRasterizerDesc->FillMode;
++    desc2.CullMode = pRasterizerDesc->CullMode;
++    desc2.FrontCounterClockwise = pRasterizerDesc->FrontCounterClockwise;
++    desc2.DepthBias = pRasterizerDesc->DepthBias;
++    desc2.DepthBiasClamp = pRasterizerDesc->DepthBiasClamp;
++    desc2.SlopeScaledDepthBias = pRasterizerDesc->SlopeScaledDepthBias;
++    desc2.DepthClipEnable = pRasterizerDesc->DepthClipEnable;
++    desc2.ScissorEnable = pRasterizerDesc->ScissorEnable;
++    desc2.MultisampleEnable = pRasterizerDesc->MultisampleEnable;
++    desc2.AntialiasedLineEnable = pRasterizerDesc->AntialiasedLineEnable;
++    desc2.ForcedSampleCount = pRasterizerDesc->ForcedSampleCount;
++    desc2.ConservativeRaster = pRasterizerDesc->ConservativeRasterEnable
++        ? D3D11_CONSERVATIVE_RASTERIZATION_MODE_ON
++        : D3D11_CONSERVATIVE_RASTERIZATION_MODE_OFF;
++
++    if (pRasterizerDesc->ProgrammableSamplePositionsEnable ||
++        pRasterizerDesc->InterleavedSamplingEnable ||
++        pRasterizerDesc->PostZCoverageEnable ||
++        pRasterizerDesc->CoverageToColorEnable ||
++        pRasterizerDesc->TargetIndepentRasterWithDepth) {
++        log::info(str::format(n, ": unsupported NV rasterizer subfeature, using D3D11.3 conservative rasterizer only"));
++    }
++
++    Com<ID3D11Device3> device3;
++    if (SUCCEEDED(pDevice->QueryInterface(IID_PPV_ARGS(&device3)))) {
++        ID3D11RasterizerState2* state2 = nullptr;
++        auto hr = device3->CreateRasterizerState2(&desc2, &state2);
++        if (SUCCEEDED(hr) && state2) {
++            *ppRasterizerState = static_cast<ID3D11RasterizerState*>(state2);
++            return Ok(n, alreadyLoggedOk);
++        }
++    }
++
++    D3D11_RASTERIZER_DESC1 desc1{};
++    desc1.FillMode = pRasterizerDesc->FillMode;
++    desc1.CullMode = pRasterizerDesc->CullMode;
++    desc1.FrontCounterClockwise = pRasterizerDesc->FrontCounterClockwise;
++    desc1.DepthBias = pRasterizerDesc->DepthBias;
++    desc1.DepthBiasClamp = pRasterizerDesc->DepthBiasClamp;
++    desc1.SlopeScaledDepthBias = pRasterizerDesc->SlopeScaledDepthBias;
++    desc1.DepthClipEnable = pRasterizerDesc->DepthClipEnable;
++    desc1.ScissorEnable = pRasterizerDesc->ScissorEnable;
++    desc1.MultisampleEnable = pRasterizerDesc->MultisampleEnable;
++    desc1.AntialiasedLineEnable = pRasterizerDesc->AntialiasedLineEnable;
++    desc1.ForcedSampleCount = pRasterizerDesc->ForcedSampleCount;
++
++    Com<ID3D11Device1> device1;
++    if (SUCCEEDED(pDevice->QueryInterface(IID_PPV_ARGS(&device1)))) {
++        ID3D11RasterizerState1* state1 = nullptr;
++        auto hr = device1->CreateRasterizerState1(&desc1, &state1);
++        if (SUCCEEDED(hr) && state1) {
++            *ppRasterizerState = static_cast<ID3D11RasterizerState*>(state1);
++            return Ok(n, alreadyLoggedOk);
++        }
++    }
++
++    D3D11_RASTERIZER_DESC desc{};
++    desc.FillMode = pRasterizerDesc->FillMode;
++    desc.CullMode = pRasterizerDesc->CullMode;
++    desc.FrontCounterClockwise = pRasterizerDesc->FrontCounterClockwise;
++    desc.DepthBias = pRasterizerDesc->DepthBias;
++    desc.DepthBiasClamp = pRasterizerDesc->DepthBiasClamp;
++    desc.SlopeScaledDepthBias = pRasterizerDesc->SlopeScaledDepthBias;
++    desc.DepthClipEnable = pRasterizerDesc->DepthClipEnable;
++    desc.ScissorEnable = pRasterizerDesc->ScissorEnable;
++    desc.MultisampleEnable = pRasterizerDesc->MultisampleEnable;
++    desc.AntialiasedLineEnable = pRasterizerDesc->AntialiasedLineEnable;
++
++    auto hr = pDevice->CreateRasterizerState(&desc, ppRasterizerState);
++    return SUCCEEDED(hr) ? Ok(n, alreadyLoggedOk) : Error(n, alreadyLoggedError);
++}
+diff --git a/src/nvapi_interface.cpp b/src/nvapi_interface.cpp
+index bd51dfe..1fded8f 100644
+--- a/src/nvapi_interface.cpp
++++ b/src/nvapi_interface.cpp
+@@ -80,6 +80,7 @@ NVAPI_QUERY_INTERFACE nvapi_QueryInterface(NvU32 id) {
+     INSERT_AND_RETURN_WHEN_EQUALS(NvAPI_D3D11_SetDepthBoundsTest)
+     INSERT_AND_RETURN_WHEN_EQUALS(NvAPI_D3D11_BeginUAVOverlap)
+     INSERT_AND_RETURN_WHEN_EQUALS(NvAPI_D3D11_EndUAVOverlap)
++    INSERT_AND_RETURN_WHEN_EQUALS(NvAPI_D3D11_CreateRasterizerState)
+     INSERT_AND_RETURN_WHEN_EQUALS(NvAPI_D3D11_MultiDrawInstancedIndirect)
+     INSERT_AND_RETURN_WHEN_EQUALS(NvAPI_D3D11_MultiDrawIndexedInstancedIndirect)
+     INSERT_AND_RETURN_WHEN_EQUALS(NvAPI_D3D11_IsNvShaderExtnOpCodeSupported)

@@ -248,6 +248,8 @@ Fullscreen hack
 | `WINE_NV_FSHACK_CURSOR_POS=1\|0` | off | map `X11DRV_GetCursorPos` through the same FSHack fit rectangle used for pointer events. The fake mode center and the real X root center are different: an application that calls `SetCursorPos` to center the cursor and then reads `GetCursorPos` can otherwise compare the fake center with an unmapped real position and move the camera at twice the scale. Used by Endless City together with `WINE_DINPUT_CENTER_MOUSE=1` |
 | `WINE_DINPUT_RAW_MOUSE=1\|0` | off | let a DirectInput 7 mouse use Wine's raw-input path (normally enabled for DirectInput 8). Used by Cave so the camera receives hardware deltas instead of coordinates derived from the scaled visible pointer |
 | `WINE_DINPUT_CENTER_MOUSE=1\|0` | off | re-center the DirectInput pointer after raw or low-level deltas while FSHack remains un-grabbed. The X11 driver maps the fake-desktop center through the FSHack fit rectangle. Used by Cave |
+| `WINE_NV_DISPLAY_ADAPTER_NAME=<utf-8 string>` | unset | replace the `DeviceString` returned by `EnumDisplayDevicesW` for display adapters. It does not alter host X11 display state or mode lists. Used by Apollo 11, which identifies the Maxwell GPU through the GDI display label; the value should match `dxgi.customDeviceDesc` |
+| `WINE_NV_APPDIR_SYSTEM_SEARCH=<name.dll[,name.dll...]>` | unset | allow an absolute load of `C:\windows\system32\<name>` or `C:\windows\syswow64\<name>` to be satisfied by the same-named file from the application directory. Only names in the list are eligible; it is not a global system32 fallback. Used by Apollo 11 for `nvapi.dll` |
 | `WINE_NV_FSHACK_NOGRAB=1` | off in code, **on in run.sh** | refuse pointer grab/clip (raw-delta warping corrupts input) |
 | `WINE_NV_FSHACK_NORAW=1` | off | suppress raw pointer events (measured worse) |
 | `WINE_USE_EGL=0` | forced by `run.sh` | Wine's EGL backend does not advertise the extensions above; GLX is required |
@@ -312,6 +314,31 @@ Timing
 | `WINE_QPC_QUANT=<ns>` | off | quantise the QPC to a period, like 2005 hardware |
 | `WINE_QPC_REPORT=<n>` | off | print QPC read statistics (`WINE_QPC_*` live in `ntdll/unix/sync.c`) |
 | `MESA_MAXFPS=<fps>` | off (run.sh sets 60 for Blobby, Truck and Smoke) | caps the legacy X11/GLX `wglSwapBuffers` path in `winex11.drv/opengl.c`; offscreen pbuffers are not throttled, and unset/zero leaves the frame interval unchanged |
+
+### Apollo 11: display adapter label and NVAPI system path
+
+Apollo 11 is a Maxwell-era UE4 GameWorks demo. It identifies the GPU through
+`EnumDisplayDevicesW`, not only through DXGI, and it later calls
+`NvAPI_Initialize()` through an absolute load of
+`C:\windows\system32\nvapi.dll`.
+
+The patch adds two narrow compatibility paths:
+
+```text
+WINE_NV_DISPLAY_ADAPTER_NAME
+WINE_NV_APPDIR_SYSTEM_SEARCH=nvapi.dll
+```
+
+The first only replaces the Windows `DeviceString` label so Wine can report the
+same GPU name as the patched DXVK adapter (`NVIDIA GeForce GTX 980` for Apollo
+11). It does not change host display modes, EDID handling or the X11 screen.
+
+The second lets an explicit absolute `system32/syswow64` request resolve to the
+copy beside the demo executable. This is required because the runtime rule keeps
+DXVK, DXVK-NVAPI and D7VK DLLs inside the demo directory, but Windows NVAPI
+historically lives in the system directory. The feature accepts only basenames
+listed by the variable and only the exact `system32/syswow64` prefixes; it is
+not a generic system-directory fallback.
 
 ### DirectDraw legacy z-buffer attachments
 

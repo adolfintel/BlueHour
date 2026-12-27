@@ -30,7 +30,7 @@ Those exact commit hashes are the ones used to generate the current patch.
 
 ```text
 0001-nv-legacy-features.patch      what the D3D10/D3D9 demos need; compiles and
-                                   renders on its own (22 paths, ~52 kB)
+                                   renders on its own (24 paths, ~55 kB)
 0002-nv-legacy-diagnostics.patch   the stream-output tracer, buffer/CB/SRV dumps,
                                    shader-creation logging, presenter frame
                                    capture, presentation timing logs and the old
@@ -356,6 +356,31 @@ fs.c1dd4926250e1f3b8fa2cc60b6e0d7d7
 fs.1db780bb094ef32bfdf89a77cef3192a
 fs.a62e08675298afd2380b17c55fcd9cdd
 ```
+
+### 12. Forced rasterizer sample-count override
+
+Apollo 11 requests `ForcedSampleCount=16` through its VXGI/UE4 path. AMD/RADV on
+this host reports no-attachment sample counts up to 8, not 16. DXVK's upstream
+fallback silently reduces the request to the next supported count, but that
+fallback did not produce the expected visible AA for Apollo.
+
+The feature series adds a sample-count override:
+
+```text
+NV_DXVK_FORCED_SAMPLE_COUNT=1|2|4|8|16
+```
+
+When set, any nonzero app request is replaced by that effective sample count in:
+
+- the Vulkan rasterizer state sample count,
+- the pipeline key that uses the rasterizer sample count,
+- the `ApplyRasterizerSampleCount` spec constant.
+
+The desc returned to the application (`GetDesc1/2`) still shows the app's original
+request, so the application can keep querying its own state unchanged.
+
+`confs/apollo11.conf` and `confs/apollo11-enhanced.conf` set `4`. This is an
+Apollo-scoped compatibility rule, not a general MSAA policy.
 
 ### 11. Patched-DXVK shader-cache salt
 

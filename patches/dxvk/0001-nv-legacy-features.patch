@@ -494,6 +494,83 @@ index d29fc0e..f51c825 100644
  
      return DxvkShaderHash(Stage, BytecodeLength,
        binHash.data.data(), binHash.data.size(),
+diff --git a/src/d3d11/d3d11_rasterizer.cpp b/src/d3d11/d3d11_rasterizer.cpp
+index 27b605a..81f794a 100644
+--- a/src/d3d11/d3d11_rasterizer.cpp
++++ b/src/d3d11/d3d11_rasterizer.cpp
+@@ -1,7 +1,32 @@
+ #include "d3d11_device.h"
+ #include "d3d11_rasterizer.h"
+ 
++#include "../util/util_env.h"
++
++#include <cstdlib>
++
+ namespace dxvk {
++
++  // NV_DXVK_FORCED_SAMPLE_COUNT=<1|2|4|8|16>: opt-in hardware-compatibility
++  // override for the D3D11.1+ ForcedSampleCount field.  Apollo 11 requests
++  // 16x through NVIDIA/VXGI paths even when the render target configuration
++  // does not use 16x.  On some hosts the next supported power-of-two fallback
++  // produces no visible antialiasing; forcing a smaller sample count (for
++  // Apollo: 4) gives the VXGI/UE4 path a sample count it actually renders with.
++  static uint32_t nvForcedSampleCountOverride() {
++    static const uint32_t value = [] {
++      const std::string text = env::getEnvVar("NV_DXVK_FORCED_SAMPLE_COUNT");
++      if (text.empty())
++        return 0u;
++      if (text == "1")  return 1u;
++      if (text == "2")  return 2u;
++      if (text == "4")  return 4u;
++      if (text == "8")  return 8u;
++      if (text == "16") return 16u;
++      return 0u;
++    }();
++    return value;
++  }
+   
+   D3D11RasterizerState::D3D11RasterizerState(
+           D3D11Device*                    device,
+@@ -33,7 +58,15 @@ namespace dxvk {
+ 
+     // Some apps may request 16 samples, which may not be supported
+     auto sampleCountSupported = device->GetDXVKDevice()->properties().core.properties.limits.framebufferNoAttachmentsSampleCounts;
+-    auto sampleCount = VkSampleCountFlags(desc.ForcedSampleCount);
++
++    m_effectiveForcedSampleCount = desc.ForcedSampleCount;
++    if (m_effectiveForcedSampleCount) {
++      const uint32_t overrideSampleCount = nvForcedSampleCountOverride();
++      if (overrideSampleCount)
++        m_effectiveForcedSampleCount = overrideSampleCount;
++    }
++
++    auto sampleCount = VkSampleCountFlags(m_effectiveForcedSampleCount);
+ 
+     if (sampleCount && !(sampleCountSupported & sampleCount))
+       Logger::warn(str::format("D3D11: Forced sample count ", sampleCount, " not supported by device."));
+diff --git a/src/d3d11/d3d11_rasterizer.h b/src/d3d11/d3d11_rasterizer.h
+index 94f2582..6d1fe4c 100644
+--- a/src/d3d11/d3d11_rasterizer.h
++++ b/src/d3d11/d3d11_rasterizer.h
+@@ -43,6 +43,10 @@ namespace dxvk {
+       return m_state;
+     }
+ 
++    uint32_t EffectiveForcedSampleCount() const {
++      return m_effectiveForcedSampleCount;
++    }
++    
+     DxvkDepthBias GetDepthBias() const {
+       return m_depthBias;
+     }
+@@ -65,6 +69,7 @@ namespace dxvk {
+     D3D11_RASTERIZER_DESC2 m_desc;
+     DxvkRasterizerState    m_state      = { };
+     DxvkDepthBias          m_depthBias  = { };
++    uint32_t               m_effectiveForcedSampleCount = 0;
+     D3D10RasterizerState   m_d3d10;
+ 
+     D3DDestructionNotifier m_destructionNotifier;
 diff --git a/src/d3d11/d3d11_swapchain.cpp b/src/d3d11/d3d11_swapchain.cpp
 index 279cfcf..0f187c6 100644
 --- a/src/d3d11/d3d11_swapchain.cpp
@@ -1199,7 +1276,7 @@ index 5158cd7..30c310a 100644
  
  #include "../util_env.h"
 diff --git a/subprojects/dxbc-spirv/dxbc/dxbc_converter.cpp b/subprojects/dxbc-spirv/dxbc/dxbc_converter.cpp
-index 18b380c..b8effc3 100644
+index 18b380c..4664bbb 100644
 --- a/subprojects/dxbc-spirv/dxbc/dxbc_converter.cpp
 +++ b/subprojects/dxbc-spirv/dxbc/dxbc_converter.cpp
 @@ -1,10 +1,42 @@
@@ -1273,10 +1350,19 @@ index 18b380c..b8effc3 100644
        case OpCode::eDMax:
        case OpCode::eMax:        return ir::Op::FMax(vectorType, src.at(0u), src.at(1u));
        case OpCode::eDMin:
-@@ -2381,6 +2423,15 @@ bool Converter::handleSample(ir::Builder& builder, const Instruction& op) {
+@@ -2297,7 +2339,6 @@ bool Converter::handleAtomicCounter(ir::Builder& builder, const Instruction& op)
+   return storeDstModified(builder, op, dst, value);
+ }
+ 
+-
+ bool Converter::handleSample(ir::Builder& builder, const Instruction& op) {
+   /* Sample operations have the following basic operand layout:
+    * (dst0) Sampled destination value
+@@ -2381,6 +2422,16 @@ bool Converter::handleSample(ir::Builder& builder, const Instruction& op) {
    if (isDepthCompare)
      depthRef = loadSrcModified(builder, op, op.getSrc(3u), ComponentBit::eX, ir::ScalarType::eF32);
  
++
 +  // NVIDIA hardware clamps the comparison reference value of a depth-compare
 +  // sample to [0,1].  DXVK otherwise forwards an out-of-range Dref directly to
 +  // Vulkan, which can turn an intended shadow value into an accidental hole.

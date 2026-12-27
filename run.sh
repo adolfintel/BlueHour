@@ -208,6 +208,7 @@ demo_entries() {
     for cfg in "$CONF_DIR"/*.conf; do
         [ -e "$cfg" ] || continue
         (
+            local NV_DEMO_LISTING=1
             load_config "$cfg"
             local status=invalid
             if [ -z "$DEMO_KEY" ] || [ -z "$DEMO_EXEC" ]; then

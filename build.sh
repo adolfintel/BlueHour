@@ -20,7 +20,7 @@
 #   ./build.sh --wine-only         Wine only
 #   ./build.sh --dxvk-only         the patched 32-bit DXVK DLLs only
 #   ./build.sh --d7vk-only         the patched 32-bit D7VK DLLs only
-#   ./build.sh --nvapi-only        the unpatched DXVK-NVAPI DLLs only
+#   ./build.sh --nvapi-only        the patched DXVK-NVAPI DLLs only
 #   ./build.sh --tools-only        build the helper tools required by install/run
 #   ./build.sh --no-dxvk           do not build DXVK
 #   ./build.sh --no-d7vk           do not build D7VK
@@ -84,8 +84,8 @@
 #   $NV_BUILD/wine/bin/wine    installed Wine
 #   $NV_BUILD/dxvk/x32/*.dll   patched 32-bit DXVK DLLs (D3D10-era demos)
 #   $NV_BUILD/dxvk/x64/*.dll   patched 64-bit DXVK DLLs (D3D11-era demos)
-#   $NV_BUILD/dxvk-nvapi/x32/nvapi.dll   unpatched upstream DXVK-NVAPI x86 DLL
-#   $NV_BUILD/dxvk-nvapi/x64/nvapi64.dll unpatched upstream DXVK-NVAPI x64 DLL
+#   $NV_BUILD/dxvk-nvapi/x32/nvapi.dll   patched DXVK-NVAPI x86 DLL
+#   $NV_BUILD/dxvk-nvapi/x64/nvapi64.dll patched DXVK-NVAPI x64 DLL
 #   $NV_BUILD/wine.env         file with the variables to export in order to use them
 #
 # Why these patches exist at all: see docs/quickstart.md and patches/*/doc.md.
@@ -1536,6 +1536,20 @@ dxvk_nvapi_is_dirty() {
     [ -z "$status" ]
 }
 
+dxvk_nvapi_restore_pristine() {
+    local src=$1
+    [ -d "$src/.git" ] || return 0
+    if [ "$NO_PATCHES" = "1" ]; then
+        return 0
+    fi
+    if ! (cd "$src" && git diff --quiet HEAD) || [ -n "$(cd "$src" && git status --porcelain 2>/dev/null)" ]; then
+        say "DXVK-NVAPI source is dirty: restoring the pristine base because patches/dxvk-nvapi is the source of truth"
+        (cd "$src" && git reset -q --hard HEAD) || die "DXVK-NVAPI git reset failed in $src"
+        (cd "$src" && git submodule update --init --recursive) ||
+            die "DXVK-NVAPI submodule restore failed in $src"
+    fi
+}
+
 fetch_dxvk_nvapi_src() {
     local dest=$DXVK_NVAPI_SRC
     if [ "$FRESH" = "1" ] && [ -d "$dest" ]; then
@@ -1702,6 +1716,17 @@ build_dxvk_nvapi() {
         die "x86_64-w64-mingw32-g++ is required to build the 64-bit DXVK-NVAPI nvapi64.dll"
 
     fetch_dxvk_nvapi_src
+
+    if [ "$NO_PATCHES" != "1" ]; then
+        dxvk_nvapi_restore_pristine "$DXVK_NVAPI_SRC"
+        nvapi_series=()
+        for p in "$DIR/patches/dxvk-nvapi"/*.patch; do
+            [ -e "$p" ] || die "no patch in patches/dxvk-nvapi"
+            nvapi_series+=("$p")
+        done
+        dxvk_clean_series_newfiles "$DXVK_NVAPI_SRC" "${nvapi_series[@]}"
+        apply_series_strict "$DXVK_NVAPI_SRC" "${nvapi_series[@]}"
+    fi
 
     dxvk_nvapi_setup_arch x32
     dxvk_nvapi_setup_arch x64

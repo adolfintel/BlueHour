@@ -517,10 +517,185 @@ index feee54e..5c4e4bb 100644
          return STATUS_SUCCESS;
      }
 diff --git a/dlls/ntdll/loader.c b/dlls/ntdll/loader.c
-index b0b2392..abc2711 100644
+index b0b2392..fb454af 100644
 --- a/dlls/ntdll/loader.c
 +++ b/dlls/ntdll/loader.c
-@@ -4440,6 +4440,25 @@ static void release_address_space(void)
+@@ -3339,6 +3339,129 @@ static NTSTATUS find_dll_file( const WCHAR *load_path, const WCHAR *libname, UNI
+ }
+ 
+ 
++/* WINE_NV_APPDIR_SYSTEM_SEARCH=<name.dll[,name.dll...]>: allow absolute
++ * C:\windows\system32\<name> or C:\windows\syswow64\<name> DLL loads to use the
++ * same-named file from the application directory. The list is opt-in; only the
++ * requested basename can be replaced. Apollo 11 needs nvapi.dll because the
++ * demo asks for the Windows system path explicitly. */
++static const WCHAR nv_system32_dir[] = L"C:\\windows\\system32\\";
++static const WCHAR nv_syswow64_dir[] = L"C:\\windows\\syswow64\\";
++
++static WCHAR nv_ascii_tolower( WCHAR c )
++{
++    return (c >= L'A' && c <= L'Z') ? c + (L'a' - L'A') : c;
++}
++
++static BOOL nv_equal_ascii_ci( const WCHAR *a, const WCHAR *b )
++{
++    while (*a && *b)
++    {
++        if (nv_ascii_tolower( *a++ ) != nv_ascii_tolower( *b++ ))
++            return FALSE;
++    }
++    return !*a && !*b;
++}
++
++static BOOL nv_is_in_env_list( const WCHAR *name )
++{
++    static WCHAR value[2048];
++    static int cached = -1;
++    static BOOL enabled;
++    UNICODE_STRING env_name = RTL_CONSTANT_STRING( L"WINE_NV_APPDIR_SYSTEM_SEARCH" );
++    UNICODE_STRING env_value;
++    const WCHAR *p = value;
++
++    if (cached < 0)
++    {
++        env_value.Buffer = value;
++        env_value.Length = 0;
++        env_value.MaximumLength = sizeof(value);
++        enabled = RtlQueryEnvironmentVariable_U( NULL, &env_name, &env_value ) == STATUS_SUCCESS &&
++                  env_value.Length > 0;
++        if (enabled)
++        {
++            value[env_value.Length / sizeof(WCHAR)] = 0;
++            TRACE( "nvlegacy appdir search list: %s\n", debugstr_w( value ) );
++        }
++        cached = 1;
++    }
++
++    if (!enabled)
++        return FALSE;
++
++    while (*p)
++    {
++        const WCHAR *end = p;
++        while (*end && *end != L',' && *end != L';')
++            end++;
++        while (*p == L' ')
++            p++;
++        if (p < end && nv_equal_ascii_ci( name, p ))
++            return TRUE;
++        p = *end ? end + 1 : end;
++    }
++    return FALSE;
++}
++
++static const WCHAR *nv_basename( const WCHAR *path )
++{
++    const WCHAR *slash = wcsrchr( path, L'\\' );
++    return slash ? slash + 1 : path;
++}
++
++static WCHAR *nv_appdir_override_path( const WCHAR *load_path, const WCHAR *libname )
++{
++    const WCHAR *requested;
++    const WCHAR *requested_base;
++    const WCHAR *image_path;
++    const WCHAR *dir_end;
++    WCHAR *result;
++    SIZE_T dirlen, baselen;
++    BOOL system_path_match = FALSE;
++
++    (void)load_path;
++    if (!libname)
++        return NULL;
++
++    requested = libname;
++    requested_base = nv_basename( requested );
++    if (requested == requested_base)
++        return NULL;
++
++    if (!nv_is_in_env_list( requested_base ))
++        return NULL;
++
++    if (wcslen( requested ) == ARRAY_SIZE(nv_system32_dir) - 1 + wcslen( requested_base ) &&
++        !wcsnicmp( requested, nv_system32_dir, ARRAY_SIZE(nv_system32_dir) - 1 ) &&
++        nv_equal_ascii_ci( requested + ARRAY_SIZE(nv_system32_dir) - 1, requested_base ))
++        system_path_match = TRUE;
++    else if (wcslen( requested ) == ARRAY_SIZE(nv_syswow64_dir) - 1 + wcslen( requested_base ) &&
++             !wcsnicmp( requested, nv_syswow64_dir, ARRAY_SIZE(nv_syswow64_dir) - 1 ) &&
++             nv_equal_ascii_ci( requested + ARRAY_SIZE(nv_syswow64_dir) - 1, requested_base ))
++        system_path_match = TRUE;
++
++    if (!system_path_match)
++        return NULL;
++
++    image_path = NtCurrentTeb()->Peb->ProcessParameters->ImagePathName.Buffer;
++    if (!image_path)
++        return NULL;
++    dir_end = wcsrchr( image_path, L'\\' );
++    if (!dir_end)
++        return NULL;
++    dirlen = dir_end - image_path + 1;
++    baselen = wcslen( requested_base );
++
++    result = RtlAllocateHeap( GetProcessHeap(), 0, (dirlen + baselen + 1) * sizeof(WCHAR) );
++    if (!result)
++        return NULL;
++    memcpy( result, image_path, dirlen * sizeof(WCHAR) );
++    memcpy( result + dirlen, requested_base, (baselen + 1) * sizeof(WCHAR) );
++
++    TRACE( "nvlegacy appdir override for %s: %s\n", debugstr_w( requested_base ), debugstr_w( result ) );
++    return result;
++}
++
+ /***********************************************************************
+  *	load_dll  (internal)
+  *
+@@ -3354,12 +3477,28 @@ static NTSTATUS load_dll( const WCHAR *load_path, const WCHAR *libname, DWORD fl
+     NTSTATUS nts = STATUS_DLL_NOT_FOUND;
+     BOOL redirected;
+     void *prev;
++    WCHAR *appdir_path = NULL;
+ 
+     TRACE( "looking for %s in %s\n", debugstr_w(libname), debugstr_w(load_path) );
+ 
+     if (system && system_dll_path.Buffer)
+         nts = search_dll_file( system_dll_path.Buffer, libname, &nt_name, pwm, &mapping, &image_info, &id );
+ 
++    if (nts)
++    {
++        if ((appdir_path = nv_appdir_override_path( load_path, libname )))
++        {
++            nts = find_dll_file( load_path, appdir_path, &nt_name, pwm, &mapping, &image_info, &id,
++                                 &redirected, FALSE );
++            if (nts == STATUS_DLL_NOT_FOUND || nts == STATUS_INVALID_IMAGE_NOT_MZ)
++            {
++                RtlFreeHeap( GetProcessHeap(), 0, appdir_path );
++                appdir_path = NULL;
++                nts = STATUS_DLL_NOT_FOUND;
++            }
++        }
++    }
++
+     if (nts)
+     {
+         nts = find_dll_file( load_path, libname, &nt_name, pwm, &mapping, &image_info, &id,
+@@ -3375,6 +3514,7 @@ static NTSTATUS load_dll( const WCHAR *load_path, const WCHAR *libname, DWORD fl
+               debugstr_w((*pwm)->ldr.FullDllName.Buffer), debugstr_w(libname),
+               (*pwm)->ldr.DllBase, (*pwm)->ldr.LoadCount);
+         RtlFreeUnicodeString( &nt_name );
++        RtlFreeHeap( GetProcessHeap(), 0, appdir_path );
+         return STATUS_SUCCESS;
+     }
+ 
+@@ -3405,6 +3545,7 @@ done:
+ 
+     if (mapping) NtClose( mapping );
+     RtlFreeUnicodeString( &nt_name );
++    RtlFreeHeap( GetProcessHeap(), 0, appdir_path );
+     return nts;
+ }
+ 
+@@ -4440,6 +4581,25 @@ static void release_address_space(void)
  #endif
  }
  
@@ -546,7 +721,7 @@ index b0b2392..abc2711 100644
  /******************************************************************
   *		loader_init
   *
-@@ -4465,12 +4484,31 @@ void loader_init( CONTEXT *context, void **entry )
+@@ -4465,12 +4625,31 @@ void loader_init( CONTEXT *context, void **entry )
          WINE_MODREF *kernel32;
          PEB *peb = NtCurrentTeb()->Peb;
          unsigned int i;
@@ -31900,7 +32075,7 @@ index 8fd0c6f..514e305 100644
  
      return interval;
 diff --git a/dlls/win32u/sysparams.c b/dlls/win32u/sysparams.c
-index 6ed5b77..0b86e8e 100644
+index 6ed5b77..f3045a3 100644
 --- a/dlls/win32u/sysparams.c
 +++ b/dlls/win32u/sysparams.c
 @@ -26,6 +26,7 @@
@@ -32284,7 +32459,74 @@ index 6ed5b77..0b86e8e 100644
      monitor.rc_monitor.right = mode.dmPelsWidth;
      monitor.rc_monitor.bottom = mode.dmPelsHeight;
      monitor.rc_work.right = mode.dmPelsWidth;
-@@ -4176,6 +4498,8 @@ static BOOL source_get_full_mode( const struct source *source, const DEVMODEW *d
+@@ -3940,8 +4262,49 @@ static NTSTATUS d3dkmt_open_adapter_from_gdi_display_name( D3DKMT_OPENADAPTERFRO
+ 
+ 
+ /***********************************************************************
+- *	     NtUserEnumDisplayDevices    (win32u.@)
++ *         NtUserEnumDisplayDevices    (win32u.@)
+  */
++/* WINE_NV_DISPLAY_ADAPTER_NAME=<string>: UTF-8 adapter name for EnumDisplayDevicesW
++ * DeviceString. It only changes the Windows display-adapter label, not the host X11
++ * display. Apollo 11 reads this label to identify Maxwell-era GPUs. */
++static void nv_display_adapter_name_get( WCHAR *buffer, DWORD size )
++{
++    static const char *value;
++    static int cached = -1;
++    INT len;
++
++    if (buffer && size)
++        buffer[0] = 0;
++
++    if (cached < 0)
++    {
++        value = getenv( "WINE_NV_DISPLAY_ADAPTER_NAME" );
++        if (value && *value)
++        {
++            cached = 1;
++            TRACE( "nvlegacy display adapter name override: %s\n", debugstr_a( value ) );
++        }
++        else cached = 0;
++    }
++
++    if (cached != 1 || !buffer || size == 0)
++        return;
++
++    len = 0;
++    if (RtlUTF8ToUnicodeN( buffer, size * sizeof(WCHAR), &len, value, strlen( value ) ) != STATUS_SUCCESS)
++    {
++        buffer[0] = 0;
++        return;
++    }
++    len /= sizeof(WCHAR);
++    if (len >= size)
++    {
++        buffer[size - 1] = 0;
++        return;
++    }
++    buffer[len] = 0;
++}
++
+ NTSTATUS WINAPI NtUserEnumDisplayDevices( UNICODE_STRING *device, DWORD index,
+                                           DISPLAY_DEVICEW *info, DWORD flags )
+ {
+@@ -3976,8 +4339,14 @@ NTSTATUS WINAPI NtUserEnumDisplayDevices( UNICODE_STRING *device, DWORD index,
+         }
+         if (info->cb >= offsetof(DISPLAY_DEVICEW, DeviceString) + sizeof(info->DeviceString))
+         {
++            WCHAR override[ARRAY_SIZE(info->DeviceString)];
++
+             if (monitor) asciiz_to_unicode( info->DeviceString, "Generic Non-PnP Monitor" );
+-            else lstrcpynW( info->DeviceString, source->gpu->name, ARRAY_SIZE(info->DeviceString) );
++            else
++            {
++                nv_display_adapter_name_get( override, ARRAY_SIZE(override) );
++                lstrcpynW( info->DeviceString, override[0] ? override : source->gpu->name, ARRAY_SIZE(info->DeviceString) );
++            }
+         }
+         if (info->cb >= offsetof(DISPLAY_DEVICEW, StateFlags) + sizeof(info->StateFlags))
+         {
+@@ -4176,6 +4545,8 @@ static BOOL source_get_full_mode( const struct source *source, const DEVMODEW *d
          full_mode->dmFields |= DM_POSITION;
          full_mode->dmPosition = position;
      }
@@ -32293,7 +32535,7 @@ index 6ed5b77..0b86e8e 100644
  
      return source_mode != NULL;
  }
-@@ -4541,14 +4865,22 @@ LONG WINAPI NtUserChangeDisplaySettings( UNICODE_STRING *devname, DEVMODEW *devm
+@@ -4541,14 +4912,22 @@ LONG WINAPI NtUserChangeDisplaySettings( UNICODE_STRING *devname, DEVMODEW *devm
      TRACE( "%s %p %p %#x %p\n", debugstr_us(devname), devmode, hwnd, flags, lparam );
      TRACE( "flags=%s\n", _CDS_flags(flags) );
  
@@ -32318,7 +32560,7 @@ index 6ed5b77..0b86e8e 100644
      source_release( source );
  
      if (ret) ERR( "Changing %s display settings returned %d.\n", debugstr_us(devname), ret );
-@@ -6080,8 +6412,42 @@ void sysparams_init(void)
+@@ -6080,8 +6459,42 @@ void sysparams_init(void)
          grab_fullscreen = IS_OPTION_TRUE( buffer[0] );
      if (!get_config_key( hkey, appkey, "Decorated", buffer, sizeof(buffer) ))
          decorated_mode = IS_OPTION_TRUE( buffer[0] );

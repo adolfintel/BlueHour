@@ -3376,7 +3376,7 @@ index 514e305..f7fdd04 100644
          {
              GLenum image_target = nv_pbuffer_image_target( pbuffer );
 diff --git a/dlls/win32u/sysparams.c b/dlls/win32u/sysparams.c
-index 0b86e8e..2c74691 100644
+index f3045a3..647481b 100644
 --- a/dlls/win32u/sysparams.c
 +++ b/dlls/win32u/sysparams.c
 @@ -655,10 +655,17 @@ static void nv_fshack_init( void )

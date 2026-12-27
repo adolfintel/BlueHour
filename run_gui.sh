@@ -9,6 +9,13 @@ set -euo pipefail
 
 DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 CONF_DIR=$DIR/confs
+# The GUI is the end-user launcher. If NV_BUILD is not explicitly supplied and a
+# release build exists, use it. ./build may be a development tree without the
+# latest product patches or with diagnostic builds.
+if [ -z "${NV_BUILD:-}" ] && [ -x "$DIR/build-release/wine/bin/wine" ]; then
+    NV_BUILD="$DIR/build-release"
+fi
+export NV_BUILD
 # Match run.sh: the launcher selects a prefix with NV_WINEPREFIX. The inherited
 # WINEPREFIX value may point at the sandbox default and is not enough here.
 NV_WINEPREFIX=${NV_WINEPREFIX:-$DIR/wineprefix}
@@ -40,7 +47,7 @@ zen_escape() {
 # the demo window closes.
 child_watching_keys() {
     case "$1" in
-        anewdawn|anewdawn-config|alienvstriangles|alienvstriangles-config|endlesscity|endlesscity-config)
+        anewdawn|anewdawn-config|alienvstriangles|alienvstriangles-config|endlesscity|endlesscity-config|faceworks-config)
             return 0 ;;
         *) return 1 ;;
     esac
@@ -205,6 +212,10 @@ ORDER=(
     stonegiant stonegiant-enhanced stonegiant-config
     alienvstriangles alienvstriangles-config
     anewdawn anewdawn-config
+    faceworks
+    faceworks-config
+    apollo11
+    apollo11-enhanced
 )
 
 build_rows() {

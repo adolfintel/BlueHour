@@ -279,6 +279,18 @@ DEMOS=(
   # from bin/. The product runtime uses patched 64-bit DXVK and an honest
   # no-device nvcuda stub.
   "anewdawn|DemoLauncher.exe|GeForce GTX 690 - A New Dawn"
+  # FaceWorks is a GeForce GTX Titan-era Direct3D11 character/FaceWorks techdemo.
+  # Its payload contains 32-bit and 64-bit HumanHead executables plus a native
+  # NRender DemoLauncher. This entry only registers the installer; runtime
+  # acceptance is still under investigation. Use HumanHead64.exe as the payload
+  # marker because the package contains DemoLauncher.exe just like A New Dawn.
+  "faceworks|HumanHead64.exe|GeForce GTX Titan - FaceWorks"
+  # Apollo 11 is a GeForce GTX 980-era GameWorks/Unreal Engine 4 techdemo. The
+  # payload is 32-bit and uses the UE4 D3D11 RHI plus NVIDIA GIWorks VXGI, which
+  # is a D3D11 voxel global illumination library, not a CUDA kernel path. This
+  # entry only registers the interactive installer; runtime acceptance is under
+  # investigation.
+  "apollo11|Lunar-Win32-Shipping.exe|GeForce GTX 980 - Apollo 11 (UE4 VXGI)"
 )
 
 # Installers are recognized by content (sha256 + size), not by filename.
@@ -329,6 +341,8 @@ SUPPORTED_INSTALLERS=(
   "527f372a5df173e6f7675c97ba4e9fc37e246da9ef37ba4d4a24c8c4cfa08172|383998296|stonegiant|Stone Giant (GeForce GTX 400)"
   "c6f90835e5dff96c3da3c9b4c75677c3cdb7ba16cf5e9c6b89238dbc5c84a8ca|276613637|alienvstriangles|Alien vs. Triangles (GeForce GTX 400)"
   "c561706a1985ea9e60b19a287734da3ccd9026c0ad28d74b27f365918d6692bb|809008142|anewdawn|A New Dawn (GeForce GTX 690)"
+  "886cf9a129bbefd8424cfd3ee7b73f341933994426cab094d313db3bbf2fdb03|323906542|faceworks|FaceWorks (GeForce GTX Titan)"
+  "cbc26e46f0a32af064d57cdffb111b6f9212fabc3ae4a662f474faea148fb990|495989237|apollo11|Apollo 11 (GeForce GTX 980)"
 )
 
 # InstallShield self-extractors whose Setup.exe cannot be relied upon. The
@@ -1018,6 +1032,12 @@ matches() {  # $1 installer filename, $2 --only filter; true when this installer
             humanhead) [[ $f == *human*head* || $f == *humanhead* ]] ;;
             crystalball) [[ $f == *crystal*ball* || $f == *crystalball* ]] ;;
             launchdemos) [[ $f == *launch*demos* || $f == *launchdemos* ]] ;;
+            endlesscity) [[ $f == *endless*city* || $f == *endlesscity* ]] ;;
+            stonegiant) [[ $f == *stone*giant* || $f == *stonegiant* ]] ;;
+            alienvstriangles) [[ $f == *alien*triangle* || $f == *alienvstriangles* ]] ;;
+            anewdawn) [[ $f == *new*dawn* || $f == *anewdawn* ]] ;;
+            faceworks) [[ $f == *face*works* || $f == *faceworks* ]] ;;
+            apollo11) [[ $f == *apollo*11* || $f == *apollo11* ]] ;;
             demosuite|zoom|ring|bee|bike|principles3d|monument-hand|monument-pond|monument-stone)
                 [[ $f == *demosuite* || $f == *data1.cab* || $f == *.iso || $f == *.ISO ]] ;;
             *)       return 1 ;;
@@ -1089,6 +1109,12 @@ demo_for_installer() {
             creature) [[ $f == *creature* ]] && { echo creature; return; } ;;
             toysoldiers) [[ $f == *toy*soldier* || $f == *toysoldiers* ]] && { echo toysoldiers; return; } ;;
             humanhead) [[ $f == *human*head* || $f == *humanhead* ]] && { echo humanhead; return; } ;;
+            endlesscity) [[ $f == *endless*city* || $f == *endlesscity* ]] && { echo endlesscity; return; } ;;
+            stonegiant) [[ $f == *stone*giant* || $f == *stonegiant* ]] && { echo stonegiant; return; } ;;
+            alienvstriangles) [[ $f == *alien*triangle* || $f == *alienvstriangles* ]] && { echo alienvstriangles; return; } ;;
+            anewdawn) [[ $f == *new*dawn* || $f == *anewdawn* ]] && { echo anewdawn; return; } ;;
+            faceworks) [[ $f == *face*works* || $f == *faceworks* ]] && { echo faceworks; return; } ;;
+            apollo11) [[ $f == *apollo*11* || $f == *apollo11* ]] && { echo apollo11; return; } ;;
         esac
     done
     echo "?"
@@ -2955,6 +2981,166 @@ if [ -n "$first_anewdawn" ]; then
         say "  A New Dawn DXVK x64, DXVK-NVAPI x32/x64, GTX 1080 dxvk.conf and nvcuda no-device stub installed"
     else
         say "  FAILED: A New Dawn runtime files were not completed; run.sh anewdawn will not start"
+        falliti=$((falliti+1))
+    fi
+fi
+
+# FaceWorks keeps both native launchers and direct x64 payload in the same
+# directory. The demo itself is accepted as HumanHead64.exe. The native config
+# program is x86 and can still run in the same directory because Wine falls back
+# to its builtin D3D modules for that x86 launcher. The installed runtime here
+# is therefore x64 DXVK/NVAPI x64 plus an x86 NVAPI helper.
+NV_FACEWORKS_DXVKCONF='dxgi.customVendorId = 10de
+dxgi.customDeviceId = 1005
+dxgi.customDeviceDesc = "NVIDIA GeForce GTX Titan"
+dxvk.maxFrameRate = 0
+dxgi.syncInterval = 1
+d3d9.presentInterval = 1'
+
+install_faceworks_runtime() {
+    local exe=$1 bin x64_dir x32_dir
+    [ -n "$exe" ] || return 1
+    bin=$(dirname "$exe")
+    shopt -s nocasematch
+    case "$bin" in
+        */'FaceWorks/bin') ;;
+        *)
+            shopt -u nocasematch
+            echo "  ERROR: refusing to install FaceWorks runtime in $bin" >&2
+            return 1
+            ;;
+    esac
+    shopt -u nocasematch
+
+    x64_dir=''
+    if [ -d "$DIR/build-release/dxvk/x64" ]; then
+        x64_dir="$DIR/build-release/dxvk/x64"
+    elif [ -d "$DIR/build/dxvk/x64" ]; then
+        x64_dir="$DIR/build/dxvk/x64"
+    fi
+    [ -n "$x64_dir" ] || {
+        say "  ERROR: 64-bit DXVK is missing; run ./build.sh first"
+        return 1
+    }
+
+    x32_dir=''
+    if [ -d "$DIR/build-release/dxvk-nvapi/x32" ] && [ -d "$DIR/build-release/dxvk-nvapi/x64" ]; then
+        x32_dir="$DIR/build-release/dxvk-nvapi/x32"
+    elif [ -d "$DIR/build/dxvk-nvapi/x32" ] && [ -d "$DIR/build/dxvk-nvapi/x64" ]; then
+        x32_dir="$DIR/build/dxvk-nvapi/x32"
+    fi
+    [ -n "$x32_dir" ] || {
+        say "  ERROR: patched DXVK-NVAPI runtime is missing; run ./build.sh first"
+        return 1
+    }
+
+    local cuda_stub="$DIR/tools/nv_gf400_nvcuda_stub_x64.dll"
+    [ -f "$cuda_stub" ] || {
+        say "  ERROR: tools/nv_gf400_nvcuda_stub_x64.dll is missing; run ./build.sh first"
+        return 1
+    }
+
+    local dll
+    for dll in d3d11.dll dxgi.dll; do
+        [ -f "$x64_dir/$dll" ] || {
+            say "  ERROR: $x64_dir/$dll is missing; run ./build.sh first"
+            return 1
+        }
+        cp -f "$x64_dir/$dll" "$bin/$dll" || return 1
+    done
+
+    cp -f "$x32_dir/nvapi.dll" "$bin/nvapi.dll" || return 1
+    cp -f "$x32_dir/../x64/nvapi64.dll" "$bin/nvapi64.dll" || return 1
+    cp -f "$cuda_stub" "$bin/nvcuda.dll" || return 1
+    printf '%s\n' "$NV_FACEWORKS_DXVKCONF" > "$bin/dxvk.conf" || return 1
+    return 0
+}
+
+first_faceworks=$(find_exe HumanHead64.exe | grep -F -i 'FaceWorks/bin/HumanHead64.exe' | head -1)
+if [ -n "$first_faceworks" ]; then
+    if install_faceworks_runtime "$first_faceworks"; then
+        say "  FaceWorks DXVK x64, DXVK-NVAPI x32/x64, GTX Titan dxvk.conf and nvcuda no-device stub installed"
+    else
+        say "  FAILED: FaceWorks runtime files were not completed; run.sh faceworks will not start"
+        falliti=$((falliti+1))
+    fi
+fi
+
+# Apollo 11 is the Maxwell/UE4 VXGI GameWorks demo. The payload itself is 32-bit,
+# so the runtime goes only beside Lunar-Win32-Shipping.exe. The Wine loader
+# feature WINE_NV_APPDIR_SYSTEM_SEARCH lets the demo's absolute request for
+# C:\windows\system32\nvapi.dll resolve to this same directory without putting
+# NVAPI into the Wine system directories.
+NV_APOLLO_11_DXVKCONF='dxgi.customVendorId = 10de
+dxgi.customDeviceId = 11c2
+dxgi.customDeviceDesc = "NVIDIA GeForce GTX 980"
+dxvk.maxFrameRate = 0
+dxgi.syncInterval = 1
+d3d9.presentInterval = 1'
+
+install_apollo11_runtime() {
+    local exe=$1 bin x32_dir
+    [ -n "$exe" ] || return 1
+    bin=$(dirname "$exe")
+    shopt -s nocasematch
+    case "$bin" in
+        */'Apollo 11/Lunar/Binaries/Win32') ;;
+        *)
+            shopt -u nocasematch
+            echo "  ERROR: refusing to install Apollo 11 runtime in $bin" >&2
+            return 1
+            ;;
+    esac
+    shopt -u nocasematch
+
+    x32_dir=''
+    if [ -d "$DIR/build-release/dxvk/x32" ]; then
+        x32_dir="$DIR/build-release/dxvk/x32"
+    elif [ -d "$DIR/build/dxvk/x32" ]; then
+        x32_dir="$DIR/build/dxvk/x32"
+    fi
+    [ -n "$x32_dir" ] || {
+        say "  ERROR: 32-bit DXVK is missing; run ./build.sh first"
+        return 1
+    }
+
+    local nvapi=''
+    if [ -f "$DIR/build-release/dxvk-nvapi/x32/nvapi.dll" ]; then
+        nvapi="$DIR/build-release/dxvk-nvapi/x32/nvapi.dll"
+    elif [ -f "$DIR/build/dxvk-nvapi/x32/nvapi.dll" ]; then
+        nvapi="$DIR/build/dxvk-nvapi/x32/nvapi.dll"
+    fi
+    [ -n "$nvapi" ] || {
+        say "  ERROR: patched DXVK-NVAPI x32 runtime is missing; run ./build.sh first"
+        return 1
+    }
+
+    local cuda_stub="$DIR/tools/nv_gf400_nvcuda_stub_x86.dll"
+    [ -f "$cuda_stub" ] || {
+        say "  ERROR: tools/nv_gf400_nvcuda_stub_x86.dll is missing; run ./build.sh first"
+        return 1
+    }
+
+    local dll
+    for dll in d3d9.dll d3d11.dll dxgi.dll; do
+        [ -f "$x32_dir/$dll" ] || {
+            say "  ERROR: $x32_dir/$dll is missing; run ./build.sh first"
+            return 1
+        }
+        cp -f "$x32_dir/$dll" "$bin/$dll" || return 1
+    done
+    cp -f "$nvapi" "$bin/nvapi.dll" || return 1
+    cp -f "$cuda_stub" "$bin/nvcuda.dll" || return 1
+    printf '%s\n' "$NV_APOLLO_11_DXVKCONF" > "$bin/dxvk.conf" || return 1
+    return 0
+}
+
+first_apollo11=$(find_exe Lunar-Win32-Shipping.exe | grep -F -i 'Apollo 11/Lunar/Binaries/Win32/Lunar-Win32-Shipping.exe' | head -1)
+if [ -n "$first_apollo11" ]; then
+    if install_apollo11_runtime "$first_apollo11"; then
+        say "  Apollo 11 DXVK x86, patched DXVK-NVAPI x86, GTX 980 dxvk.conf and nvcuda no-device stub installed"
+    else
+        say "  FAILED: Apollo 11 runtime files were not completed; run.sh apollo11 will not start"
         falliti=$((falliti+1))
     fi
 fi
