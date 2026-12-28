@@ -21,7 +21,7 @@ If you prefer, you can also [build it yourself](docs/quickstart.md).
 ## Currently supported demos
 Blue Hour currently supports 58 techdemos. All demos run faithfully with their original graphics, for some demos (marked with a ⭐) we were also able to provide an "Enhanced" version with features such as widescreen, native resolution, unlocked framerates, antialiasing and anisotropic filtering; these features are fully optional.
 
-### Riva TNT/TNT2 era (~1998)
+### Riva TNT/TNT2 series (~1998)
 * Zoom
 * Ring
 * Bee
@@ -31,7 +31,7 @@ Blue Hour currently supports 58 techdemos. All demos run faithfully with their o
 * Duck Pond
 * Stone Storm
 
-### GeForce 256 era (~1999)
+### GeForce 256 series (~1999)
 * Bubble ⭐
 * Grass ⭐
 * Crystal Ball ⭐
@@ -40,7 +40,7 @@ Blue Hour currently supports 58 techdemos. All demos run faithfully with their o
 * Scorpion
 * Wanda
 
-### GeForce 2 era (~2000)
+### GeForce 2 series (~2000)
 * Lightning ⭐
 * Grove (both the original and the "Tree9" version) ⭐
 * Cave
@@ -50,7 +50,7 @@ Blue Hour currently supports 58 techdemos. All demos run faithfully with their o
 * Toy Soldiers ⭐
 * Principles of Shading ⭐
 
-### GeForce 3 era (~2001)
+### GeForce 3 series (~2001)
 * Zoltar the Magnificent ⭐
 * Chameleon (Original DX+GL version and "Multiskin" GL version) ⭐
 * Inferno ⭐
@@ -58,18 +58,18 @@ Blue Hour currently supports 58 techdemos. All demos run faithfully with their o
 * Bumpy Shiny Patch
 * Blobby Dino
 
-### GeForce 4 MX era (~2002)
+### GeForce 4 MX series (~2002)
 * Bugs ⭐
 * Twister ⭐
 * Chameleon (NV17 version)
 
-### GeForce 4 Ti era (~2002)
+### GeForce 4 Ti series (~2002)
 * Grace ⭐
 * Wolfman ⭐
 * Squid ⭐
 * Tidepool ⭐
 
-### GeForce FX era (~2003)
+### GeForce FX series (~2003)
 * Dusk, Dusk Ultra ⭐
 * Dawn, Dawn Ultra ⭐
 * Blobby Dancer ⭐
@@ -78,40 +78,46 @@ Blue Hour currently supports 58 techdemos. All demos run faithfully with their o
 * Vulcan God of Fire ⭐
 * Ogre ⭐
 
-### GeForce 6 era (~2004)
+### GeForce 6 series (~2004)
 * Clear Sailing ⭐
 * Nalu ⭐
 * Timbury
 
-### GeForce 7 era (~2005)
+### GeForce 7 series (~2005)
 * GeoForms ⭐
 * Luna ⭐
 * Mad Mod Mike ⭐
 
-### GeForce 8 era (~2006)
+### GeForce 8 series (~2006)
 * Adrianne
 * Froggy, Froggy Lite
 * Box of Smoke ⭐
 * Cascades
 * Human Head
 
-### GeForce GTX 200 era (~2008)
+### GeForce GTX 200 series (~2008)
 * Medusa
 
-### GeForce GTX 400 era (~2010)
+### GeForce GTX 400 series (~2010)
 * Endless City
 * Stone Giant ⭐
 * Alien vs. Triangles
 
-### GeForce GTX 600 era (~2012)
+### GeForce GTX 600 series (~2012)
 * A New Dawn
+
+### GeForce GTX Titan (~2013)
+* FaceWorks Human Face (Digital Ira)
+
+### GeForce GTX 900 series (~2014)
+* Apollo 11 ⭐
 
 ## Unsupported demos
 
-### GeForce 3 era (~2001)
+### GeForce 3 series (~2001)
 * ChameleonMark: it's just another version of Chameleon GL with scripts that measure the framerate, no reason to add it
 
-### GeForce GTX 400 era (~2010)
+### GeForce GTX 400 series (~2010)
 * Supersonic Sled: CUDA, PhysX, CuFFT
 * Design Garage: CUDA, OptiX, SceneiX, doesn't run on modern hardware
 
@@ -126,7 +132,7 @@ This project is not a complete reverse engineering of these demos, instead we gi
 
 For some demos, some patching was needed as well to make them work on modern CPUs.
 
-The original demo code is never modified by Blue Hour: patches and other demo-specific tweaks, when needed, are always applied in memory or by our driver instead.
+The main focus while developing the project was always trying to replicate __original hardware behavior__, and not just getting the demos to run: whenever an issue emerged, instead of looking for cheap workarounds or hiding them like other projects do, we developed small PoC programs to compare the behavior or modern hardware to the original hardware and try to mimic it to the best of our abilities. For a handful of demos where doing this would have hurt performance or compatibility, app-specific or shader-specific tweaks are applied, but the __original demo code is never altered__ by Blue Hourin any way, and their rendering is always faithful to the original hardware.
 
 This project was developed entirely by me and a local instance of Qwen 3.8 Flash Next, using [period-correct hardware](.github/orpheus.jpg) for reference. To say that I'm impressed by this local LLM would be the understatement of the century.
 
