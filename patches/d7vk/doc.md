@@ -79,6 +79,12 @@ host-surface compatibility rule needed by Cave:
   scaling; the accepted profile uses the shipped `setup_fullscreen.txt`, keeps
   FSHack on, and reports a stable 60fps on the current 1920x1080 desktop.
 
+- The expected Wine monitor EDID fallback is logged at info level rather than
+  product error level. Wine does not populate the Windows EDID registry value, so
+  D7VK's WSI code normally receives an empty EDID and uses blank colorimetry. The
+  return values and fallback behavior are unchanged; only the log severity
+  changes.
+
 The patch guards the cube paths, adds the D3D7 host-surface fit used by Cave,
 splits oversized Direct3D7 indexed draws, adds the opt-in Crystal Ball render
 clear, prevents D7VK from self-proxying when loaded as `ddraw_.dll`, keeps a

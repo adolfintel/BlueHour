@@ -566,6 +566,27 @@ index effe6fde6..68b15f467 100644
  
        if (hDDraw == nullptr) {
          // Determine the system directory path
+diff --git a/src/dxgi/dxgi_output.cpp b/src/dxgi/dxgi_output.cpp
+index 8814f5cb0..d3712e486 100644
+--- a/src/dxgi/dxgi_output.cpp
++++ b/src/dxgi/dxgi_output.cpp
+@@ -666,8 +666,14 @@ namespace dxvk {
+ 
+     if (metadata)
+       m_metadata = metadata.value();
+-    else
+-      Logger::err("DXGI: Failed to parse display metadata + colorimetry info, using blank.");
++    else {
++      /* nv-legacy (FEATURE): this DXGI call has a documented fallback: blank display
++       * metadata. Under Wine the missing EDID above is expected, so reporting it as an
++       * error once for every output makes normal product runs look broken. Keep it as
++       * info-level diagnostics.
++       */
++      Logger::info("DXGI: Failed to parse display metadata + colorimetry info, using blank.");
++    }
+ 
+     // Normalize either the display metadata we got back, or our
+     // blank one to get something sane here.
 diff --git a/src/dxvk/dxvk_presenter.cpp b/src/dxvk/dxvk_presenter.cpp
 index efb0e4102..3d9fc2c23 100644
 --- a/src/dxvk/dxvk_presenter.cpp
@@ -657,4 +678,30 @@ index 008e4c33d..4ce2c15ef 100644
 +    VkExtent2D                  m_currentExtent = { };
      VkSurfaceFormatKHR          m_preferredFormat = { };
      uint32_t                    m_preferredSyncInterval = 1u;
+ 
+diff --git a/src/wsi/win32/wsi_monitor_win32.cpp b/src/wsi/win32/wsi_monitor_win32.cpp
+index d791bf2c3..fb54476a7 100644
+--- a/src/wsi/win32/wsi_monitor_win32.cpp
++++ b/src/wsi/win32/wsi_monitor_win32.cpp
+@@ -288,13 +288,19 @@ namespace dxvk::wsi {
+   static WsiEdidData readMonitorEdidFromKey(HKEY deviceRegKey) {
+     DWORD edidSize = 0;
+     if (::RegQueryValueExW(deviceRegKey, L"EDID", nullptr, nullptr, nullptr, &edidSize) != ERROR_SUCCESS) {
+-      Logger::err("readMonitorEdidFromKey: Failed to get EDID reg key size");
++      /* nv-legacy (FEATURE): Wine does not populate the Windows monitor EDID registry
++       * values for WSI outputs. A missing EDID under Wine is the normal fallback path,
++       * not an application error. D7VK continues with blank colorimetry metadata, so
++       * these expected failures are logged at info level rather than at product error
++       * level.
++       */
++      Logger::info("readMonitorEdidFromKey: Failed to get EDID reg key size");
+       return {};
+     }
+ 
+     WsiEdidData edidData(edidSize);
+     if (::RegQueryValueExW(deviceRegKey, L"EDID", nullptr, nullptr, edidData.data(), &edidSize) != ERROR_SUCCESS) {
+-      Logger::err("readMonitorEdidFromKey: Failed to get EDID reg key data");
++      Logger::info("readMonitorEdidFromKey: Failed to get EDID reg key data");
+       return {};
+     }
  

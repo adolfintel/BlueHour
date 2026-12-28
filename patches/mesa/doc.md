@@ -396,7 +396,7 @@ Programs and the translator
 | `MESA_NV_FP_FENCE_PROGRAM=<needle[\|needle...]>` | off | mark matching ARB fragment programs so every draw that uses them ends with a flush/fence; used for Box of Smoke's legacy render-to-texture dependencies without replacing the program source |
 | `MESA_NV_FP_ZERO_PROGRAMS=<needle[\|needle...]>` | off | initialize matching ARB fragment programs' temporary, address and condition registers to the value measured on the 9800 reference for undefined state. Product users: Box's `lsraycast_f.cg`, whose ray march reaches its interpolation after a skipped LOOP, and Luna's `nvdemo_fs_lib.fp30` programs, whose Cornea PCF blend weight `tea` is undefined on one branch. Without this, newer AMD backends can produce sharp shadows or white ringing. The program text is not changed |
 | `MESA_NV_TEX1D_FRACT=1` | off | during legacy ARB assembly translation, apply `fract()` to the coordinate of every 1D texture lookup. Box's water normal uses a 1D spline table indexed by the fractional part of volume-unit coordinates; without this step the table lookup locks onto integer blocks and creates the regular square water grid |
-| `MESA_NV_TEXSHADER_LOWER=1` | off | lower `GL_TEXTURE_SHADER_NV` conventional and dependent stages inside generated register-combiner fragment programs: simple 1D/2D/rectangle samples, dot products, dependent 2D samples, cube directions, and cube reflection samples. Conventional 1D/2D/rectangle accesses use the projective coordinate: 1D uses `s/q`, 2D and rectangles use `(s/q,t/q)`, matching the NV_texture_shader program list and the 9800 `tc_2d_q` oracle. Grace uses it; without it `GL_SHADER_CONSISTENT_NV` stays false for chains Mesa cannot reproduce |
+| `MESA_NV_TEXSHADER_LOWER=1` | product default: on (`0`, `off` or `no` opts out) | lower `GL_TEXTURE_SHADER_NV` conventional and dependent stages inside generated register-combiner fragment programs: simple 1D/2D/rectangle samples, dot products, dependent 2D samples, cube directions, and cube reflection samples. Conventional 1D/2D/rectangle accesses use the projective coordinate: 1D uses `s/q`, 2D and rectangles use `(s/q,t/q)`, matching the NV_texture_shader program list and the 9800 `tc_2d_q` oracle. Grace was the original acceptance case; without it `GL_SHADER_CONSISTENT_NV` stays false for chains Mesa cannot reproduce |
 | `MESA_NV_TEXSHADER_LOWER_OPS=<list\|all>` | `all` when lowering is enabled | limits the lowering allow-list to selected operations, for A/B isolation of `DOT_PRODUCT_NV`, `DOT_PRODUCT_TEXTURE_2D_NV`, `DOT_PRODUCT_REFLECT_CUBE_MAP_NV`, cube sampling, or other dependent stages |
 | `MESA_NV_POINT_SIZE_TARGET_SCALE=<W>x<H>:<sx>:<sy>[,...]` | off | scales point sprites for exact declared viewport sizes. NV vertex programs that write `o[PSIZ]` are lowered through a temporary and a hidden env parameter, multiplied by `max(sx,sy)`; zink also rescales point-sprite coordinates by `max/sx` and `max/sy` so the visible shape follows the declared axis factors. Grace enhanced uses it for the main viewport, 512x512 floor reflection, and 256x256 reflection targets |
 | `MESA_NV_TEXSHADER_FIXED_COMBINE=1` | off | synthesizes the register-combiner output for a dependent `GL_NV_texture_shader` chain even when the application never enables `GL_REGISTER_COMBINERS_NV`. The original NV hardware ran the texture-shader chain through the combiner datapath; this path passes the final texture-shader RGBA result to conventional output. Bumpy Shiny Patch uses it |
@@ -410,7 +410,8 @@ Programs and the translator
 | `MESA_NV_VP_SCALAR_TEMP=1` | off | makes the NV-to-ARB translator keep scalar vertex-program temporaries as separate scalar registers instead of collapsing them into vector temporaries. Twister's dust-particle offsets otherwise scale as vectors and the particle deformation breaks |
 | `MESA_NV_TXP_SHADOW=0` | on | projective/shadow `TXP` translation used by Nalu's soft shadows |
 | `MESA_NV_TEX_ANISO=<value>` | off | forces a minimum sampler anisotropy level when the application did not request one; larger explicit application values remain in force. Legacy Dusk and Time Machine set `16` |
-| `MESA_NV_CUBE_LEGACY_MIRROR=1` | off | replaces cube-map face-edge wrap modes with mirrored repeat for `GL_TEXTURE_CUBE_MAP` and `GL_TEXTURE_CUBE_MAP_ARRAY`. GeForce2-era Lightning sets legacy `GL_CLAMP` on its 32x32 cube maps and the real hardware samples across cube face edges; the normal non-seamless sampler path clamps them and draws a wide false shadow across the NVIDIA plate. The 9800 video and the interactive hardware trace both match when this compatibility rule is active |
+| `MESA_NV_CUBE_LEGACY_MIRROR=1` | product default: on (`0`, `off` or `no` opts out) | replaces cube-map face-edge wrap modes with mirrored repeat for `GL_TEXTURE_CUBE_MAP` and `GL_TEXTURE_CUBE_MAP_ARRAY`. GeForce2-era Lightning sets legacy `GL_CLAMP` on its 32x32 cube maps and the real hardware samples across cube face edges; the normal non-seamless sampler path clamps them and draws a wide false shadow across the NVIDIA plate. The 9800 video and the interactive hardware trace both match when this compatibility rule is active. `run.sh` now applies the rule to the whole OpenGL stack; a profile that needs the old behavior must explicitly set `0` |
+| `MESA_NV_FORCE_SAMPLES=<n>` | off | sets `mode.samples` for the window-system framebuffer in `st_framebuffer_create()`. It is the Mesa-side completion of Wine's `WINE_NV_GL_FORCE_MSAA`: the enhanced GeForce2/3 profiles ask the WGL layer for a 4-sample pixel format and make the drawable framebuffer use four samples. Eight accepted enhanced profiles set `4`. The value is unset outside those profiles; the former diagnostic A/B use on Vulcan remains valid but no longer defines the product patch. |
 | `MESA_NV_EXT_VERTEX_WEIGHTING=1` | off | advertises and accepts the discontinued `GL_EXT_vertex_weighting` entry points and the second modelview stack (`MODELVIEW0_EXT`/`MODELVIEW1_EXT`, current vertex weight, vertex weight array). Small Pond (`NvWavesGL.exe`) calls `glVertexWeightPointerEXT()` without checking the extension; without it the demo aborts with `invalid enumerant`. This compatibility shim keeps the legacy calls valid, but it does not implement the full two-modelview skinning transform, so it stays opt-in per profile and is enabled by `pond` |
 | `MESA_NV_TEX_SHADOW` | product default: on (`0` or `no` opts out; Toys overrides it to `0`) | also turns NON-projective `TEX` fetches into shadow fetches: on NV hardware of the era the comparison lived in the texture, so a plain fetch from a depth map with `GL_TEXTURE_COMPARE_REF_TO_TEXTURE` returned 0/1, not the depth. Mad Mod Mike's Cg receivers use plain fetches, so they need it |
 | `MESA_NV_TEX_SCALAR_FORCE_ONE=1` | off | Cg `f1tex*` one-channel fetches arrive as ARB `TEX R.x, coord, texture[N], target`. This rule replaces the whole scalar read with exactly `1.0` and does not emit the texture read. The two filters below restrict which scalar reads are replaced |
@@ -791,6 +792,27 @@ cannot go stale.
 | `MESA_NV_INJECT_FILL=<r>,<g>,<b>,<a>` | at draw time fills the texture object that the draw census is sampling, with the four byte values given |
 | `MESA_NV_INJECT_FILL_MAX=<n>` | 4000 | how many fills a run may apply |
 | `MESA_NV_INJECT_FILL_ONCE=<0|1>` | off | fill once instead of at every draw of the pass |
+
+## Product logging defaults in `dri_context.c` (2026-12-27)
+
+The product launcher intentionally sets:
+
+```sh
+mesa_glthread=false
+MESA_DEBUG=silent
+```
+
+Upstream `src/gallium/frontends/dri/dri_context.c` prints a direct stderr warning when the environment value differs from the computed default. That warning is not routed through `MESA_DEBUG` handling and can appear once for every GL context created by Wine.
+
+The feature series now checks for `MESA_DEBUG` containing `silent` before printing that known intentional override:
+
+```text
+ATTENTION: default value of option mesa_glthread overridden by environment.
+```
+
+When `MESA_DEBUG` is unset or contains another value, the upstream warning stays visible. This is a logging-only feature: `mesa_glthread=false` still changes the GL-thread option exactly as before.
+
+`run.sh` also defaults `MESA_VK_IGNORE_CONFORMANCE_WARNING=true`. That variable is upstream Vulkan code, not a project patch, but it silences the repeated `radv is not a conformant Vulkan implementation` startup notice. The project already knows the host RADV driver and has a hardware reference comparison path.
 
 ## 4. Checking a change to these patches
 

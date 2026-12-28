@@ -43,6 +43,11 @@
 # debug build; in ./build-release they are not in the binaries at all. They remain
 # reachable through the normal environment:
 #   MESA_NV_TRACE_FB_SIZE=1 ./run.sh nalu
+#
+# On release builds run.sh also defaults WINEDEBUG to `-all`. This removes Wine's
+# diagnostic channels from the normal user experience and avoids their CPU logging
+# overhead. A caller can still override it, for example:
+#   WINEDEBUG=+wgl ./run.sh nalu
 set -euo pipefail
 
 DIR=$(cd "$(dirname "$0")" && pwd)
@@ -69,6 +74,27 @@ fi
 WINE=$NV_BUILD/wine/bin/wine
 MESA_DIR=$NV_BUILD/mesa
 export WINEPREFIX=${NV_WINEPREFIX:-$DIR/wineprefix}
+
+# Is this the features-only release tree? Prefer the explicit build mode stamp
+# written by build.sh. If that work directory is absent (for example the build
+# was moved or cleaned), fall back to the conventional `build-release` path.
+nv_build_is_release=0
+case "$NV_BUILD" in
+    build-release|*/build-release) nv_build_is_release=1 ;;
+esac
+if [ "$nv_build_is_release" = 0 ] && [ -f "$NV_BUILD/work-wine/nv-build-mode.stamp" ]; then
+    case "$(head -n1 "$NV_BUILD/work-wine/nv-build-mode.stamp" 2>/dev/null || true)" in
+        release*) nv_build_is_release=1 ;;
+    esac
+fi
+
+# Release Wine diagnostics are set before any config is sourced. Some profiles run a
+# Wine helper while the profile itself is being loaded, for example Apollo's UE4 config
+# writer. If WINEDEBUG were only set later by apply_common_exports(), those helper Wine
+# processes would still print Wine err/fixme noise.
+if [ "$nv_build_is_release" = 1 ]; then
+    export WINEDEBUG=${WINEDEBUG:--all}
+fi
 
 # The prefix layout produced by install_demos.sh.  Several capitalizations exist
 # because the original Windows payloads are case-insensitive while Linux paths are
@@ -105,10 +131,20 @@ apply_common_exports() {
     # caller may override it explicitly for A/B runs.
     export mesa_glthread=${mesa_glthread:-false}
     export WINE_USE_EGL=0                        # our Wine talks GLX, not EGL
+    # Product logging defaults. These are upstream logging switches, not rendering
+    # behavior knobs. A caller can override any of them explicitly.
+    export MESA_DEBUG=${MESA_DEBUG:-silent}
+    export D7VK_LOG_LEVEL=${D7VK_LOG_LEVEL:-error}
+    export DXVK_LOG_LEVEL=${DXVK_LOG_LEVEL:-error}
+    export MESA_VK_IGNORE_CONFORMANCE_WARNING=${MESA_VK_IGNORE_CONFORMANCE_WARNING:-true}
+    if [ "$nv_build_is_release" = 1 ]; then
+        export WINEDEBUG=${WINEDEBUG:--all}
+    fi
     export MESA_NV_ATTR_MAP=${MESA_NV_ATTR_MAP:-0}
-    # The NV->ARB RCP/RSQ finite clamp is Squid-specific. Luna regresses with it,
-    # and Tidepool has been verified acceptable without it.
-    export MESA_NV_RCP_CLAMP=${MESA_NV_RCP_CLAMP:-0}
+    # The NV->ARB RCP/RSQ finite clamp stays opt-in. Mesa's own default is off, so
+    # exporting a redundant global 0 here only adds noise. Squid and Inferno enable
+    # it explicitly because zero-length normalization vectors are real there; Luna,
+    # Tidepool, Wolfman and Grace are accepted without it.
     # DRI3 forced vsync. Users without VRR reported demos whose own WGL swap
     # control turns vsync off, while VRR made the problem invisible. Value 2
     # forces interval 1 in our Mesa DRI3 path and selects the normal three-back
@@ -122,6 +158,29 @@ apply_common_exports() {
     export MESA_MAXFPS=${MESA_MAXFPS:-60}
     export MESA_NV_IMM_SWZ=${MESA_NV_IMM_SWZ:-1}
     export MESA_NV_ARRAY_ONCE=${MESA_NV_ARRAY_ONCE:-0}
+    # `all` is also the default behavior inside Mesa when this variable is unset.
+    # Globalizing the explicit product default lets a profile override the operation
+    # list without repeating this no-op value in every texture-shader profile.
+    # The accepted product path for the legacy NRenderGL combiner and NV texture
+    # shader stack is now global. Register-combiner constants travel as program
+    # parameters, and NV texture-shader chains are lowered by the Mesa feature
+    # series. A demo that needs the older literal or non-lowering path can opt out
+    # explicitly with 0/off/no in its profile. This is intentionally separate from
+    # `LOWER_OPS`, which is a no-op list and already defaulted above.
+    export MESA_NV_COMB_PARAMS=${MESA_NV_COMB_PARAMS:-1}
+    export MESA_NV_TEXSHADER_LOWER=${MESA_NV_TEXSHADER_LOWER:-1}
+    export MESA_NV_TEXSHADER_LOWER_OPS=${MESA_NV_TEXSHADER_LOWER_OPS:-all}
+    # GeForce2-era NVIDIA hardware sampled cube-map face edges through mirror-repeat
+    # even when legacy apps set GL_CLAMP on the cube map. The 9800 reference validates
+    # this for Lightning/Small Pond/Principles. The launcher now applies the rule to the
+    # whole OpenGL stack; demos that need the old behavior can override with 0/off/no.
+    export MESA_NV_CUBE_LEGACY_MIRROR=${MESA_NV_CUBE_LEGACY_MIRROR:-1}
+    # DXVK-NVAPI metadata defaults. These only affect processes that actually load
+    # the project's patched DXVK-NVAPI modules. Driver version 368.25 is encoded
+    # without a dot because DXVK-NVAPI parses a compact numeric version. Demo
+    # profiles remain responsible for the GPU architecture reported to the app.
+    export DXVK_NVAPI_ALLOW_OTHER_DRIVERS=${DXVK_NVAPI_ALLOW_OTHER_DRIVERS:-1}
+    export DXVK_NVAPI_DRIVER_VERSION=${DXVK_NVAPI_DRIVER_VERSION:-36825}
     # Accepted copy-side optimizations. BGRA is active only when the pbuffer source pixel
     # format really is BGRA; the parameter cache skips exact repeated direct NV writes. Pass
     # =0 or =off to either one for an A/B run.
@@ -138,10 +197,16 @@ apply_common_exports() {
     # in tools/nv_gamescope.sh. With the hack off, WINE_NV_EMULATE_MODESET is not implied,
     # so the surface stays native and the demo shows it as-is.
     export WINE_NV_FSHACK_NOGRAB=${WINE_NV_FSHACK_NOGRAB:-1}   # do not grab the pointer by default
-    # WINEDEBUG is deliberately not set here. Wine already shows err and fixme by default,
-    # and our patches report through those channels. Setting -all would hide the real
-    # errors along with the noise. Ask for more only when needed:
+    # WINEDEBUG is deliberately not set in debug builds. Wine already shows err and
+    # fixme by default, and our patches report through those channels. On a release
+    # tree the default is -all; see above. Setting WINEDEBUG=-all in debug would hide
+    # the real errors along with the noise. Ask for more only when needed:
     #   WINEDEBUG=+wgl ./run.sh nalu
+    if [ "$nv_build_is_release" = 0 ]; then
+        if [ -n "${WINEDEBUG:-}" ]; then
+            export WINEDEBUG
+        fi
+    fi
 }
 
 start() {   # start <path-relative-to-DEMO_ROOT> [args for the executable...]
@@ -246,7 +311,7 @@ choose_demo() {
         printf '\nEnvironment you may want to set before the call:\n'
         printf '  NV_BUILD=./build-release   use the features-only build\n'
         printf '  NV_WINEPREFIX=/path        use another prefix\n'
-        printf '  WINEDEBUG=+wgl             Wine trace instead of the default -all\n'
+        printf '  WINEDEBUG=+wgl             Wine trace instead of the release default -all\n'
         exit 2
     fi
 

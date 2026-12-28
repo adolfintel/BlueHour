@@ -298,7 +298,7 @@ FRESH=0
 say() { echo "=== $*"; }
 die() { echo "ERROR: $*" >&2; exit 1; }
 if [ "$JOBS_CAPPED" = "1" ] || [ -n "${NV_JOBS_DA_MEMORIA:-}" ]; then
-    say "  JOBS=$JOBS su nproc=$(nproc 2>/dev/null || echo ?): MemAvailable=$(( _NV_AVAIL_KB / 1024 ))MiB, tetto di circa 1GiB per lavoro piu 2GiB di margine, per non mandare il sistema in out of memory. Sovrascrivibile con JOBS=N"
+    say "  JOBS=$JOBS (nproc=$(nproc 2>/dev/null || echo ?); MemAvailable=$(( _NV_AVAIL_KB / 1024 ))MiB; about 1GiB per job plus 2GiB of headroom, to avoid running the system out of memory). Override with JOBS=N"
 fi
 
 # Idempotence: if a previous run already applied the patches and then failed at a
@@ -309,8 +309,8 @@ fi
 # "--release" run restores the pristine ref and applies ONLY 0001 (features), so the nvdbg
 # markers disappear from ./wine-src (grep -c nvdbg:begin fell from 196 to 0). Generating the
 # series right after that would write an EMPTY 0002 and drop the whole diagnostics layer from
-# the committed series. The shield held: tools/make_nv_patches.py stopped with "ERRORE: 0002
-# senza hunks", and the series was already safe in HEAD. Rule: after a --release build check
+# the committed series. The shield held: tools/make_nv_patches.py stopped with "ERROR: 0002
+# has no hunks", and the series was already safe in HEAD. Rule: after a --release build check
 # the marker count, and if it is zero run ./build.sh --wine-only before generating patches.
 # True when the Wine tree already carries the toolchain patches: either as local
 # commits (the series is sometimes committed by hand with "nv-legacy:" messages) or
@@ -1840,10 +1840,10 @@ strip_installed() {
                     n_pe_falliti=$((n_pe_falliti+1))
                     continue
                 fi
-                # Prefiltro a byte: cercare il testo ".debug_" costa molto meno che chiamare
-                # objdump su 1601 file a ogni build. I candidati che hanno quel testo nei dati
-                # (dbghelp.dll, che di debug info si occupa) costano solo una strip che non
-                # trova niente da togliere.
+                # Byte-level prefilter: searching for the text ".debug_" is much cheaper than
+                # calling objdump on 1601 files during every build. Candidates that contain
+                # that text in their data (dbghelp.dll, which is about debug info) only cost a
+                # strip that finds nothing to remove.
                 if ! LC_ALL=C grep -qa '\.debug_' "$f" 2>/dev/null; then continue; fi
                 size_prima=$(stat -c %s "$f")
                 if "$pe_tool" --strip-unneeded "$f" 2>/dev/null &&
@@ -1854,16 +1854,16 @@ strip_installed() {
                 else
                     n_pe_falliti=$((n_pe_falliti+1))
                     if [ $n_pe_falliti -le 6 ]; then
-                        say "release: strip PE NON riuscito su $f con $pe_tool"
+                        say "release: PE strip failed on $f using $pe_tool"
                     fi
                 fi ;;
         esac
     done < <(find "$root" -type f 2>/dev/null)
     say "release: symbols stripped from $n_elf ELF files under $root"
     if [ -n "$pe_tool" ]; then
-        say "release: symbols stripped from $n_pe PE guest files under $root ($pe_tool), $prima -> $dopo byte, $n_pe_falliti falliti"
+        say "release: symbols stripped from $n_pe PE guest files under $root ($pe_tool), $prima -> $dopo bytes, $n_pe_falliti failed"
     else
-        say "release: ATTENZIONE, nessun strip che scriva COFF: $n_pe_falliti PE lasciati con i simboli di debug"
+        say "release: WARNING, no COFF-capable strip tool: $n_pe_falliti PE files left with debug symbols"
     fi
 }
 

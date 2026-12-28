@@ -54,7 +54,9 @@ What stays in 0001 (besides the sections below): the transform-feedback shader
 key fix, the D3D10 stream-output stride derivation (§6), the `DrawAuto` byte-count
 clamp path (§7), FSHack presentation for D3D11/DXGI/D3D9, and the shader lowering
 fixes. The only environment knobs the features series reads are the four
-`NV_DXVK_DRAWAUTO_DIRECT*` ones. Two small hooks also live in 0001 because the
+`NV_DXVK_DRAWAUTO_DIRECT*` ones. Boolean reads use `nvLegacyEnvEnabled()`:
+empty, `0`, `false`, `no` or `off`, case-insensitively, disable the switch; any
+other non-empty value enables it. Two small hooks also live in 0001 because the
 diagnostics need them: `D3D11Buffer::GetNvBufferId()`.
 
 What lives in 0002: the SO tracer (buffer identity, strides, counters, content
@@ -272,6 +274,26 @@ of these is implemented; the deviation lives in the driver.
 
 
 
+
+### Wine EDID and display-metadata logging fallback
+
+The Windows WSI path reads the monitor EDID from the Windows registry. Wine does
+not populate that registry value, so `readMonitorEdidFromKey` fails normally and
+DXGI falls back to blank display metadata. Upstream reports both failures through
+`Logger::err`, which makes a clean product run look broken when DXVK's log level
+is `error`.
+
+The feature series changes these expected Wine fallback messages to
+`Logger::info`:
+
+```text
+readMonitorEdidFromKey: Failed to get EDID reg key size
+readMonitorEdidFromKey: Failed to get EDID reg key data
+DXGI: Failed to parse display metadata + colorimetry info, using blank.
+```
+
+Only the logging level changes. The return values and blank colorimetry fallback
+remain upstream. Genuine DXVK errors still stay at error level.
 
 ### 8. Environment knobs read by `0001`
 

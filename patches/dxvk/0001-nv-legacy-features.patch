@@ -1,11 +1,3 @@
-# DXVK features per le demo D3D10/D3D9 legacy.
-# Correzione della key degli shader con transform-feedback, derivazione
-# degli stride di stream-output D3D10 (senza di essa lo stream 0 del corpo
-# del guerriero non veniva scritto e la pietrificazione di Medusa non
-# partiva), percorso DrawAuto con clamp del conteggio byte, presentazione
-# FSHack e correzioni di lowering dei shader.  Nessun dump ne tracing:
-# questa serie compila e rende da sola.
-
 diff --git a/src/d3d11/d3d11_buffer.cpp b/src/d3d11/d3d11_buffer.cpp
 index 1bee53e..0d3e733 100644
 --- a/src/d3d11/d3d11_buffer.cpp
@@ -65,17 +57,38 @@ index 232ac22..4e86c2a 100644
      Rc<DxvkBuffer>                m_soCounter;
      Rc<DxvkSparsePageAllocator>   m_sparseAllocator;
 diff --git a/src/d3d11/d3d11_context.cpp b/src/d3d11/d3d11_context.cpp
-index 6fd48cc..1ccd033 100644
+index 6fd48cc..02a2742 100644
 --- a/src/d3d11/d3d11_context.cpp
 +++ b/src/d3d11/d3d11_context.cpp
-@@ -6,6 +6,67 @@
+@@ -6,6 +6,88 @@
  
  namespace dxvk {
  
 +  // nvfeat: helpers for the DrawAuto byte-count clamp (see DrawAuto below)
++  static bool nvAsciiEqualIgnoreCase(const char *a, const char *b) {
++    while (*a && *b) {
++      char ca = *a;
++      char cb = *b;
++      if (ca >= 'A' && ca <= 'Z')
++        ca = static_cast<char>(ca - 'A' + 'a');
++      if (cb >= 'A' && cb <= 'Z')
++        cb = static_cast<char>(cb - 'A' + 'a');
++      if (ca != cb)
++        return false;
++      a++;
++      b++;
++    }
++    return *a == '\0' && *b == '\0';
++  }
++
 +  bool nvLegacyEnvEnabled(const char *name) {
 +    const char *value = std::getenv(name);
-+    return value != nullptr && *value != '\0' && std::strcmp(value, "0") != 0;
++    if (value == nullptr || *value == '\0')
++      return false;
++    return !nvAsciiEqualIgnoreCase(value, "0") &&
++           !nvAsciiEqualIgnoreCase(value, "false") &&
++           !nvAsciiEqualIgnoreCase(value, "no") &&
++           !nvAsciiEqualIgnoreCase(value, "off");
 +  }
 +
 +  std::vector<std::string> nvLegacySplitList(const char *value) {
@@ -136,7 +149,7 @@ index 6fd48cc..1ccd033 100644
    template<typename ContextType>
    D3D11CommonContext<ContextType>::D3D11CommonContext(
            D3D11Device*            pParent,
-@@ -1038,6 +1099,100 @@ namespace dxvk {
+@@ -1038,6 +1120,100 @@ namespace dxvk {
      if (unlikely(HasDirtyGraphicsBindings()))
        ApplyDirtyGraphicsBindings();
  
@@ -237,7 +250,7 @@ index 6fd48cc..1ccd033 100644
      // We bind the SO counter as an indirect count buffer,
      // so reset any tracking we may have been doing here.
      m_state.id.reset();
-@@ -1047,7 +1202,7 @@ namespace dxvk {
+@@ -1047,7 +1223,7 @@ namespace dxvk {
          Forwarder::move(ctrBuf));
  
        ctx->drawIndirectXfb(0u,
@@ -808,7 +821,7 @@ index d89409e..130b385 100644
      Com<IDXGISwapChain4> frontendSwapChain;
  
 diff --git a/src/dxgi/dxgi_output.cpp b/src/dxgi/dxgi_output.cpp
-index 8814f5c..46a8fbb 100644
+index 8814f5c..1ccc0bd 100644
 --- a/src/dxgi/dxgi_output.cpp
 +++ b/src/dxgi/dxgi_output.cpp
 @@ -175,6 +175,21 @@ namespace dxvk {
@@ -833,6 +846,23 @@ index 8814f5c..46a8fbb 100644
      if (options->forceRefreshRate)
        modeToMatch.RefreshRate = {options->forceRefreshRate, 1u};
  
+@@ -666,8 +681,14 @@ namespace dxvk {
+ 
+     if (metadata)
+       m_metadata = metadata.value();
+-    else
+-      Logger::err("DXGI: Failed to parse display metadata + colorimetry info, using blank.");
++    else {
++      /* nv-legacy (FEATURE): this DXGI call has a documented fallback: blank display
++       * metadata. Under Wine the missing EDID above is expected, so reporting it as an
++       * error once for every output makes normal product runs look broken. Keep it as
++       * info-level diagnostics.
++       */
++      Logger::info("DXGI: Failed to parse display metadata + colorimetry info, using blank.");
++    }
+ 
+     // Normalize either the display metadata we got back, or our
+     // blank one to get something sane here.
 diff --git a/src/dxgi/dxgi_swapchain.cpp b/src/dxgi/dxgi_swapchain.cpp
 index b7d0f76..b15f4b6 100644
 --- a/src/dxgi/dxgi_swapchain.cpp
@@ -1275,6 +1305,32 @@ index 5158cd7..30c310a 100644
  #include "log.h"
  
  #include "../util_env.h"
+diff --git a/src/wsi/win32/wsi_monitor_win32.cpp b/src/wsi/win32/wsi_monitor_win32.cpp
+index d791bf2..fccc24b 100644
+--- a/src/wsi/win32/wsi_monitor_win32.cpp
++++ b/src/wsi/win32/wsi_monitor_win32.cpp
+@@ -288,13 +288,19 @@ namespace dxvk::wsi {
+   static WsiEdidData readMonitorEdidFromKey(HKEY deviceRegKey) {
+     DWORD edidSize = 0;
+     if (::RegQueryValueExW(deviceRegKey, L"EDID", nullptr, nullptr, nullptr, &edidSize) != ERROR_SUCCESS) {
+-      Logger::err("readMonitorEdidFromKey: Failed to get EDID reg key size");
++      /* nv-legacy (FEATURE): Wine does not populate the Windows monitor EDID registry
++       * values for WSI outputs. A missing EDID under Wine is the normal fallback path,
++       * not an application error. DXVK continues with blank colorimetry metadata, so
++       * these expected failures are logged at info level rather than at product error
++       * level.
++       */
++      Logger::info("readMonitorEdidFromKey: Failed to get EDID reg key size");
+       return {};
+     }
+ 
+     WsiEdidData edidData(edidSize);
+     if (::RegQueryValueExW(deviceRegKey, L"EDID", nullptr, nullptr, edidData.data(), &edidSize) != ERROR_SUCCESS) {
+-      Logger::err("readMonitorEdidFromKey: Failed to get EDID reg key data");
++      Logger::info("readMonitorEdidFromKey: Failed to get EDID reg key data");
+       return {};
+     }
+ 
 diff --git a/subprojects/dxbc-spirv/dxbc/dxbc_converter.cpp b/subprojects/dxbc-spirv/dxbc/dxbc_converter.cpp
 index 18b380c..4664bbb 100644
 --- a/subprojects/dxbc-spirv/dxbc/dxbc_converter.cpp

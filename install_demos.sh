@@ -1047,7 +1047,7 @@ matches() {  # $1 installer filename, $2 --only filter; true when this installer
     return 1
 }
 
-matches_key() {   # $1 = chiave riconosciuta dalla tabella, $2 = valore di --only
+matches_key() {   # $1 = key recognized by the table, $2 = value given to --only
     [ -z "$2" ] && return 0
     local k u
     k=$(printf '%s' "$1" | tr 'A-Z' 'a-z'); u=$(printf '%s' "$2" | tr 'A-Z' 'a-z')
@@ -1609,7 +1609,7 @@ if [ "$ACTION" = selftest ]; then
     w4=$(prefix_witness)
     if [ "$(witness_changed "$w3" "$w4")" = changed ]; then
         echo "  ok   same file count, different bytes -> changed ($w3 -> $w4)"; ok=$((ok+1))
-    else echo "  FAIL sola variazione di byte non rilevata"; ko=$((ko+1)); fi
+    else echo "  FAIL byte-only change not detected"; ko=$((ko+1)); fi
     # The witness does NOT claim to detect every modification: rewriting a file with the
     # same number of bytes is invisible to it by design (count and byte sum unchanged).
     # That is why the expected-executable check stays in place as well. Asserting the
@@ -1620,12 +1620,12 @@ if [ "$ACTION" = selftest ]; then
     w6=$(prefix_witness)
     if [ "$(witness_changed "$w4" "$w6")" = same ]; then
         echo "  ok   KNOWN LIMIT: same count and same bytes, different content -> the witness does not see it"; ok=$((ok+1))
-    else echo "  FAIL il limite documentato non corrisponde al comportamento"; ko=$((ko+1)); fi
+    else echo "  FAIL documented limit does not match the behavior"; ko=$((ko+1)); fi
     rm -f "$PREFIX/drive_c/Program Files/x/one.txt"
     w5=$(prefix_witness)
     if [ "$(witness_changed "$w4" "$w5")" = changed ]; then
         echo "  ok   file removed -> changed"; ok=$((ok+1))
-    else echo "  FAIL rimozione non rilevata"; ko=$((ko+1)); fi
+    else echo "  FAIL file removal not detected"; ko=$((ko+1)); fi
     rm -rf "$tmp"
     echo "SELFTEST_WITNESS=$([ $ko -eq 0 ] && echo PASS || echo FAIL) ($ok ok, $ko failed)"
     [ $ko -eq 0 ] || exit 1
@@ -1775,8 +1775,8 @@ if [ "$ACTION" = list ] || [ "$ACTION" = verify ] || [ "$ACTION" = dry_run ]; th
         echo
     fi
     report
-    # Una verifica che non trova nulla non deve uscire 0: cosi' la ricerca con le
-    # maiuscole sbagliate e' rimasta nascosta (stampava "0 of 10" e ritorno' successo).
+    # A check that finds nothing must not exit 0: that is how the search using
+    # the wrong capitalization stayed hidden (it printed "0 of 10" and returned success).
     if [ "${REPORT_FOUND:-0}" = "0" ]; then
         echo "VERIFY: no demo was found in the prefix: $PREFIX" >&2
         exit 1
@@ -2769,8 +2769,8 @@ NV_ENDLESS_CITY_DXVKCONF='dxgi.customVendorId = 10de
 dxgi.customDeviceId = 06c0
 dxgi.customDeviceDesc = "NVIDIA GeForce GTX 480"
 dxvk.maxFrameRate = 0
-dxgi.syncInterval = 1
-d3d9.presentInterval = 1'
+dxgi.syncInterval = 0
+d3d9.presentInterval = 0'
 
 install_endlesscity_runtime() {
     local exe=$1 bin x64_dir
@@ -2825,8 +2825,8 @@ NV_ALIEN_VS_TRIANGLES_DXVKCONF='dxgi.customVendorId = 10de
 dxgi.customDeviceId = 06c0
 dxgi.customDeviceDesc = "NVIDIA GeForce GTX 480"
 dxvk.maxFrameRate = 0
-dxgi.syncInterval = 1
-d3d9.presentInterval = 1'
+dxgi.syncInterval = 0
+d3d9.presentInterval = 0'
 
 install_alienvstriangles_runtime() {
     local exe=$1 bin x64_dir
@@ -2898,8 +2898,8 @@ NV_A_NEW_DAWN_DXVKCONF='dxgi.customVendorId = 10de
 dxgi.customDeviceId = 1b80
 dxgi.customDeviceDesc = "NVIDIA GeForce GTX 1080"
 dxvk.maxFrameRate = 0
-dxgi.syncInterval = 1
-d3d9.presentInterval = 1'
+dxgi.syncInterval = 0
+d3d9.presentInterval = 0'
 
 install_anewdawn_runtime() {
     local launcher=$1 bin root x64_dir sibling
@@ -2952,8 +2952,10 @@ install_anewdawn_runtime() {
     sibling=''
     [ -d "$root/bin64" ] && sibling="$root/bin64"
 
+    local -a runtime_dirs=("$bin")
+    [ -n "$sibling" ] && runtime_dirs+=("$sibling")
     local dir
-    for dir in "$bin" $sibling; do
+    for dir in "${runtime_dirs[@]}"; do
         local dll
         for dll in dxgi.dll d3d11.dll; do
             [ -f "$x64_dir/$dll" ] || {
@@ -2994,8 +2996,8 @@ NV_FACEWORKS_DXVKCONF='dxgi.customVendorId = 10de
 dxgi.customDeviceId = 1005
 dxgi.customDeviceDesc = "NVIDIA GeForce GTX Titan"
 dxvk.maxFrameRate = 0
-dxgi.syncInterval = 1
-d3d9.presentInterval = 1'
+dxgi.syncInterval = 0
+d3d9.presentInterval = 0'
 
 install_faceworks_runtime() {
     local exe=$1 bin x64_dir x32_dir
@@ -3075,8 +3077,8 @@ NV_APOLLO_11_DXVKCONF='dxgi.customVendorId = 10de
 dxgi.customDeviceId = 11c2
 dxgi.customDeviceDesc = "NVIDIA GeForce GTX 980"
 dxvk.maxFrameRate = 0
-dxgi.syncInterval = 1
-d3d9.presentInterval = 1'
+dxgi.syncInterval = 0
+d3d9.presentInterval = 0'
 
 install_apollo11_runtime() {
     local exe=$1 bin x32_dir
@@ -3152,8 +3154,8 @@ NV_STONE_GIANT_DXVKCONF='dxgi.customVendorId = 10de
 dxgi.customDeviceId = 06c0
 dxgi.customDeviceDesc = "NVIDIA GeForce GTX 480"
 dxvk.maxFrameRate = 0
-dxgi.syncInterval = 1
-d3d9.presentInterval = 1'
+dxgi.syncInterval = 0
+d3d9.presentInterval = 0'
 
 NV_STONE_GIANT_PHYSX_NAME='PhysX_9.10.0129_SystemSoftware.exe'
 NV_STONE_GIANT_PHYSX_SHA256='057c7bdb7a15dc7e8fb9ef5c8029dec15dd3719d234988e6e4528c3f04fbc33a'
